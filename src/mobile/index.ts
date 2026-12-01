@@ -77,6 +77,9 @@ let accumulatedFinalSpeech = '';
 let speechBlockId = `cls-${Date.now()}`;
 let autoScroll = true;
 
+const mobileTransCache = new Map<string, { translatedText: string; pinyin?: string }>();
+const interimTranslateTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 const captionScrollEl = document.getElementById('caption-scroll') as HTMLDivElement;
 const emptyStateEl = document.getElementById('empty-state') as HTMLDivElement;
 const jumpBtnEl = document.getElementById('btn-jump-bottom') as HTMLButtonElement;
@@ -408,47 +411,97 @@ async function upsertAndTranslate(
     return;
   }
 
-  // Step 1: Always show instant Google Translate draft FIRST (zero "..." waiting)
-  try {
-    const fast = await translateViaGoogleFast(
-      cleanSrc,
-      settings.targetLang || 'vi',
-      settings.showPinyin,
-      settings.sourceLang || 'zh-TW'
-    );
-    seg.translatedText = fast.translatedText;
-    if (fast.pinyin) seg.pinyin = fast.pinyin;
-    seg.engine = 'google_fast';
-    seg.status = isFinal ? 'translating' : 'draft';
-    patchSingleCaption(seg);
-  } catch {
-    // Continue to AI fallback if configured
-  }
+  const targetLang = settings.targetLang || 'vi';
+  const cacheKey = `${targetLang}|${cleanSrc}`;
 
-  // Step 2: If finalized and AI mode + API key configured, refine with Gemma 4 31B -> Gemini 3.1 Flash Lite
-  const useAi =
-    isFinal &&
-    settings.translationMode !== 'google_free' &&
-    Boolean(settings.geminiApiKey?.trim());
-
-  if (useAi) {
-    const idx = activeSession.segments.findIndex((s) => s.id === seg!.id);
-    const ctx = idx > 0 ? activeSession.segments.slice(Math.max(0, idx - 3), idx) : [];
-    try {
-      const refined = await translateViaGemini(cleanSrc, seg.speaker, ctx, settings);
-      seg.translatedText = refined.translatedText;
-      if (refined.pinyin) seg.pinyin = refined.pinyin;
-      seg.engine = 'gemini';
-    } catch {
-      // Keep fast Google Translate draft
+  const runTranslateWork = async () => {
+    const cached = mobileTransCache.get(cacheKey);
+    if (cached) {
+      seg!.translatedText = cached.translatedText;
+      if (cached.pinyin) seg!.pinyin = cached.pinyin;
+      seg!.engine = 'google_fast';
+      seg!.status = isFinal ? 'translating' : 'draft';
+      patchSingleCaption(seg!);
+    } else {
+      // Step 1: Always show instant Google Translate draft FIRST (with mirror fallback)
+      try {
+        const fast = await translateViaGoogleFast(
+          cleanSrc,
+          targetLang,
+          settings.showPinyin,
+          settings.sourceLang || 'zh-TW'
+        );
+        seg!.translatedText = fast.translatedText;
+        if (fast.pinyin) seg!.pinyin = fast.pinyin;
+        seg!.engine = 'google_fast';
+        seg!.status = isFinal ? 'translating' : 'draft';
+        mobileTransCache.set(cacheKey, {
+          translatedText: fast.translatedText,
+          pinyin: fast.pinyin
+        });
+        if (mobileTransCache.size > 400) {
+          const firstKey = mobileTransCache.keys().next().value;
+          if (firstKey) mobileTransCache.delete(firstKey);
+        }
+        hideStatusBanner();
+        patchSingleCaption(seg!);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!seg!.translatedText) {
+          showStatusBanner(`⚠️ Lỗi dịch tạm thời: ${msg}`, 5000);
+        }
+      }
     }
-  }
+
+    // Step 2: If finalized and AI mode + API key configured, refine with Gemma 4 31B -> Gemini 3.1 Flash Lite
+    const useAi =
+      isFinal &&
+      settings.translationMode !== 'google_free' &&
+      Boolean(settings.geminiApiKey?.trim());
+
+    if (useAi) {
+      const idx = activeSession.segments.findIndex((s) => s.id === seg!.id);
+      const ctx = idx > 0 ? activeSession.segments.slice(Math.max(0, idx - 3), idx) : [];
+      try {
+        const refined = await translateViaGemini(cleanSrc, seg!.speaker, ctx, settings);
+        seg!.translatedText = refined.translatedText;
+        if (refined.pinyin) seg!.pinyin = refined.pinyin;
+        seg!.engine = 'gemini';
+        hideStatusBanner();
+      } catch (aiErr) {
+        if (!seg!.translatedText) {
+          const msg = aiErr instanceof Error ? aiErr.message : String(aiErr);
+          showStatusBanner(`⚠️ Lỗi dịch AI: ${msg}`, 5000);
+        }
+      }
+    }
+
+    if (isFinal) {
+      seg!.status = seg!.translatedText ? 'done' : 'error';
+      await saveStoredSession(activeSession);
+      archiveSessions = await getSessionArchive();
+      patchSingleCaption(seg!);
+    }
+  };
 
   if (isFinal) {
-    seg.status = 'done';
-    await saveStoredSession(activeSession);
-    archiveSessions = await getSessionArchive();
-    patchSingleCaption(seg);
+    const pendingTimer = interimTranslateTimers.get(id);
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      interimTranslateTimers.delete(id);
+    }
+    await runTranslateWork();
+  } else {
+    // Debounce interim speech recognition updates (450ms) so Google Translate isn't flooded with 429s
+    const existingTimer = interimTranslateTimers.get(id);
+    if (existingTimer) clearTimeout(existingTimer);
+    interimTranslateTimers.set(
+      id,
+      setTimeout(() => {
+        interimTranslateTimers.delete(id);
+        runTranslateWork().catch(() => {});
+      }, 450)
+    );
   }
 }
 

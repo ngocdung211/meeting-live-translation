@@ -21,6 +21,28 @@ const AI_TIMEOUT_MS = 12_000;
 const GOOGLE_TIMEOUT_MS = 8_000;
 const modelRateLimitCooldownUntil = new Map<string, number>();
 
+function createTimeoutController(ms: number): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`Timeout after ${ms}ms`)), ms);
+  return {
+    signal: controller.signal,
+    cleanup: () => clearTimeout(timer)
+  };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = GOOGLE_TIMEOUT_MS
+): Promise<Response> {
+  const { signal, cleanup } = createTimeoutController(timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal });
+  } finally {
+    cleanup();
+  }
+}
+
 class ModelHttpError extends Error {
   constructor(
     readonly status: number,
@@ -51,9 +73,10 @@ function getRetryAfterMs(retryAfter: string | null, errorBody: string): number {
  * Queries the user's API key for all active text-generation Gemini AND Gemma models.
  */
 export async function fetchAvailableGeminiModels(apiKey: string): Promise<string[]> {
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `${GEMINI_BASE_URL}?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
-    { signal: AbortSignal.timeout(AI_TIMEOUT_MS) }
+    {},
+    AI_TIMEOUT_MS
   );
   if (!res.ok) return [];
   const data = await res.json().catch(() => null);
@@ -189,6 +212,19 @@ export async function lookupChineseWordMeaning(
   return result;
 }
 
+function parseClients5GoogleResponse(data: unknown): string {
+  if (!Array.isArray(data)) return '';
+  const chunks: string[] = [];
+  for (const item of data) {
+    if (typeof item === 'string') {
+      chunks.push(item);
+    } else if (Array.isArray(item) && typeof item[0] === 'string') {
+      chunks.push(item[0]);
+    }
+  }
+  return chunks.join(' ').trim();
+}
+
 export async function translateViaGoogleFast(
   text: string,
   targetLang = 'vi',
@@ -196,34 +232,60 @@ export async function translateViaGoogleFast(
   sourceLangPref = 'zh-TW'
 ): Promise<TranslationResult> {
   const sl = detectSourceLangParam(text, sourceLangPref);
-  const url =
+  const gtxUrl =
     `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}` +
     `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=rm&q=${encodeURIComponent(text)}`;
 
-  const res = await fetch(url, { signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
-  if (!res.ok) {
-    throw new Error(`Google Translate HTTP ${res.status}`);
-  }
+  let primaryError: Error | null = null;
 
-  const data = await res.json();
-  let translatedText = '';
-  let pinyin = '';
+  try {
+    const res = await fetchWithTimeout(gtxUrl, {}, GOOGLE_TIMEOUT_MS);
+    if (!res.ok) {
+      throw new Error(`Google Translate HTTP ${res.status}`);
+    }
 
-  if (Array.isArray(data?.[0])) {
-    for (const part of data[0]) {
-      if (typeof part?.[0] === 'string') {
-        translatedText += part[0];
-      }
-      if (includePinyin && typeof part?.[3] === 'string') {
-        pinyin += (pinyin ? ' ' : '') + part[3];
+    const data = await res.json();
+    let translatedText = '';
+    let pinyin = '';
+
+    if (Array.isArray(data?.[0])) {
+      for (const part of data[0]) {
+        if (typeof part?.[0] === 'string') {
+          translatedText += part[0];
+        }
+        if (includePinyin && typeof part?.[3] === 'string') {
+          pinyin += (pinyin ? ' ' : '') + part[3];
+        }
       }
     }
+
+    if (translatedText.trim()) {
+      return {
+        translatedText: translatedText.trim(),
+        pinyin: includePinyin && pinyin.trim() ? pinyin.trim() : undefined,
+        engine: 'google_fast'
+      };
+    }
+    primaryError = new Error('Google Translate returned no translation');
+  } catch (err) {
+    primaryError = err instanceof Error ? err : new Error(String(err));
   }
 
-  if (!translatedText.trim()) throw new Error('Google Translate returned no translation');
+  // Fallback mirror endpoint on separate quota bucket (e.g. if primary returns 429 or times out)
+  const mirrorUrl =
+    `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}` +
+    `&tl=${encodeURIComponent(targetLang)}&q=${encodeURIComponent(text)}`;
+  const mirrorRes = await fetchWithTimeout(mirrorUrl, {}, GOOGLE_TIMEOUT_MS);
+  if (!mirrorRes.ok) {
+    throw primaryError || new Error(`Google Translate mirror HTTP ${mirrorRes.status}`);
+  }
+  const mirrorData = await mirrorRes.json().catch(() => null);
+  const mirrorText = parseClients5GoogleResponse(mirrorData);
+  if (!mirrorText) {
+    throw primaryError || new Error('Google Translate returned no translation');
+  }
   return {
-    translatedText: translatedText.trim(),
-    pinyin: includePinyin && pinyin.trim() ? pinyin.trim() : undefined,
+    translatedText: mirrorText,
     engine: 'google_fast'
   };
 }
@@ -278,7 +340,9 @@ async function executeSingleModelCall(
   opts: GeminiGenerateOptions
 ): Promise<{ text: string; usedModel: string }> {
   let activeModel = resolvedFallbackModels.get(requestedModel) || requestedModel;
-  const signal = AbortSignal.timeout(AI_TIMEOUT_MS);
+  const { signal, cleanup } = createTimeoutController(AI_TIMEOUT_MS);
+
+  try {
 
   const sendWithModel = async (modelId: string): Promise<Response> => {
     const url = `${GEMINI_BASE_URL}/${encodeURIComponent(
@@ -403,6 +467,9 @@ async function executeSingleModelCall(
 
   if (!text) throw new Error('AI returned no text');
   return { text, usedModel: activeModel };
+  } finally {
+    cleanup();
+  }
 }
 
 export async function translateViaGemini(

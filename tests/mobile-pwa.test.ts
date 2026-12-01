@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import fs from 'node:fs';
 import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { translateViaGoogleFast } from '../src/background/gemini';
 import { getSettings, saveSettings, saveStoredSession, getStoredSession } from '../src/shared/storage';
 import { MeetingSession } from '../src/shared/types';
 
@@ -51,6 +52,28 @@ describe('Mobile Classroom PWA & Universal Storage', () => {
     const loaded = await getStoredSession();
     expect(loaded?.id).toBe('class-1');
     expect(loaded?.title).toBe('2026-12-01 16:00 #1');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('automatically falls back to clients5.google.com when primary Google Translate returns 429', async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.includes('translate.googleapis.com')) {
+        return new Response('Rate limited', { status: 429 });
+      }
+      if (input.includes('clients5.google.com')) {
+        return Response.json(['Xin chào bạn']);
+      }
+      return new Response('Not found', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await translateViaGoogleFast('你好朋友', 'vi', false, 'zh-TW');
+    expect(res.translatedText).toBe('Xin chào bạn');
+    expect(res.engine).toBe('google_fast');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('contains required iOS PWA meta tags, manifest, and classroom controls in mobile/index.html', () => {

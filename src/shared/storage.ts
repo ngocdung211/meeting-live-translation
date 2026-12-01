@@ -1,0 +1,398 @@
+import {
+  DEFAULT_SETTINGS,
+  ExtensionSettings,
+  MeetingSession,
+  PendingNotebookLMPayload,
+  SavedVocabItem,
+  TranslationEngineMode
+} from './types';
+
+const SETTINGS_KEY = 'mbt_settings_v1';
+const TRANSLATION_MODE_KEY = 'mbt_translation_mode_v1';
+const OVERLAY_SIZE_MIGRATION_KEY = 'mbt_overlay_size_v2';
+const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
+const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
+const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
+const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
+const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
+const MAX_ARCHIVED_SESSIONS = 20;
+
+function hasChromeStorage(): boolean {
+  return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
+}
+
+function getWebLocalStorage(): Storage | null {
+  try {
+    const ls = typeof window !== 'undefined' ? window.localStorage : globalThis.localStorage;
+    if (ls && typeof ls.getItem === 'function' && typeof ls.setItem === 'function') {
+      return ls;
+    }
+  } catch {
+    // Ignore when localStorage is restricted or unconfigured
+  }
+  return null;
+}
+
+async function kvGet(keys: string | string[]): Promise<Record<string, unknown>> {
+  if (hasChromeStorage()) {
+    return (await chrome.storage.local.get(keys)) as Record<string, unknown>;
+  }
+  const keyList = Array.isArray(keys) ? keys : [keys];
+  const out: Record<string, unknown> = {};
+  const ls = getWebLocalStorage();
+  if (!ls) return out;
+  for (const k of keyList) {
+    try {
+      const raw = ls.getItem(k);
+      if (raw !== null) out[k] = JSON.parse(raw);
+    } catch {
+      // Ignore malformed localStorage entries
+    }
+  }
+  return out;
+}
+
+async function kvSet(items: Record<string, unknown>): Promise<void> {
+  if (hasChromeStorage()) {
+    await chrome.storage.local.set(items);
+    return;
+  }
+  const ls = getWebLocalStorage();
+  if (!ls) return;
+  for (const [k, v] of Object.entries(items)) {
+    try {
+      if (v === undefined) {
+        ls.removeItem(k);
+      } else {
+        ls.setItem(k, JSON.stringify(v));
+      }
+    } catch {
+      // Ignore localStorage quota errors
+    }
+  }
+}
+
+async function kvRemove(key: string): Promise<void> {
+  if (hasChromeStorage()) {
+    await chrome.storage.local.remove(key);
+    return;
+  }
+  const ls = getWebLocalStorage();
+  if (ls) {
+    ls.removeItem(key);
+  }
+}
+
+const DEPRECATED_MODEL_MAP: Record<string, string> = {
+  'gemini-2.5-flash': 'gemma-4-31b-it',
+  'gemini-2.5-flash-lite': 'gemini-3.1-flash-lite',
+  'gemini-2.0-flash': 'gemma-4-31b-it',
+  'gemini-2.5-pro': 'gemini-3.1-flash-lite',
+  'gemini-3.8-flash': 'gemma-4-31b-it',
+  'gemini-3.8-flash-lite': 'gemini-3.1-flash-lite',
+  'gemini-3.8-pro': 'gemini-3.1-flash-lite'
+};
+
+function migrateLegacyModels(raw: Partial<ExtensionSettings>): Partial<ExtensionSettings> {
+  const patched = { ...raw };
+  if (patched.liveModel && DEPRECATED_MODEL_MAP[patched.liveModel]) {
+    patched.liveModel = DEPRECATED_MODEL_MAP[patched.liveModel];
+  }
+  if (patched.fallbackLiveModel && DEPRECATED_MODEL_MAP[patched.fallbackLiveModel]) {
+    patched.fallbackLiveModel = DEPRECATED_MODEL_MAP[patched.fallbackLiveModel];
+  }
+  if (Array.isArray(patched.availableModels)) {
+    patched.availableModels = patched.availableModels.filter(
+      (m) => !m.startsWith('gemini-3.8')
+    );
+  }
+  return patched;
+}
+
+export async function getSettings(): Promise<ExtensionSettings> {
+  const data = await kvGet([
+    SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
+  ]);
+  const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
+  const stored = migrateLegacyModels(storedRaw);
+  const explicitMode = data[TRANSLATION_MODE_KEY] as TranslationEngineMode | undefined;
+  if (explicitMode) stored.translationMode = explicitMode;
+  // The old default was saved with the settings even if the box was never resized.
+  const oldDefaultHeight = !data[OVERLAY_SIZE_MIGRATION_KEY] &&
+    stored.overlayHeight === 175 && stored.overlayWidth === undefined;
+  if (oldDefaultHeight) stored.overlayHeight = DEFAULT_SETTINGS.overlayHeight;
+
+  if (!data[GEMMA_FALLBACK_MIGRATION_KEY]) {
+    const mergedModels = Array.from(
+      new Set([
+        'gemma-4-31b-it',
+        'gemini-3.1-flash-lite',
+        ...(stored.availableModels || []).filter((m) => !m.startsWith('gemini-3.8')),
+        ...(DEFAULT_SETTINGS.availableModels || [])
+      ])
+    );
+    const next: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      ...stored,
+      liveModel: stored.liveModel || 'gemma-4-31b-it',
+      fallbackLiveModel: stored.fallbackLiveModel || 'gemini-3.1-flash-lite',
+      availableModels: mergedModels,
+      sentencesPerBlock: stored.sentencesPerBlock ?? 2,
+      minBlockUnits: stored.minBlockUnits ?? 12
+    };
+    await kvSet({
+      [SETTINGS_KEY]: next,
+      [GEMMA_FALLBACK_MIGRATION_KEY]: true,
+      [OVERLAY_SIZE_MIGRATION_KEY]: true
+    });
+    return next;
+  }
+
+  if (!data[OVERLAY_SIZE_MIGRATION_KEY]) {
+    await kvSet({
+      [OVERLAY_SIZE_MIGRATION_KEY]: true,
+      ...(oldDefaultHeight ? { [SETTINGS_KEY]: { ...storedRaw, overlayHeight: stored.overlayHeight } } : {})
+    });
+  }
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored
+  };
+}
+
+let lastSettingsWrite: Promise<unknown> = Promise.resolve();
+
+export function saveSettings(partial: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const next = { ...current, ...partial };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+// The engine has its own key so a concurrent color, vocabulary or Notebook update cannot overwrite it.
+export async function setTranslationMode(mode: TranslationEngineMode): Promise<void> {
+  await kvSet({ [TRANSLATION_MODE_KEY]: mode });
+}
+
+export function onTranslationModeChanged(callback: (mode: TranslationEngineMode) => void): void {
+  if (!hasChromeStorage()) return;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    const mode = changes[TRANSLATION_MODE_KEY]?.newValue as TranslationEngineMode | undefined;
+    if (area === 'local' && mode) callback(mode);
+  });
+}
+
+export function onSettingsChanged(cb: (settings: ExtensionSettings) => void): () => void {
+  if (!hasChromeStorage()) {
+    return () => {};
+  }
+  let revision = 0;
+  const listener = (
+    changes: { [key: string]: chrome.storage.StorageChange },
+    areaName: string
+  ) => {
+    if (areaName !== 'local' ||
+        (!changes[SETTINGS_KEY] && !changes[TRANSLATION_MODE_KEY])) return;
+    const requested = ++revision;
+    getSettings().then((settings) => {
+      if (requested === revision) cb(settings);
+    }).catch(console.warn);
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
+}
+
+export async function getStoredSession(): Promise<MeetingSession | null> {
+  const data = await kvGet(ACTIVE_SESSION_KEY);
+  return (data[ACTIVE_SESSION_KEY] as MeetingSession) || null;
+}
+
+export async function saveStoredSession(session: MeetingSession): Promise<void> {
+  if (!session.id) {
+    session.id = `${session.meetingCode}-${session.startedAt}`;
+  }
+  await kvSet({ [ACTIVE_SESSION_KEY]: session });
+
+  // Also keep non-empty sessions synced inside the multi-session archive (up to 20 recent meetings)
+  if (session.segments.length > 0) {
+    const archive = await getSessionArchive();
+    const idx = archive.findIndex((s) => s.id === session.id);
+    if (idx >= 0) {
+      archive[idx] = session;
+    } else {
+      archive.unshift(session);
+    }
+    archive.sort((a, b) => (b.updatedAt || b.startedAt) - (a.updatedAt || a.startedAt));
+    await kvSet({
+      [SESSION_ARCHIVE_KEY]: archive.slice(0, MAX_ARCHIVED_SESSIONS)
+    });
+  }
+}
+
+export async function getSessionArchive(): Promise<MeetingSession[]> {
+  const data = await kvGet(SESSION_ARCHIVE_KEY);
+  return Array.isArray(data[SESSION_ARCHIVE_KEY])
+    ? (data[SESSION_ARCHIVE_KEY] as MeetingSession[])
+    : [];
+}
+
+export function formatLocalDateYYYYMMDD(ts: number): string {
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function formatLocalTimeHHMM(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+const AUTO_GENERATED_SESSION_TITLE_RE =
+  /^(?:Cuộc họp\s+.*|Meeting\s+.*|\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?\s*#\d+)$/i;
+
+export function isAutoGeneratedSessionTitle(title?: string): boolean {
+  const trimmed = (title || '').trim();
+  return !trimmed || AUTO_GENERATED_SESSION_TITLE_RE.test(trimmed);
+}
+
+export function generateDefaultSessionTitle(
+  startedAt: number,
+  existingSessions: MeetingSession[]
+): string {
+  const dateStr = formatLocalDateYYYYMMDD(startedAt);
+  const timeStr = formatLocalTimeHHMM(startedAt);
+  let maxSeq = 0;
+  let sameDayCount = 0;
+
+  for (const s of existingSessions) {
+    if (formatLocalDateYYYYMMDD(s.startedAt) === dateStr) {
+      sameDayCount++;
+    }
+    const m = (s.title || '').match(
+      new RegExp(`^${dateStr}(?:\\s+\\d{2}:\\d{2})?\\s*#(\\d+)`)
+    );
+    if (m?.[1]) {
+      maxSeq = Math.max(maxSeq, Number(m[1]));
+    }
+  }
+
+  const nextNum = Math.max(maxSeq, sameDayCount) + 1;
+  return `${dateStr} ${timeStr} #${nextNum}`;
+}
+
+/**
+ * Computes chronological display titles (`YYYY-MM-DD HH:mm #1` -> `#2` -> `#K` where newest = highest #K)
+ * across all sessions of each day while strictly preserving any custom title set by the user!
+ */
+export function computeChronologicalSessionTitles(
+  active: MeetingSession | null,
+  archive: MeetingSession[]
+): Map<string, string> {
+  const uniqueByKey = new Map<string, MeetingSession>();
+  for (const s of archive) {
+    const key = s.id || `${s.meetingCode}-${s.startedAt}`;
+    uniqueByKey.set(key, s);
+  }
+  if (active) {
+    const activeKey = active.id || `${active.meetingCode}-${active.startedAt}`;
+    uniqueByKey.set(activeKey, active);
+  }
+
+  // Group by local YYYY-MM-DD and sort ascending by startedAt (oldest #1 -> newest #K)
+  const byDate = new Map<string, { key: string; session: MeetingSession }[]>();
+  for (const [key, session] of uniqueByKey.entries()) {
+    const dateStr = formatLocalDateYYYYMMDD(session.startedAt);
+    const arr = byDate.get(dateStr) || [];
+    arr.push({ key, session });
+    byDate.set(dateStr, arr);
+  }
+
+  const out = new Map<string, string>();
+  for (const [dateStr, items] of byDate.entries()) {
+    items.sort((a, b) => a.session.startedAt - b.session.startedAt);
+    items.forEach(({ key, session }, idx) => {
+      const seq = idx + 1;
+      if (!isAutoGeneratedSessionTitle(session.title)) {
+        out.set(key, session.title.trim());
+      } else {
+        out.set(key, `${dateStr} ${formatLocalTimeHHMM(session.startedAt)} #${seq}`);
+      }
+    });
+  }
+
+  return out;
+}
+
+export async function removeArchivedSession(sessionId: string): Promise<MeetingSession[]> {
+  const archive = await getSessionArchive();
+  const filtered = archive.filter((s) => s.id !== sessionId);
+  await kvSet({ [SESSION_ARCHIVE_KEY]: filtered });
+  return filtered;
+}
+
+export async function renameStoredSession(
+  sessionId: string,
+  newTitle: string
+): Promise<{ active: MeetingSession | null; archive: MeetingSession[] }> {
+  const cleanTitle = newTitle.trim();
+  const active = await getStoredSession();
+  const archive = await getSessionArchive();
+
+  if (active && (active.id === sessionId || sessionId === 'live')) {
+    active.title = cleanTitle;
+    await kvSet({ [ACTIVE_SESSION_KEY]: active });
+  }
+
+  let archiveChanged = false;
+  for (const item of archive) {
+    if (item.id === sessionId || (active && sessionId === 'live' && item.id === active.id)) {
+      item.title = cleanTitle;
+      archiveChanged = true;
+    }
+  }
+  if (archiveChanged) {
+    await kvSet({ [SESSION_ARCHIVE_KEY]: archive });
+  }
+
+  return { active, archive };
+}
+
+export async function getKnownWords(): Promise<string[]> {
+  const data = await kvGet(KNOWN_WORDS_KEY);
+  return Array.isArray(data[KNOWN_WORDS_KEY]) ? (data[KNOWN_WORDS_KEY] as string[]) : [];
+}
+
+export async function getSavedVocab(): Promise<SavedVocabItem[]> {
+  const data = await kvGet(SAVED_VOCAB_KEY);
+  return Array.isArray(data[SAVED_VOCAB_KEY]) ? (data[SAVED_VOCAB_KEY] as SavedVocabItem[]) : [];
+}
+
+export async function setPendingNotebookLMPayload(
+  payload: PendingNotebookLMPayload | null
+): Promise<void> {
+  if (!payload) {
+    await kvRemove(NOTEBOOKLM_PAYLOAD_KEY);
+    return;
+  }
+  await kvSet({ [NOTEBOOKLM_PAYLOAD_KEY]: payload });
+}
+
+export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPayload | null> {
+  const data = await kvGet(NOTEBOOKLM_PAYLOAD_KEY);
+  const payload = data[NOTEBOOKLM_PAYLOAD_KEY] as PendingNotebookLMPayload | undefined;
+  if (!payload) return null;
+  if (Date.now() - payload.createdAt > 15 * 60 * 1000) {
+    await kvRemove(NOTEBOOKLM_PAYLOAD_KEY);
+    return null;
+  }
+  return payload;
+}

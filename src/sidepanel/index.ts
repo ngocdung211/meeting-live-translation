@@ -1,0 +1,1979 @@
+import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
+import {
+  buildMarkdownExport,
+  buildNotebookLMSource,
+  formatClockTime
+} from '../shared/exporter';
+import {
+  computeChronologicalSessionTitles,
+  formatLocalDateYYYYMMDD,
+  formatLocalTimeHHMM,
+  getSettings,
+  onSettingsChanged,
+  saveSettings,
+  setTranslationMode
+} from '../shared/storage';
+import {
+  DEFAULT_OVERLAY_HEIGHT,
+  ExtensionSettings,
+  isValidNotebookLMUrl,
+  MeetingSession,
+  normalizeNotebookLMUrl,
+  PinyinPosition,
+  RuntimeMessage,
+  SavedNotebookInfo,
+  SOURCE_LANGUAGES,
+  TARGET_LANGUAGES,
+  TranscriptSegment,
+  TranslationEngineMode,
+  UiLocale
+} from '../shared/types';
+
+let activeLiveSession: MeetingSession | null = null;
+let archivedSessions: MeetingSession[] = [];
+let selectedTranscriptSessionId = 'live';
+let settings: ExtensionSettings;
+let searchQuery = '';
+let autoScroll = true;
+let meetTabStatus = { hasMeetTab: false, inRoom: false, captionDetected: false, meetingCode: '' };
+const explanations = new Map<string, string>();
+const EMPTY_SET = new Set<string>();
+
+interface ReadingBlock {
+  groupId: string;
+  speaker: string;
+  timestamp: number;
+  sourceText: string;
+  translatedText: string;
+  segments: TranscriptSegment[];
+}
+
+const SAMPLE_PREVIEW_SRC: Record<string, string> = {
+  zh: '謝謝你！吃看看。抖音很頑固，做幾次就習慣了。',
+  en: 'Thank you! Try it out. Once you practice, it gets easy.',
+  ja: 'ありがとう！食べてみて。何度かやれば慣れますよ。',
+  ko: '고마워요! 먹어 보세요. 몇 번 해 보면 익숙해질 거예요.',
+  vi: 'Cảm ơn bạn! Thử xem nhé. Làm vài lần là sẽ quen thôi.',
+  fr: 'Merci ! Essaie ça. Avec un peu de pratique, ça devient facile.',
+  de: 'Danke! Probier es aus. Nach ein paar Mal gewöhnt man sich daran.',
+  es: '¡Gracias! Pruébalo. Con un poco de práctica te acostumbras.',
+  th: 'ขอบคุณนะ! ลองชิมดู ทำไม่กี่ครั้งเดี๋ยวก็ชินเอง'
+};
+
+const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
+  vi: 'Cảm ơn! Ăn thử xem. Douyin rất bướng, làm vài lần sẽ quen.',
+  en: 'Thank you! Try it out. Douyin is stubborn, you will get used to it.',
+  'zh-TW': '謝謝你！吃看看。抖音很頑固，做幾次就習慣了。',
+  'zh-CN': '谢谢你！吃看看。抖音很顽固，做几次就习惯了。',
+  ja: 'ありがとう！食べてみて。何回かやればすぐ慣れますよ。',
+  ko: '고마워요! 먹어 보세요. 몇 번 해 보면 금방 익숙해져요.',
+  fr: 'Merci ! Goûte ça. En le faisant quelques fois, on s’y habitue.',
+  de: 'Danke! Probier es mal. Nach ein paar Mal gewöhnt man sich daran.',
+  es: '¡Gracias! Pruébalo. Si lo haces varias veces, te acostumbras.'
+};
+
+const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
+  vi: {
+    tabSettings: 'Cài đặt',
+    tabTranscript: 'Phụ đề',
+    tabExport: 'NotebookLM',
+    statusWaiting: 'Đang chờ phụ đề',
+    statusLive: 'Đang dịch trực tiếp',
+    statusTranslationError: 'Chưa dịch được. Kiểm tra kết nối hoặc thử lại.',
+    statusGoogleFallback: 'Đang dùng bản dịch Google Translate',
+    statusEngineSaveError: 'Không lưu được nguồn dịch. Vui lòng chọn lại.',
+    secCaptionText: 'CHỮ PHỤ ĐỀ',
+    colPinyin: 'Màu Pinyin',
+    translationUnavailable: 'Chưa dịch được',
+    statusNoMeet: 'Chưa mở Google Meet',
+    statusMeetCcOff: 'Meet đang tắt phụ đề (CC)',
+    btnToggleMeetCC: 'Bật phụ đề Meet',
+    btnStartDemo: 'Bắt đầu dịch thử',
+    btnTrySample: 'Dùng thử đoạn mẫu',
+    lblSessionHistory: 'Chọn cuộc họp đã lưu',
+    lblSearchCaptions: 'Tìm câu thoại',
+    searchPlaceholder: 'Tìm câu thoại...',
+    btnJumpBottom: '↓ Mới nhất',
+    secPreview: 'XEM TRƯỚC',
+    presetDark: 'Tối',
+    presetLight: 'Sáng',
+    secLang: 'NGÔN NGỮ & DỊCH',
+    lblSourceLang: 'Ngôn ngữ họp',
+    lblTargetLang: 'Dịch sang',
+    lblEngine: 'Nguồn dịch',
+    btnShowKey: 'Hiện',
+    btnHideKey: 'Ẩn',
+    btnTestKey: 'Test',
+    secDisplay: 'HIỂN THỊ TRÊN GOOGLE MEET',
+    lblShowBox: 'Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)',
+    lblHideNative: 'Ẩn phụ đề gốc của Meet',
+    lblShowPinyin: 'Hiện Pinyin',
+    lblOverlayPos: 'Vị trí khung phụ đề',
+    btnResetPos: 'Đặt lại vị trí',
+    pipTip:
+      'Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.',
+    secAdvanced: 'Tuỳ chỉnh nâng cao',
+    secAiModels: 'MODEL AI & NGỮ CẢNH',
+    lblLiveModel: 'Model dịch chính',
+    lblFallbackModel: 'Model dự phòng',
+    lblMeetingContext: 'Chủ đề họp / thuật ngữ',
+    contextPlaceholder: 'Chủ đề họp / từ chuyên ngành (tuỳ chọn)',
+    modelQuotaHint:
+      'Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.',
+    secSegmentation: 'NGẮT ĐOẠN & KHOẢNG CÁCH',
+    lblShowSpeaker: 'Hiện tên người nói',
+    lblSentencesPerBlock: 'Số câu mỗi đoạn',
+    lblMinBlockUnits: 'Độ dài câu tối thiểu (chữ)',
+    lblClauseGap: 'Khoảng trống sau dấu chấm, phẩy',
+    secChinese: 'TIẾNG TRUNG & PINYIN',
+    lblPinyinPos: 'Vị trí Pinyin',
+    posAbove: 'Trên chữ',
+    posBelow: 'Dưới chữ',
+    lblWordGap: 'Khoảng cách cụm từ',
+    lblHideFamiliar: 'Ẩn Pinyin từ quen',
+    lblHighlightHigh: 'Đổi màu từ khó',
+    secStyle: 'MÀU SẮC & KÍCH THƯỚC',
+    colDefault: 'Màu chữ gốc',
+    colHigh: 'Màu từ khó',
+    colTrans: 'Màu chữ bản dịch',
+    colBg: 'Màu nền khung',
+    lblOpacity: 'Độ đậm nền',
+    szSrc: 'Nguyên văn',
+    szTrans: 'Bản dịch',
+    szHeight: 'Chiều cao khung',
+    btnRenameSession: 'Đổi tên',
+    btnSave: 'Lưu',
+    btnCancel: 'Huỷ',
+    btnClear: 'Xoá',
+    emptyTranscript:
+      'Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet hoặc thử đoạn mẫu ngay bên dưới.',
+    emptySearch: 'Không tìm thấy câu khớp từ khoá.',
+    lblNbSession: 'Phiên họp xuất',
+    lblNbDest: 'Notebook mặc định',
+    nbGuideTitle: 'Hướng dẫn gắn Notebook mặc định (chỉ cần làm 1 lần đầu):',
+    nbGuideStep1:
+      'Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> rồi bấm vào 1 Notebook bạn muốn lưu biên bản họp.',
+    nbGuideStep2:
+      'Copy đường link trên thanh địa chỉ dán vào ô bên dưới (hoặc chọn từ danh sách tự động):',
+    lblSavedNb: 'Notebook đã lưu',
+    nbUrlPlaceholder: 'Dán link https://notebook.google.com/notebook/...',
+    chkExportTrans: 'Kèm bản dịch (bỏ tích nếu chỉ lấy câu gốc)',
+    chkExportPinyin: 'Kèm dòng Pinyin',
+    chkDownloadMd: 'Đồng thời tải file .txt về máy',
+    exportEmptyHint:
+      'Chưa có phụ đề nào trong phiên họp này — hãy bật CC trên Meet hoặc tạo đoạn mẫu để gửi/xuất.',
+    btnSendNb: 'Gửi sang Google NotebookLM',
+    secManualExport: 'XUẤT FILE & TÓM TẮT',
+    btnDownloadTxt: 'Tải file .txt',
+    btnCopyAll: 'Copy toàn bộ',
+    btnGenSummary: 'Tóm tắt cuộc họp bằng AI',
+    btnCopy: 'Copy',
+    btnCopied: 'Đã chép',
+    btnCopyFail: 'Lỗi — Thử lại',
+    btnRetry: 'Thử lại',
+    btnExplain: 'Giải thích'
+  },
+  en: {
+    tabSettings: 'Settings',
+    tabTranscript: 'Captions',
+    tabExport: 'NotebookLM',
+    statusWaiting: 'Waiting for captions',
+    statusLive: 'Translating live',
+    statusTranslationError: 'Translation unavailable. Check the connection or retry.',
+    statusGoogleFallback: 'Showing Google Translate',
+    statusEngineSaveError: 'Could not save the engine. Please select it again.',
+    secCaptionText: 'CAPTION TEXT',
+    colPinyin: 'Pinyin color',
+    translationUnavailable: 'Translation unavailable',
+    statusNoMeet: 'Google Meet not open',
+    statusMeetCcOff: 'Meet captions (CC) are off',
+    btnToggleMeetCC: 'Turn on Meet CC',
+    btnStartDemo: 'Start demo',
+    btnTrySample: 'Try sample text',
+    lblSessionHistory: 'Saved meeting sessions',
+    lblSearchCaptions: 'Search captions',
+    searchPlaceholder: 'Search captions...',
+    btnJumpBottom: '↓ Latest',
+    secPreview: 'PREVIEW',
+    presetDark: 'Dark',
+    presetLight: 'Light',
+    secLang: 'LANGUAGE & ENGINE',
+    lblSourceLang: 'Meeting language',
+    lblTargetLang: 'Translate to',
+    lblEngine: 'Engine',
+    btnShowKey: 'Show',
+    btnHideKey: 'Hide',
+    btnTestKey: 'Test',
+    secDisplay: 'GOOGLE MEET DISPLAY',
+    lblShowBox: 'Show subtitle box (Alt+S / Ctrl+Shift+S)',
+    lblHideNative: 'Hide Meet native captions',
+    lblShowPinyin: 'Show Pinyin',
+    lblOverlayPos: 'Subtitle box position',
+    btnResetPos: 'Reset position',
+    pipTip:
+      'Tip: Press <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (or click <b>⧉ Pop out</b> on the subtitle box) to open an always-on-top window.',
+    secAdvanced: 'Advanced settings',
+    secAiModels: 'AI MODELS & CONTEXT',
+    lblLiveModel: 'Primary model',
+    lblFallbackModel: 'Fallback model',
+    lblMeetingContext: 'Meeting topic / glossary',
+    contextPlaceholder: 'Meeting topic or domain glossary (optional)',
+    modelQuotaHint:
+      'Recommended: <b>Gemma 4 31B</b> as primary (30 RPM, 14.4K RPD) + <b>Gemini 3.1 Flash Lite</b> as fallback. Shows fast Google Translate first, then refines smoothly.',
+    secSegmentation: 'SEGMENTATION & SPACING',
+    lblShowSpeaker: 'Show speaker name',
+    lblSentencesPerBlock: 'Sentences per block',
+    lblMinBlockUnits: 'Min length before break',
+    lblClauseGap: 'Gap after punctuation (. ,)',
+    secChinese: 'CHINESE & PINYIN',
+    lblPinyinPos: 'Pinyin position',
+    posAbove: 'Above',
+    posBelow: 'Below',
+    lblWordGap: 'Word spacing',
+    lblHideFamiliar: 'Hide familiar Pinyin',
+    lblHighlightHigh: 'Highlight hard words',
+    secStyle: 'COLORS & SIZES',
+    colDefault: 'Source text color',
+    colHigh: 'Hard word color',
+    colTrans: 'Translation color',
+    colBg: 'Background color',
+    lblOpacity: 'Background opacity',
+    szSrc: 'Source',
+    szTrans: 'Translation',
+    szHeight: 'Box height',
+    btnRenameSession: 'Rename',
+    btnSave: 'Save',
+    btnCancel: 'Cancel',
+    btnClear: 'Clear',
+    emptyTranscript:
+      'No captions yet. Turn on CC in Google Meet or try a sample conversation below.',
+    emptySearch: 'No captions match your search.',
+    lblNbSession: 'Meeting session',
+    lblNbDest: 'Default Notebook',
+    nbGuideTitle: 'Set up your Default Notebook (one-time setup):',
+    nbGuideStep1:
+      'Open <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> and click the Notebook where you want to save meetings.',
+    nbGuideStep2:
+      'Copy the URL from the address bar and paste it below (or pick from the list):',
+    lblSavedNb: 'Saved notebooks',
+    nbUrlPlaceholder: 'Paste https://notebook.google.com/notebook/...',
+    chkExportTrans: 'Include translation (uncheck for original only)',
+    chkExportPinyin: 'Include Pinyin line',
+    chkDownloadMd: 'Also download .txt backup file',
+    exportEmptyHint:
+      'No captions in this session yet — turn on Meet CC or load a sample to export.',
+    btnSendNb: 'Send to Google NotebookLM',
+    secManualExport: 'EXPORT & AI SUMMARY',
+    btnDownloadTxt: 'Download .txt',
+    btnCopyAll: 'Copy all',
+    btnGenSummary: 'Summarize meeting with AI',
+    btnCopy: 'Copy',
+    btnCopied: 'Copied',
+    btnCopyFail: 'Failed — Retry',
+    btnRetry: 'Retry',
+    btnExplain: 'Explain'
+  }
+};
+
+function t(key: string): string {
+  const loc = settings?.uiLocale || 'vi';
+  return UI_STRINGS[loc]?.[key] || UI_STRINGS.vi[key] || key;
+}
+
+const listEl = document.getElementById('transcript-list') as HTMLDivElement;
+const badgeCountEl = document.getElementById('badge-count') as HTMLSpanElement;
+const jumpBtnEl = document.getElementById('btn-jump-bottom') as HTMLButtonElement;
+const summaryBoxEl = document.getElementById('summary-output') as HTMLDivElement;
+const exportStatusEl = document.getElementById('export-status') as HTMLDivElement;
+const exportEmptyHintEl = document.getElementById('export-empty-hint') as HTMLDivElement;
+const geminiGroupEl = document.getElementById('gemini-config-group') as HTMLDivElement;
+const advancedAiGroupEl = document.getElementById('advanced-ai-group') as HTMLDivElement;
+const savedNotebookGroupEl = document.getElementById('saved-notebook-group') as HTMLDivElement;
+const chineseSettingsGroupEl = document.getElementById('chinese-settings-group') as HTMLDivElement;
+const rowShowPinyinEl = document.getElementById('row-show-pinyin') as HTMLLabelElement;
+const previewBoxEl = document.getElementById('live-preview-box') as HTMLDivElement;
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return `rgba(15, 23, 42, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+export async function safeCopyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+}
+
+/**
+ * Groups consecutive segments from the same speaker into longer, comfortable reading paragraphs
+ * inside the Side Panel (while keeping floating Meet overlay concise for fast live scanning).
+ */
+export function groupSegmentsForReading(segments: TranscriptSegment[]): ReadingBlock[] {
+  const blocks: ReadingBlock[] = [];
+  const MAX_GAP_MS = 60_000;
+  const MAX_CHARS = 240;
+  const MAX_SEGS_PER_BLOCK = 4;
+
+  for (const seg of segments) {
+    const prev = blocks[blocks.length - 1];
+    const canMerge =
+      prev &&
+      prev.speaker === seg.speaker &&
+      seg.timestamp - prev.segments[prev.segments.length - 1].timestamp <= MAX_GAP_MS &&
+      prev.segments.length < MAX_SEGS_PER_BLOCK &&
+      prev.sourceText.length + seg.sourceText.length <= MAX_CHARS;
+
+    if (canMerge) {
+      const srcHasCjk = /[\u4e00-\u9fff\u3040-\u30ff]/.test(prev.sourceText);
+      const srcJoiner = srcHasCjk ? '' : ' ';
+      prev.sourceText = `${prev.sourceText}${srcJoiner}${seg.sourceText}`.trim();
+      const nextTrans = seg.translatedText?.trim() || '';
+      if (nextTrans) {
+        prev.translatedText = prev.translatedText
+          ? `${prev.translatedText} ${nextTrans}`
+          : nextTrans;
+      }
+      prev.segments.push(seg);
+    } else {
+      blocks.push({
+        groupId: seg.id,
+        speaker: seg.speaker,
+        timestamp: seg.timestamp,
+        sourceText: seg.sourceText,
+        translatedText: seg.translatedText || '',
+        segments: [seg]
+      });
+    }
+  }
+
+  return blocks;
+}
+
+function getViewedSession(selectorValue = selectedTranscriptSessionId): MeetingSession | null {
+  if (selectorValue === 'live' || !selectorValue) {
+    return activeLiveSession;
+  }
+  if (activeLiveSession?.id === selectorValue) {
+    return activeLiveSession;
+  }
+  return archivedSessions.find((s) => s.id === selectorValue) || activeLiveSession;
+}
+
+async function refreshMeetStatus(): Promise<void> {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'GET_MEET_STATUS' });
+    if (res?.ok) {
+      meetTabStatus = {
+        hasMeetTab: Boolean(res.hasMeetTab),
+        inRoom: Boolean(res.inRoom),
+        captionDetected: Boolean(res.captionDetected),
+        meetingCode: res.meetingCode || ''
+      };
+      updateLiveStatusBar();
+    }
+  } catch {
+    // Ignore when background not ready
+  }
+}
+
+function updateLiveStatusBar(): void {
+  const pairEl = document.getElementById('lbl-lang-pair');
+  const statusEl = document.getElementById('lbl-live-status');
+  const startBtn = document.getElementById('btn-start-meet-cc') as HTMLButtonElement | null;
+  if (!settings) return;
+
+  const isEn = settings.uiLocale === 'en';
+  const srcObj = SOURCE_LANGUAGES.find((l) => l.code === settings.sourceLang);
+  const tgtObj = TARGET_LANGUAGES.find((l) => l.code === settings.targetLang);
+  const srcLabel = srcObj ? (isEn ? srcObj.labelEn : srcObj.labelVi) : settings.sourceLang;
+  const tgtLabel = tgtObj ? (isEn ? tgtObj.labelEn : tgtObj.labelVi) : settings.targetLang;
+  if (pairEl) {
+    pairEl.textContent = `${srcLabel} → ${tgtLabel}`;
+  }
+
+  const segments = activeLiveSession?.segments || [];
+  const latest = segments.at(-1);
+  const retryBtn = document.getElementById('btn-retry-translation');
+  retryBtn?.classList.toggle('hidden', !segments.some((seg) => seg.status === 'error'));
+  if (statusEl) {
+    if (latest?.status === 'error') {
+      statusEl.textContent = t('statusTranslationError');
+    } else if (settings.translationMode !== 'google_free' && latest?.status === 'done' &&
+               latest.engine === 'google_fast') {
+      statusEl.textContent = t('statusGoogleFallback');
+    } else if (meetTabStatus.captionDetected || segments.length) {
+      statusEl.textContent = t('statusLive');
+    } else if (meetTabStatus.inRoom) {
+      statusEl.textContent = t('statusMeetCcOff');
+    } else if (!meetTabStatus.hasMeetTab) {
+      statusEl.textContent = t('statusNoMeet');
+    } else {
+      statusEl.textContent = t('statusWaiting');
+    }
+  }
+
+  if (startBtn) {
+    startBtn.textContent = meetTabStatus.hasMeetTab ? t('btnToggleMeetCC') : t('btnStartDemo');
+  }
+}
+
+async function initSidePanel(): Promise<void> {
+  settings = await getSettings();
+  applyUiLocale(settings.uiLocale || 'vi');
+  populateLanguageDropdowns(settings);
+  populateSettingsForm(settings);
+  renderLivePreview();
+  setupTabs();
+  setupTranscriptActions();
+  setupExportActions();
+  setupSettingsActions();
+
+  const res = await chrome.runtime.sendMessage({ type: 'GET_SESSION_STATE' });
+  if (res?.ok) {
+    activeLiveSession = res.session || null;
+    archivedSessions = Array.isArray(res.archive) ? res.archive : [];
+    populateSessionSelectors();
+    renderAll();
+  }
+
+  refreshMeetStatus().catch(() => {});
+  setInterval(() => refreshMeetStatus().catch(() => {}), 5000);
+
+  onSettingsChanged((next) => {
+    const localeChanged = next.uiLocale !== settings.uiLocale;
+    settings = next;
+    if (localeChanged) {
+      applyUiLocale(next.uiLocale || 'vi');
+      populateLanguageDropdowns(next);
+      populateSessionSelectors();
+    }
+    populateSettingsForm(next);
+    updateLiveStatusBar();
+    renderLivePreview();
+    renderTranscript(true);
+  });
+
+  chrome.runtime.onMessage.addListener((msg: RuntimeMessage) => {
+    if (msg.type === 'SEGMENT_TRANSLATED') {
+      if (!activeLiveSession) {
+        activeLiveSession = {
+          id: `${msg.segment.meetingCode}-${Date.now()}`,
+          meetingCode: msg.segment.meetingCode,
+          title: `Meeting ${msg.segment.meetingCode}`,
+          startedAt: Date.now(),
+          updatedAt: Date.now(),
+          segments: [msg.segment]
+        };
+      } else {
+        const idx = activeLiveSession.segments.findIndex((s) => s.id === msg.segment.id);
+        if (idx >= 0) {
+          activeLiveSession.segments[idx] = msg.segment;
+        } else {
+          activeLiveSession.segments.push(msg.segment);
+        }
+      }
+      populateSessionSelectors();
+      if (selectedTranscriptSessionId === 'live') {
+        renderTranscript(false);
+      }
+      updateHeaderMeta();
+      updateLiveStatusBar();
+      updateExportButtonsState();
+    } else if (msg.type === 'SESSION_UPDATED') {
+      activeLiveSession = msg.session;
+      chrome.runtime
+        .sendMessage({ type: 'GET_SESSION_ARCHIVE' })
+        .then((r) => {
+          if (Array.isArray(r?.archive)) archivedSessions = r.archive;
+          populateSessionSelectors();
+          renderAll();
+        })
+        .catch(() => renderAll());
+    }
+  });
+}
+
+function applyUiLocale(locale: UiLocale): void {
+  document.documentElement.lang = locale;
+  const dict = UI_STRINGS[locale] || UI_STRINGS.vi;
+  const langBtn = document.getElementById('btn-ui-lang');
+  if (langBtn) langBtn.textContent = locale.toUpperCase();
+
+  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n;
+    if (key && dict[key]) {
+      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1') {
+        el.innerHTML = dict[key];
+      } else {
+        el.textContent = dict[key];
+      }
+    }
+  });
+
+  const searchInp = document.getElementById('search-input') as HTMLInputElement | null;
+  if (searchInp) searchInp.placeholder = dict.searchPlaceholder;
+
+  const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
+  if (ctxInp) ctxInp.placeholder = dict.contextPlaceholder;
+
+  const nbUrlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement | null;
+  if (nbUrlInp) nbUrlInp.placeholder = dict.nbUrlPlaceholder;
+
+  const sentSel = document.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
+  if (sentSel) {
+    const isEn = locale === 'en';
+    const labels = isEn
+      ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
+      : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
+    Array.from(sentSel.options).forEach((opt, i) => {
+      if (labels[i]) opt.textContent = labels[i];
+    });
+  }
+
+  updateLiveStatusBar();
+}
+
+function populateLanguageDropdowns(s: ExtensionSettings): void {
+  const isEn = s.uiLocale === 'en';
+  const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+
+  srcSel.innerHTML = '';
+  for (const lang of SOURCE_LANGUAGES) {
+    const opt = document.createElement('option');
+    opt.value = lang.code;
+    opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+    srcSel.appendChild(opt);
+  }
+  srcSel.value = s.sourceLang || 'zh-TW';
+
+  tgtSel.innerHTML = '';
+  for (const lang of TARGET_LANGUAGES) {
+    const opt = document.createElement('option');
+    opt.value = lang.code;
+    opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+    tgtSel.appendChild(opt);
+  }
+  tgtSel.value = s.targetLang || 'vi';
+}
+
+function resolveSessionTitleMap(): Map<string, string> {
+  return computeChronologicalSessionTitles(activeLiveSession, archivedSessions);
+}
+
+function getSessionDisplayTitle(s: MeetingSession, titleMap?: Map<string, string>): string {
+  const map = titleMap || resolveSessionTitleMap();
+  const key = s.id || `${s.meetingCode}-${s.startedAt}`;
+  return (
+    map.get(key) ||
+    s.title?.trim() ||
+    `${formatLocalDateYYYYMMDD(s.startedAt)} ${formatLocalTimeHHMM(s.startedAt)} #1`
+  );
+}
+
+function populateSessionSelectors(): void {
+  const histSel = document.getElementById('sel-session-history') as HTMLSelectElement;
+  const expSel = document.getElementById('sel-export-session') as HTMLSelectElement;
+  const prevHistVal = histSel.value || 'live';
+  const prevExpVal = expSel.value || 'live';
+  const isEn = settings?.uiLocale === 'en';
+  const titleMap = resolveSessionTitleMap();
+
+  const buildOpts = (sel: HTMLSelectElement, keepVal: string) => {
+    sel.innerHTML = '';
+    const liveCount = activeLiveSession?.segments.length || 0;
+    const now = Date.now();
+    const liveTitle = activeLiveSession
+      ? getSessionDisplayTitle(activeLiveSession, titleMap)
+      : `${formatLocalDateYYYYMMDD(now)} ${formatLocalTimeHHMM(now)} #1`;
+    const liveOpt = document.createElement('option');
+    liveOpt.value = 'live';
+    liveOpt.textContent = isEn
+      ? `${liveTitle} (${liveCount} lines)`
+      : `${liveTitle} (${liveCount} câu)`;
+    sel.appendChild(liveOpt);
+
+    for (const s of archivedSessions) {
+      if (activeLiveSession && s.id === activeLiveSession.id) continue;
+      const opt = document.createElement('option');
+      opt.value = s.id || s.meetingCode;
+      const title = getSessionDisplayTitle(s, titleMap);
+      opt.textContent = isEn
+        ? `${title} (${s.segments.length} lines)`
+        : `${title} (${s.segments.length} câu)`;
+      sel.appendChild(opt);
+    }
+
+    if (Array.from(sel.options).some((o) => o.value === keepVal)) {
+      sel.value = keepVal;
+    }
+  };
+
+  buildOpts(histSel, prevHistVal);
+  buildOpts(expSel, prevExpVal);
+  updateExportButtonsState();
+}
+
+function setupTabs(): void {
+  const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab'));
+  const panels = Array.from(document.querySelectorAll<HTMLElement>('.tab-panel'));
+
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      tabBtns.forEach((b) => {
+        const isActive = b === btn;
+        b.classList.toggle('active', isActive);
+        b.setAttribute('aria-selected', String(isActive));
+      });
+      panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
+      if (target === 'export') {
+        updateExportButtonsState();
+      }
+    });
+  });
+
+  document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
+    const nextLocale: UiLocale = settings.uiLocale === 'en' ? 'vi' : 'en';
+    await saveSettings({ uiLocale: nextLocale });
+  });
+}
+
+function getPreviewSamplePair(sourceLang: string, targetLang: string): { src: string; trans: string } {
+  const srcKey = sourceLang.startsWith('zh') || sourceLang === 'auto' ? 'zh' : sourceLang;
+  const src = SAMPLE_PREVIEW_SRC[srcKey] || SAMPLE_PREVIEW_SRC.en;
+  const trans = SAMPLE_PREVIEW_TARGET[targetLang] || SAMPLE_PREVIEW_TARGET.en;
+  return { src, trans };
+}
+
+const PREVIEW_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
+const PREVIEW_CLAUSE_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
+
+function appendPreviewClauseGaps(el: HTMLElement, text: string, clauseGapPx: number): void {
+  el.innerHTML = '';
+  const parts = text.split(PREVIEW_CLAUSE_SPLIT_RE);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0) {
+      const sp = document.createElement('span');
+      sp.className = 'pv-clause-sep';
+      sp.style.marginRight = `${clauseGapPx}px`;
+      sp.textContent = part;
+      el.appendChild(sp);
+    } else {
+      el.appendChild(document.createTextNode(part));
+    }
+  }
+}
+
+function renderLivePreview(): void {
+  if (!previewBoxEl || !settings) return;
+  previewBoxEl.style.background = hexToRgba(
+    settings.overlayBgColor || '#0f172a',
+    settings.overlayOpacity ?? 0.88
+  );
+  previewBoxEl.innerHTML = '';
+
+  const isChinese =
+    (settings.sourceLang || 'zh-TW').startsWith('zh') || settings.sourceLang === 'auto';
+  const clauseGap = settings.clauseGapPx ?? 22;
+  const wordGap = settings.wordSpacing === false ? 0 : (settings.wordGapPx ?? 11);
+  const sample = getPreviewSamplePair(settings.sourceLang || 'zh-TW', settings.targetLang || 'vi');
+
+  if (isChinese) {
+    const zhLine = document.createElement('div');
+    zhLine.className = `pv-zh-line ${settings.pinyinPosition === 'below' ? 'pinyin-below' : ''}`;
+    zhLine.style.columnGap = `${wordGap}px`;
+
+    const clauseTokens = analyzeChineseSentence(sample.src);
+    clauseTokens.forEach((tok, tIdx) => {
+      if (!tok.isChineseWord) {
+        const p = document.createElement('span');
+        p.textContent = tok.surface;
+        p.style.fontSize = `${settings.zhFontSize}px`;
+        p.style.color = settings.zhColor || '#ffffff';
+        p.style.marginLeft = `-${Math.round(wordGap * 0.5)}px`;
+        if (PREVIEW_PUNCT_RE.test(tok.surface.trim()) && tIdx < clauseTokens.length - 1) {
+          p.style.marginRight = `${clauseGap}px`;
+        }
+        zhLine.appendChild(p);
+        return;
+      }
+
+      const st = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
+      const wEl = document.createElement('span');
+      wEl.className = 'pv-word';
+      wEl.style.color =
+        st.colorType === 'high'
+          ? settings.highLevelColor || '#fbbf24'
+          : settings.zhColor || '#ffffff';
+
+      if (st.showPinyin && tok.pinyin) {
+        const py = document.createElement('span');
+        py.className = 'pv-py';
+        py.style.fontSize = `${settings.pinyinFontSize}px`;
+        if (settings.pinyinColor) py.style.color = settings.pinyinColor;
+        py.textContent = tok.pinyin;
+        wEl.appendChild(py);
+      }
+
+      const hz = document.createElement('span');
+      hz.className = 'pv-hz';
+      hz.style.fontSize = `${settings.zhFontSize}px`;
+      hz.textContent = tok.surface;
+      wEl.appendChild(hz);
+
+      zhLine.appendChild(wEl);
+    });
+    previewBoxEl.appendChild(zhLine);
+  } else {
+    const srcLine = document.createElement('div');
+    srcLine.style.fontSize = `${settings.zhFontSize}px`;
+    srcLine.style.color = settings.zhColor || '#ffffff';
+    appendPreviewClauseGaps(srcLine, sample.src, clauseGap);
+    previewBoxEl.appendChild(srcLine);
+  }
+
+  const viLine = document.createElement('div');
+  viLine.className = 'pv-vi';
+  viLine.style.fontSize = `${settings.viFontSize}px`;
+  viLine.style.color = settings.viColor || '#cbd5e1';
+  appendPreviewClauseGaps(viLine, sample.trans, clauseGap);
+  previewBoxEl.appendChild(viLine);
+}
+
+async function triggerToggleMeetOrDemo(): Promise<void> {
+  if (meetTabStatus.hasMeetTab) {
+    const res = await chrome.runtime.sendMessage({ type: 'TOGGLE_MEET_CC' }).catch(() => null);
+    if (!res?.ok) {
+      await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
+    } else {
+      setTimeout(() => refreshMeetStatus().catch(() => {}), 800);
+    }
+  } else {
+    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
+  }
+}
+
+function setupTranscriptActions(): void {
+  const histSel = document.getElementById('sel-session-history') as HTMLSelectElement;
+  const renameRow = document.getElementById('session-rename-row') as HTMLDivElement | null;
+  const renameInp = document.getElementById('inp-rename-session') as HTMLInputElement | null;
+
+  const closeRenameRow = () => {
+    renameRow?.classList.add('hidden');
+  };
+
+  const commitRename = async () => {
+    const newTitle = (renameInp?.value || '').trim();
+    const viewed = getViewedSession();
+    if (!newTitle || !viewed) {
+      closeRenameRow();
+      return;
+    }
+    const targetId = selectedTranscriptSessionId === 'live' ? viewed.id || 'live' : viewed.id || selectedTranscriptSessionId;
+    const res = await chrome.runtime
+      .sendMessage({ type: 'RENAME_SESSION', sessionId: targetId, title: newTitle })
+      .catch(() => null);
+    if (res?.ok) {
+      if (res.session) activeLiveSession = res.session;
+      if (Array.isArray(res.archive)) archivedSessions = res.archive;
+      populateSessionSelectors();
+    }
+    closeRenameRow();
+  };
+
+  document.getElementById('btn-rename-session')?.addEventListener('click', () => {
+    const viewed = getViewedSession();
+    if (!viewed || !renameRow || !renameInp) return;
+    renameInp.value = getSessionDisplayTitle(viewed);
+    renameRow.classList.remove('hidden');
+    renameInp.focus();
+    renameInp.select();
+  });
+
+  document.getElementById('btn-rename-save')?.addEventListener('click', () => {
+    commitRename().catch(() => {});
+  });
+  document.getElementById('btn-rename-cancel')?.addEventListener('click', closeRenameRow);
+  renameInp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      commitRename().catch(() => {});
+    } else if (e.key === 'Escape') {
+      closeRenameRow();
+    }
+  });
+
+  histSel.addEventListener('change', () => {
+    closeRenameRow();
+    selectedTranscriptSessionId = histSel.value;
+    renderTranscript(true);
+    updateExportButtonsState();
+  });
+
+  const searchInp = document.getElementById('search-input') as HTMLInputElement;
+  searchInp.addEventListener('input', () => {
+    searchQuery = searchInp.value.trim().toLowerCase();
+    renderTranscript(true);
+  });
+
+  const retryButton = document.getElementById('btn-retry-translation') as HTMLButtonElement;
+  retryButton.addEventListener('click', async () => {
+    retryButton.disabled = true;
+    try {
+      await chrome.runtime.sendMessage({ type: 'RETRY_TRANSLATION' });
+    } catch (error) {
+      console.warn('Retry translation failed:', error);
+    } finally {
+      retryButton.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-start-meet-cc')?.addEventListener('click', () => {
+    triggerToggleMeetOrDemo().catch(() => {});
+  });
+
+  document.getElementById('btn-empty-toggle-cc')?.addEventListener('click', () => {
+    triggerToggleMeetOrDemo().catch(() => {});
+  });
+
+  document.getElementById('btn-try-sample')?.addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
+  });
+
+  document.getElementById('btn-clear')?.addEventListener('click', async () => {
+    const viewed = getViewedSession();
+    if (!viewed) return;
+
+    const isEn = settings?.uiLocale === 'en';
+    if (selectedTranscriptSessionId !== 'live' && viewed.id) {
+      if (!confirm(isEn ? 'Delete this archived session?' : 'Xoá phiên họp đã lưu này khỏi lịch sử?'))
+        return;
+      const res = await chrome.runtime.sendMessage({
+        type: 'DELETE_ARCHIVED_SESSION',
+        sessionId: viewed.id
+      });
+      if (Array.isArray(res?.archive)) archivedSessions = res.archive;
+      selectedTranscriptSessionId = 'live';
+      populateSessionSelectors();
+      renderAll();
+      return;
+    }
+
+    if (viewed.segments.length === 0) return;
+    if (!confirm(isEn ? 'Clear captions in current session?' : 'Xoá phụ đề của phiên hiện tại?'))
+      return;
+    explanations.clear();
+    const res = await chrome.runtime.sendMessage({ type: 'CLEAR_SESSION' });
+    if (res?.ok) {
+      activeLiveSession = res.session;
+      populateSessionSelectors();
+      renderAll();
+    }
+  });
+
+  listEl.addEventListener('scroll', () => {
+    const distanceToBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight;
+    autoScroll = distanceToBottom < 65;
+    jumpBtnEl.classList.toggle('hidden', autoScroll);
+  });
+
+  jumpBtnEl.addEventListener('click', () => {
+    autoScroll = true;
+    listEl.scrollTop = listEl.scrollHeight;
+    jumpBtnEl.classList.add('hidden');
+  });
+}
+
+function updateExportButtonsState(): void {
+  const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
+  const targetSession = getViewedSession(expSessionSel?.value || 'live');
+  const hasSegments = Boolean(targetSession && targetSession.segments.length > 0);
+
+  const sendBtn = document.getElementById('btn-send-notebooklm') as HTMLButtonElement | null;
+  const dlBtn = document.getElementById('btn-download-md') as HTMLButtonElement | null;
+  const copyBtn = document.getElementById('btn-copy-all') as HTMLButtonElement | null;
+  const sumBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement | null;
+  const clearBtn = document.getElementById('btn-clear') as HTMLButtonElement | null;
+
+  if (sendBtn) sendBtn.disabled = !hasSegments;
+  if (dlBtn) dlBtn.disabled = !hasSegments;
+  if (copyBtn) copyBtn.disabled = !hasSegments;
+  if (sumBtn) sumBtn.disabled = !hasSegments;
+
+  const viewedTranscript = getViewedSession(selectedTranscriptSessionId);
+  if (clearBtn) {
+    clearBtn.disabled = !viewedTranscript || viewedTranscript.segments.length === 0;
+  }
+
+  exportEmptyHintEl?.classList.toggle('hidden', hasSegments);
+}
+
+function showExportStatusWithActions(
+  msg: string,
+  isWarn: boolean,
+  actions?: { label: string; onClick: () => void }[]
+): void {
+  exportStatusEl.innerHTML = '';
+  exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
+  const textDiv = document.createElement('div');
+  textDiv.textContent = msg;
+  exportStatusEl.appendChild(textDiv);
+
+  if (actions && actions.length > 0) {
+    const actRow = document.createElement('div');
+    actRow.className = 'status-actions';
+    for (const act of actions) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sample-link-btn';
+      btn.textContent = act.label;
+      btn.addEventListener('click', act.onClick);
+      actRow.appendChild(btn);
+    }
+    exportStatusEl.appendChild(actRow);
+  }
+}
+
+function setupExportActions(): void {
+  const sendNblmBtn = document.getElementById('btn-send-notebooklm') as HTMLButtonElement;
+  const alsoDlChk = document.getElementById('chk-also-download-md') as HTMLInputElement;
+  const expTransChk = document.getElementById('chk-export-translation') as HTMLInputElement;
+  const expPinyinChk = document.getElementById('chk-export-pinyin') as HTMLInputElement;
+  const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement;
+  const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
+  const urlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement;
+
+  const getExportOpts = () => ({
+    includePinyin: expPinyinChk.checked,
+    includeTranslation: expTransChk.checked
+  });
+
+  expSessionSel.addEventListener('change', () => updateExportButtonsState());
+
+  document.getElementById('btn-export-try-sample')?.addEventListener('click', async () => {
+    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
+  });
+
+  expTransChk.addEventListener('change', () => {
+    saveSettings({ exportIncludeTranslation: expTransChk.checked }).catch(() => {});
+  });
+  expPinyinChk.addEventListener('change', () => {
+    saveSettings({ exportIncludePinyin: expPinyinChk.checked }).catch(() => {});
+  });
+
+  const defaultNbGuideEl = document.getElementById('default-nb-guide') as HTMLDivElement;
+
+  const updateDefaultNbGuideVisibility = () => {
+    const hasLink = isValidNotebookLMUrl(urlInp.value);
+    defaultNbGuideEl?.classList.toggle('hidden', hasLink);
+  };
+
+  savedSel.addEventListener('change', async () => {
+    if (savedSel.value) {
+      urlInp.value = savedSel.value;
+      updateDefaultNbGuideVisibility();
+      await saveSettings({ defaultNotebookUrl: savedSel.value });
+    }
+  });
+
+  urlInp.addEventListener('input', updateDefaultNbGuideVisibility);
+  urlInp.addEventListener('change', async () => {
+    updateDefaultNbGuideVisibility();
+    await saveSettings({ defaultNotebookUrl: urlInp.value.trim() });
+  });
+
+  const withResolvedTitle = (session: MeetingSession): MeetingSession => ({
+    ...session,
+    title: getSessionDisplayTitle(session)
+  });
+
+  const downloadSessionTxt = (targetSession: MeetingSession) => {
+    const resolved = withResolvedTitle(targetSession);
+    const txt = buildMarkdownExport(resolved, [], getExportOpts());
+    const datePart = new Date(resolved.startedAt).toISOString().slice(0, 10);
+    downloadTextFile(`meet-${resolved.meetingCode}-${datePart}.txt`, txt);
+    showExportStatus(
+      settings?.uiLocale === 'en' ? 'Downloaded .txt file.' : 'Đã tải xuống file văn bản (.txt).'
+    );
+  };
+
+  const executeNotebookLMSend = async (useSampleIfEmpty = false) => {
+    const isEn = settings?.uiLocale === 'en';
+    const rawTargetSession = getViewedSession(expSessionSel.value);
+    const targetSession = rawTargetSession ? withResolvedTitle(rawTargetSession) : null;
+    const typedUrl = normalizeNotebookLMUrl(urlInp.value);
+    const hasValidTypedUrl = isValidNotebookLMUrl(typedUrl);
+
+    if (!hasValidTypedUrl) {
+      updateDefaultNbGuideVisibility();
+      urlInp.focus();
+      showExportStatus(
+        isEn
+          ? 'Please set your Default Notebook URL first using the 2 steps above.'
+          : 'Bạn chưa gắn link Notebook mặc định! Hãy làm theo 2 bước hướng dẫn màu xanh ở trên để dán link Notebook.',
+        true
+      );
+      return;
+    }
+
+    if ((!targetSession || targetSession.segments.length === 0) && !useSampleIfEmpty) {
+      updateExportButtonsState();
+      return;
+    }
+
+    sendNblmBtn.disabled = true;
+    const exportOptions = getExportOpts();
+    let copiedToClipboard = false;
+    let lastContent = '';
+    try {
+      if (targetSession && targetSession.segments.length > 0) {
+        const localPreview = buildNotebookLMSource(targetSession, [], exportOptions);
+        lastContent = localPreview.content;
+        copiedToClipboard = await safeCopyText(localPreview.content);
+      }
+
+      await saveSettings({
+        notebookTargetMode: 'saved_notebook',
+        defaultNotebookUrl: typedUrl
+      });
+
+      const res = await chrome.runtime.sendMessage({
+        type: 'PREPARE_NOTEBOOKLM',
+        sessionId: targetSession?.id,
+        meetingCode: targetSession?.meetingCode,
+        sessionSnapshot:
+          targetSession && targetSession.segments.length > 0 ? targetSession : undefined,
+        exportOptions,
+        targetMode: 'saved_notebook',
+        targetNotebookUrl: typedUrl,
+        useSampleIfEmpty
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Failed to prepare NotebookLM payload');
+
+      lastContent = res.content || lastContent;
+      if (!copiedToClipboard && res.content) {
+        copiedToClipboard = await safeCopyText(res.content);
+      }
+      if (alsoDlChk.checked && res.mdContent) {
+        downloadTextFile(res.fileName || 'meet-transcript.txt', res.mdContent);
+      }
+
+      if (copiedToClipboard) {
+        showExportStatus(
+          isEn
+            ? 'Copied to clipboard & opened NotebookLM for auto-upload (press Cmd+V / Ctrl+V if auto-upload fails).'
+            : 'Đã sao chép vào bộ nhớ & mở trang Notebook mới để tự động tải lên (nếu tải tự động lỗi, nhấn Cmd+V / Ctrl+V để dán).'
+        );
+      } else {
+        showExportStatusWithActions(
+          isEn
+            ? 'Opened NotebookLM, but automatic clipboard copy failed. Retry copy or download .txt instead.'
+            : 'Đã mở NotebookLM, nhưng không thể tự sao chép vào bộ nhớ (Clipboard). Bạn có thể thử lại hoặc tải file .txt.',
+          true,
+          [
+            {
+              label: t('btnRetry'),
+              onClick: async () => {
+                const ok = await safeCopyText(lastContent);
+                if (ok) {
+                  showExportStatus(
+                    isEn ? 'Copied to clipboard!' : 'Đã sao chép thành công vào bộ nhớ!'
+                  );
+                }
+              }
+            },
+            ...(targetSession
+              ? [{ label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }]
+              : [])
+          ]
+        );
+      }
+    } catch (err) {
+      if (targetSession && targetSession.segments.length > 0 && !copiedToClipboard) {
+        const fallbackDoc = buildNotebookLMSource(targetSession, [], exportOptions);
+        lastContent = fallbackDoc.content;
+        copiedToClipboard = await safeCopyText(fallbackDoc.content);
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (copiedToClipboard) {
+        showExportStatus(
+          isEn
+            ? `Copied transcript to clipboard. Please open NotebookLM and paste (${errMsg}).`
+            : `Đã sao chép toàn bộ nội dung vào bộ nhớ (Clipboard). Vui lòng mở Notebook và nhấn Cmd+V / Ctrl+V để dán! (${errMsg})`,
+          true
+        );
+      } else {
+        showExportStatusWithActions(
+          isEn
+            ? `Failed to send and could not copy to clipboard (${errMsg}). Please retry or download .txt.`
+            : `Gửi thất bại và không thể sao chép vào bộ nhớ (${errMsg}). Hãy bấm Thử lại hoặc Tải file .txt.`,
+          true,
+          [
+            {
+              label: t('btnRetry'),
+              onClick: () => executeNotebookLMSend(useSampleIfEmpty).catch(() => {})
+            },
+            ...(targetSession
+              ? [{ label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }]
+              : [])
+          ]
+        );
+      }
+    } finally {
+      updateExportButtonsState();
+    }
+  };
+
+  sendNblmBtn.addEventListener('click', () => {
+    executeNotebookLMSend(false).catch(() => {});
+  });
+
+  document.getElementById('btn-download-md')?.addEventListener('click', () => {
+    const targetSession = getViewedSession(expSessionSel.value);
+    if (!targetSession || targetSession.segments.length === 0) return;
+    downloadSessionTxt(targetSession);
+  });
+
+  const performCopyAll = async () => {
+    const isEn = settings?.uiLocale === 'en';
+    const targetSession = getViewedSession(expSessionSel.value);
+    if (!targetSession || targetSession.segments.length === 0) return;
+    const text = buildMarkdownExport(targetSession, [], getExportOpts());
+    const ok = await safeCopyText(text);
+    if (ok) {
+      showExportStatus(
+        isEn
+          ? 'Copied full transcript to clipboard.'
+          : 'Đã sao chép toàn bộ phụ đề vào Clipboard.'
+      );
+    } else {
+      showExportStatusWithActions(
+        isEn
+          ? 'Could not copy to clipboard. Please retry or download .txt.'
+          : 'Không thể sao chép vào Clipboard. Hãy bấm Thử lại hoặc Tải file .txt.',
+        true,
+        [
+          { label: t('btnRetry'), onClick: () => performCopyAll().catch(() => {}) },
+          { label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }
+        ]
+      );
+    }
+  };
+
+  document.getElementById('btn-copy-all')?.addEventListener('click', () => {
+    performCopyAll().catch(() => {});
+  });
+
+  const summaryBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement;
+  summaryBtn.addEventListener('click', async () => {
+    const isEn = settings?.uiLocale === 'en';
+    const targetSession = getViewedSession(expSessionSel.value);
+    if (!targetSession || targetSession.segments.length === 0) return;
+    summaryBtn.disabled = true;
+    const origLabel = summaryBtn.textContent;
+    summaryBtn.textContent = isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
+    summaryBoxEl.classList.remove('hidden');
+    summaryBoxEl.textContent = isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
+
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'GENERATE_SUMMARY',
+        sessionId: targetSession.id,
+        meetingCode: targetSession.meetingCode
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Could not generate summary');
+      summaryBoxEl.textContent = res.summary;
+    } catch (err) {
+      summaryBoxEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      summaryBtn.textContent = origLabel;
+      updateExportButtonsState();
+    }
+  });
+}
+
+function setupSettingsActions(): void {
+  const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
+  const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
+  const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
+  const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
+  const opacityInp = document.getElementById('inp-opacity') as HTMLInputElement;
+  const opacityLbl = document.getElementById('lbl-opacity') as HTMLSpanElement;
+
+  const wordGapRng = document.getElementById('rng-word-gap') as HTMLInputElement;
+  const wordGapLbl = document.getElementById('lbl-word-gap') as HTMLSpanElement;
+
+  const clauseGapRng = document.getElementById('rng-clause-gap') as HTMLInputElement;
+  const clauseGapLbl = document.getElementById('lbl-clause-gap') as HTMLSpanElement;
+
+  const minUnitsRng = document.getElementById('rng-min-units') as HTMLInputElement;
+  const minUnitsNum = document.getElementById('inp-min-units') as HTMLInputElement;
+
+  const hidePresetSel = document.getElementById('sel-hide-pinyin-preset') as HTMLSelectElement;
+  const hideRng = document.getElementById('rng-hide-pinyin') as HTMLInputElement;
+  const hideNum = document.getElementById('inp-hide-pinyin') as HTMLInputElement;
+
+  const highRng = document.getElementById('rng-high-level') as HTMLInputElement;
+  const highNum = document.getElementById('inp-high-level') as HTMLInputElement;
+
+  setupCaptionFontSizes();
+  const engineSelect = document.getElementById('sel-translation-mode') as HTMLSelectElement;
+  const engineStatus = document.getElementById('engine-save-status') as HTMLElement;
+  engineSelect.addEventListener('change', async () => {
+    engineStatus.classList.add('hidden');
+    try {
+      await setTranslationMode(engineSelect.value as TranslationEngineMode);
+    } catch {
+      engineSelect.value = settings.translationMode;
+      engineStatus.textContent = t('statusEngineSaveError');
+      engineStatus.classList.remove('hidden');
+    }
+  });
+
+  const pinyinColor = document.getElementById('inp-pinyin-color') as HTMLInputElement;
+  const savePinyinColor = () => saveSettings({ pinyinColor: pinyinColor.value }).catch(console.warn);
+  pinyinColor.addEventListener('change', savePinyinColor);
+
+  const advDetails = document.getElementById('advanced-settings') as HTMLDetailsElement | null;
+  advDetails?.addEventListener('toggle', () => {
+    if (advDetails.open) {
+      advDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
+
+  document.getElementById('btn-reset-overlay-pos')?.addEventListener('click', async () => {
+    await saveSettings({
+      overlayWidth: undefined, overlayHeight: DEFAULT_OVERLAY_HEIGHT,
+      overlayLeft: undefined, overlayTop: undefined
+    });
+    await chrome.runtime.sendMessage({ type: 'RESET_OVERLAY_POSITION' }).catch(() => {});
+  });
+
+  document.getElementById('btn-preset-dark')?.addEventListener('click', async () => {
+    await saveSettings({
+      overlayBgColor: '#0f172a',
+      zhColor: '#ffffff',
+      pinyinColor: undefined,
+      highLevelColor: '#fbbf24',
+      viColor: '#cbd5e1',
+      overlayOpacity: 0.88
+    });
+  });
+
+  document.getElementById('btn-preset-light')?.addEventListener('click', async () => {
+    await saveSettings({
+      overlayBgColor: '#ffffff',
+      zhColor: '#334155',
+      pinyinColor: undefined,
+      highLevelColor: '#d97706',
+      viColor: '#0f172a',
+      overlayOpacity: 0.95
+    });
+  });
+
+  hidePresetSel.addEventListener('change', () => {
+    if (hidePresetSel.value !== 'custom') {
+      hideRng.value = hidePresetSel.value;
+      hideNum.value = hidePresetSel.value;
+      bindSave();
+    }
+  });
+  hideRng.addEventListener('input', () => {
+    hideNum.value = hideRng.value;
+    syncPresetSelectValue(hidePresetSel, Number(hideRng.value));
+    bindSave();
+  });
+  hideNum.addEventListener('change', () => {
+    const clamped = Math.max(0, Math.min(5000, Number(hideNum.value || 0)));
+    hideNum.value = String(clamped);
+    hideRng.value = String(clamped);
+    syncPresetSelectValue(hidePresetSel, clamped);
+    bindSave();
+  });
+
+  minUnitsRng.addEventListener('input', () => {
+    minUnitsNum.value = minUnitsRng.value;
+    bindSave();
+  });
+  minUnitsNum.addEventListener('change', () => {
+    const clamped = Math.max(5, Math.min(80, Number(minUnitsNum.value || 12)));
+    minUnitsNum.value = String(clamped);
+    minUnitsRng.value = String(Math.min(60, clamped));
+    bindSave();
+  });
+
+  highRng.addEventListener('input', () => {
+    highNum.value = highRng.value;
+    bindSave();
+  });
+  highNum.addEventListener('change', () => {
+    const clamped = Math.max(0, Math.min(5000, Number(highNum.value || 0)));
+    highNum.value = String(clamped);
+    highRng.value = String(clamped);
+    bindSave();
+  });
+
+  toggleKeyBtn.addEventListener('click', () => {
+    const isPwd = apiKeyInp.type === 'password';
+    apiKeyInp.type = isPwd ? 'text' : 'password';
+    toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
+  });
+
+  testKeyBtn.addEventListener('click', async () => {
+    const isEn = settings?.uiLocale === 'en';
+    const key = apiKeyInp.value.trim();
+    if (!key) {
+      testResultEl.textContent = isEn ? 'Please enter an API Key first' : 'Hãy nhập API Key trước';
+      return;
+    }
+    await saveSettings({ geminiApiKey: key });
+    testKeyBtn.disabled = true;
+    testResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
+    try {
+      const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
+      const res = await chrome.runtime.sendMessage({
+        type: 'TEST_GEMINI_KEY',
+        apiKey: key,
+        model
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Invalid key');
+      testResultEl.textContent = `OK [${res.usedModel}] (${res.latencyMs}ms)`;
+      const refreshed = await getSettings();
+      populateSettingsForm(refreshed);
+    } catch (err) {
+      testResultEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      testKeyBtn.disabled = false;
+    }
+  });
+
+  const bindSave = () => {
+    const srcLang = (document.getElementById('sel-source-lang') as HTMLSelectElement).value;
+    const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
+    chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
+    rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
+
+    const enableLvlColor = (document.getElementById('chk-enable-level-color') as HTMLInputElement)
+      .checked;
+    document
+      .getElementById('high-level-threshold-wrap')
+      ?.classList.toggle('hidden', !enableLvlColor);
+    document
+      .getElementById('row-high-color')
+      ?.classList.toggle('hidden', !isChineseOrAuto || !enableLvlColor);
+
+    const opVal = Number(opacityInp.value || 0.88);
+    opacityLbl.textContent = `${Math.round(opVal * 100)}%`;
+
+    const gapVal = Number(wordGapRng.value ?? 11);
+    wordGapLbl.textContent = String(gapVal);
+
+    const clauseGapVal = Number(clauseGapRng.value ?? 22);
+    clauseGapLbl.textContent = String(clauseGapVal);
+
+    const minUnitsVal = Math.max(5, Math.min(80, Number(minUnitsNum.value ?? 12)));
+    const sentencesPerBlockVal = Number(
+      (document.getElementById('sel-sentences-per-block') as HTMLSelectElement).value || 2
+    );
+
+    const next: Partial<ExtensionSettings> = {
+      geminiApiKey: apiKeyInp.value.trim(),
+      sourceLang: srcLang,
+      targetLang: (document.getElementById('sel-target-lang') as HTMLSelectElement).value,
+      liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value,
+      fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value,
+      meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,
+      hideNativeCaptions: (document.getElementById('chk-hide-native') as HTMLInputElement).checked,
+      showFloatingBox: (document.getElementById('chk-show-floating') as HTMLInputElement).checked,
+      showPinyin: (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked,
+      pinyinPosition: (document.getElementById('sel-pinyin-pos') as HTMLSelectElement)
+        .value as PinyinPosition,
+      wordSpacing: gapVal > 0,
+      wordGapPx: gapVal,
+      clauseGapPx: clauseGapVal,
+      sentencesPerBlock: sentencesPerBlockVal,
+      minBlockUnits: minUnitsVal,
+      hidePinyinThreshold: Number(hideNum.value || 0),
+      enableLevelColor: enableLvlColor,
+      highLevelThreshold: Number(highNum.value || 600),
+      showSpeakerInOverlay: (document.getElementById('chk-show-speaker') as HTMLInputElement)
+        .checked,
+      zhColor: (document.getElementById('inp-zh-color') as HTMLInputElement).value,
+      highLevelColor: (document.getElementById('inp-high-color') as HTMLInputElement).value,
+      viColor: (document.getElementById('inp-vi-color') as HTMLInputElement).value,
+      overlayBgColor: (document.getElementById('inp-bg-color') as HTMLInputElement).value,
+      overlayOpacity: opVal,
+      overlayHeight: Number(
+        (document.getElementById('inp-box-height') as HTMLInputElement).value || DEFAULT_OVERLAY_HEIGHT
+      )
+    };
+    saveSettings(next).catch(() => {});
+  };
+
+  const controlIds = [
+    'sel-source-lang',
+    'sel-target-lang',
+    'inp-api-key',
+    'sel-live-model',
+    'sel-fallback-model',
+    'inp-meeting-context',
+    'chk-hide-native',
+    'chk-show-floating',
+    'chk-show-speaker',
+    'sel-sentences-per-block',
+    'rng-min-units',
+    'rng-clause-gap',
+    'chk-show-pinyin',
+    'sel-pinyin-pos',
+    'rng-word-gap',
+    'chk-enable-level-color',
+    'inp-zh-color',
+    'inp-high-color',
+    'inp-vi-color',
+    'inp-bg-color',
+    'inp-opacity',
+    'inp-box-height'
+  ];
+
+  controlIds.forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener('change', bindSave);
+    if (el instanceof HTMLInputElement && (el.type === 'color' || el.type === 'range')) {
+      el.addEventListener('input', bindSave);
+    }
+  });
+}
+
+const CAPTION_FONT_SIZES = [
+  { row: 'zh', setting: 'zhFontSize', sizes: [12, 15, 18, 24, 32] },
+  { row: 'pinyin', setting: 'pinyinFontSize', sizes: [9, 10, 12, 16, 22] },
+  { row: 'vi', setting: 'viFontSize', sizes: [11, 13, 15, 20, 27] }
+] as const;
+
+function setupCaptionFontSizes(): void {
+  for (const { row, setting, sizes } of CAPTION_FONT_SIZES) {
+    const group = document.getElementById(`font-levels-${row}`)!;
+    sizes.forEach((size, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'A';
+      button.style.fontSize = `${12 + index * 3}px`;
+      button.addEventListener('click', () => saveSettings({ [setting]: size }).catch(console.warn));
+      group.append(button);
+    });
+  }
+  syncCaptionFontSizes(settings);
+}
+
+function syncCaptionFontSizes(current: ExtensionSettings): void {
+  const en = current.uiLocale === 'en';
+  const levels = en
+    ? ['Very small', 'Small', 'Medium', 'Large', 'Very large']
+    : ['Rất nhỏ', 'Nhỏ', 'Vừa', 'Lớn', 'Rất lớn'];
+  for (const { row, setting, sizes } of CAPTION_FONT_SIZES) {
+    const group = document.getElementById(`font-levels-${row}`);
+    const active = [...sizes].reduce((closest, size) =>
+      Math.abs(size - current[setting]) < Math.abs(closest - current[setting]) ? size : closest
+    );
+    group?.querySelectorAll('button').forEach((button, index) => {
+      const label = `${levels[index]} (${sizes[index]} px)`;
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-pressed', String(sizes[index] === active));
+    });
+  }
+}
+
+export function sortNotebooksForPicker(
+  notebooks: readonly SavedNotebookInfo[],
+  locale: string
+): SavedNotebookInfo[] {
+  const alphabetical = new Intl.Collator(locale === 'en' ? 'en' : 'vi', {
+    sensitivity: 'base', numeric: true
+  });
+  return [...notebooks].sort((first, second) => alphabetical.compare(first.title, second.title));
+}
+
+function syncPresetSelectValue(selectEl: HTMLSelectElement, numericValue: number): void {
+  const strVal = String(numericValue);
+  const hasMatch = Array.from(selectEl.options).some((opt) => opt.value === strVal);
+  selectEl.value = hasMatch ? strVal : 'custom';
+}
+
+function syncModelSelectOptions(
+  selectEl: HTMLSelectElement,
+  models: string[],
+  selectedValue: string,
+  extraBottomOption?: { value: string; label: string }
+): void {
+  const baseModels = models.filter((m) => m !== 'none' && !m.startsWith('gemini-3.8'));
+  const merged = Array.from(
+    new Set([selectedValue !== 'none' ? selectedValue : '', ...baseModels].filter(Boolean))
+  );
+  if (merged.length === 0) return;
+  selectEl.innerHTML = '';
+  for (const m of merged) {
+    const opt = document.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    selectEl.appendChild(opt);
+  }
+  if (extraBottomOption) {
+    const extraOpt = document.createElement('option');
+    extraOpt.value = extraBottomOption.value;
+    extraOpt.textContent = extraBottomOption.label;
+    selectEl.appendChild(extraOpt);
+  }
+  selectEl.value = selectedValue;
+}
+
+function populateSettingsForm(s: ExtensionSettings): void {
+  const defaultPool = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+  const modelPool =
+    s.availableModels && s.availableModels.length > 0
+      ? Array.from(
+          new Set([
+            ...defaultPool,
+            ...s.availableModels.filter((m) => !m.startsWith('gemini-3.8'))
+          ])
+        )
+      : defaultPool;
+
+  syncModelSelectOptions(
+    document.getElementById('sel-live-model') as HTMLSelectElement,
+    modelPool,
+    s.liveModel || 'gemma-4-31b-it'
+  );
+  syncModelSelectOptions(
+    document.getElementById('sel-fallback-model') as HTMLSelectElement,
+    modelPool,
+    s.fallbackLiveModel || 'gemini-3.1-flash-lite',
+    {
+      value: 'none',
+      label: s.uiLocale === 'en' ? 'Google Translate only' : 'Chỉ Google Translate'
+    }
+  );
+
+  const srcLang = s.sourceLang || 'zh-TW';
+  (document.getElementById('sel-source-lang') as HTMLSelectElement).value = srcLang;
+  (document.getElementById('sel-target-lang') as HTMLSelectElement).value = s.targetLang || 'vi';
+
+  const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
+  chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
+  rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
+
+  (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
+  (document.getElementById('sel-translation-mode') as HTMLSelectElement).value = s.translationMode;
+  const hideAi = s.translationMode === 'google_free';
+  geminiGroupEl.classList.toggle('hidden', hideAi);
+  advancedAiGroupEl.classList.toggle('hidden', hideAi);
+
+  (document.getElementById('inp-meeting-context') as HTMLInputElement).value =
+    s.meetingContext || '';
+  (document.getElementById('chk-hide-native') as HTMLInputElement).checked = s.hideNativeCaptions;
+  (document.getElementById('chk-show-floating') as HTMLInputElement).checked = s.showFloatingBox;
+  (document.getElementById('chk-show-speaker') as HTMLInputElement).checked =
+    Boolean(s.showSpeakerInOverlay);
+
+  (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked = s.showPinyin;
+  (document.getElementById('sel-pinyin-pos') as HTMLSelectElement).value =
+    s.pinyinPosition || 'above';
+
+  const gapPx = s.wordGapPx ?? 11;
+  (document.getElementById('rng-word-gap') as HTMLInputElement).value = String(gapPx);
+  (document.getElementById('lbl-word-gap') as HTMLSpanElement).textContent = String(gapPx);
+
+  const clauseGap = s.clauseGapPx ?? 22;
+  (document.getElementById('rng-clause-gap') as HTMLInputElement).value = String(clauseGap);
+  (document.getElementById('lbl-clause-gap') as HTMLSpanElement).textContent = String(clauseGap);
+
+  const minUnits = s.minBlockUnits ?? 12;
+  (document.getElementById('rng-min-units') as HTMLInputElement).value = String(
+    Math.min(60, minUnits)
+  );
+  (document.getElementById('inp-min-units') as HTMLInputElement).value = String(minUnits);
+
+  (document.getElementById('sel-sentences-per-block') as HTMLSelectElement).value = String(
+    s.sentencesPerBlock ?? 2
+  );
+
+  const hideVal = s.hidePinyinThreshold ?? 150;
+  (document.getElementById('rng-hide-pinyin') as HTMLInputElement).value = String(hideVal);
+  (document.getElementById('inp-hide-pinyin') as HTMLInputElement).value = String(hideVal);
+  syncPresetSelectValue(
+    document.getElementById('sel-hide-pinyin-preset') as HTMLSelectElement,
+    hideVal
+  );
+
+  const enableLvlColor = s.enableLevelColor !== false;
+  (document.getElementById('chk-enable-level-color') as HTMLInputElement).checked = enableLvlColor;
+  document.getElementById('high-level-threshold-wrap')?.classList.toggle('hidden', !enableLvlColor);
+  document
+    .getElementById('row-high-color')
+    ?.classList.toggle('hidden', !isChineseOrAuto || !enableLvlColor);
+
+  const highVal = s.highLevelThreshold ?? 600;
+  (document.getElementById('rng-high-level') as HTMLInputElement).value = String(highVal);
+  (document.getElementById('inp-high-level') as HTMLInputElement).value = String(highVal);
+
+  syncCaptionFontSizes(s);
+  (document.getElementById('inp-pinyin-color') as HTMLInputElement).value =
+    s.pinyinColor || s.zhColor;
+  (document.getElementById('inp-zh-color') as HTMLInputElement).value = s.zhColor || '#ffffff';
+  (document.getElementById('inp-high-color') as HTMLInputElement).value =
+    s.highLevelColor || '#fbbf24';
+  (document.getElementById('inp-vi-color') as HTMLInputElement).value = s.viColor || '#cbd5e1';
+  (document.getElementById('inp-bg-color') as HTMLInputElement).value =
+    s.overlayBgColor || '#0f172a';
+
+  const op = s.overlayOpacity ?? 0.88;
+  (document.getElementById('inp-opacity') as HTMLInputElement).value = String(op);
+  (document.getElementById('lbl-opacity') as HTMLSpanElement).textContent = `${Math.round(
+    op * 100
+  )}%`;
+  (document.getElementById('inp-box-height') as HTMLInputElement).value = String(
+    s.overlayHeight || DEFAULT_OVERLAY_HEIGHT
+  );
+
+  savedNotebookGroupEl.classList.remove('hidden');
+  (document.getElementById('inp-default-notebook-url') as HTMLInputElement).value =
+    s.defaultNotebookUrl || '';
+  document
+    .getElementById('default-nb-guide')
+    ?.classList.toggle('hidden', isValidNotebookLMUrl(s.defaultNotebookUrl || ''));
+  (document.getElementById('chk-export-translation') as HTMLInputElement).checked =
+    s.exportIncludeTranslation !== false;
+  (document.getElementById('chk-export-pinyin') as HTMLInputElement).checked = Boolean(
+    s.exportIncludePinyin
+  );
+
+  const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
+  const notebooks = sortNotebooksForPicker(s.savedNotebooks || [], s.uiLocale);
+  const isEn = s.uiLocale === 'en';
+  savedSel.innerHTML = '';
+  const placeholderOpt = document.createElement('option');
+  placeholderOpt.value = '';
+  placeholderOpt.textContent =
+    notebooks.length > 0
+      ? isEn
+        ? '-- Select one of your Notebooks --'
+        : '-- Chọn một Notebook của bạn --'
+      : isEn
+      ? '-- Open notebook.google.com once to auto-list --'
+      : '-- Mở notebook.google.com 1 lần để tự lấy danh sách --';
+  savedSel.appendChild(placeholderOpt);
+
+  for (const nb of notebooks) {
+    const opt = document.createElement('option');
+    opt.value = nb.url;
+    opt.textContent = nb.title;
+    savedSel.appendChild(opt);
+  }
+  savedSel.value = notebooks.some((nb) => nb.url === s.defaultNotebookUrl)
+    ? s.defaultNotebookUrl
+    : '';
+}
+
+function renderAll(): void {
+  updateHeaderMeta();
+  updateLiveStatusBar();
+  updateExportButtonsState();
+  renderTranscript(true);
+  const viewed = getViewedSession();
+  if (viewed?.aiSummary) {
+    summaryBoxEl.classList.remove('hidden');
+    summaryBoxEl.textContent = viewed.aiSummary;
+  } else {
+    summaryBoxEl.classList.add('hidden');
+  }
+}
+
+function updateHeaderMeta(): void {
+  const count = activeLiveSession?.segments.length || 0;
+  badgeCountEl.textContent = String(count);
+}
+
+/**
+ * Incrementally reconciles reading blocks in `#transcript-list` keyed by `data-group-id`
+ * so live updates NEVER wipe existing DOM cards or steal keyboard focus from Copy/Explain buttons!
+ */
+function renderTranscript(forceRebuild = false): void {
+  const viewed = getViewedSession();
+  const segments = viewed?.segments || [];
+  const blocks = groupSegmentsForReading(segments);
+  const filtered = searchQuery
+    ? blocks.filter(
+        (b) =>
+          b.sourceText.toLowerCase().includes(searchQuery) ||
+          b.translatedText.toLowerCase().includes(searchQuery) ||
+          b.speaker.toLowerCase().includes(searchQuery)
+      )
+    : blocks;
+
+  const emptyStateEl = document.getElementById('transcript-empty-state') as HTMLDivElement | null;
+  const emptyTextEl = document.getElementById('transcript-empty-text') as HTMLParagraphElement | null;
+
+  if (filtered.length === 0) {
+    // Remove any existing cards while preserving `#transcript-empty-state`
+    Array.from(listEl.querySelectorAll('.seg-card')).forEach((el) => el.remove());
+    if (emptyStateEl) {
+      emptyStateEl.classList.remove('hidden');
+      if (emptyTextEl) {
+        emptyTextEl.textContent = searchQuery ? t('emptySearch') : t('emptyTranscript');
+      }
+    }
+    return;
+  }
+
+  emptyStateEl?.classList.add('hidden');
+
+  if (forceRebuild) {
+    Array.from(listEl.querySelectorAll('.seg-card')).forEach((el) => el.remove());
+  }
+
+  const existingById = new Map<string, HTMLElement>();
+  listEl.querySelectorAll<HTMLElement>('.seg-card[data-group-id]').forEach((el) => {
+    const id = el.dataset.groupId;
+    if (id) existingById.set(id, el);
+  });
+
+  const keepIds = new Set(filtered.map((b) => b.groupId));
+  for (const [id, el] of existingById.entries()) {
+    if (!keepIds.has(id)) {
+      el.remove();
+      existingById.delete(id);
+    }
+  }
+
+  filtered.forEach((block, idx) => {
+    const existing = existingById.get(block.groupId);
+    if (existing) {
+      patchReadingBlockCard(existing, block);
+    } else {
+      const card = buildReadingBlockCard(block, idx, filtered);
+      listEl.appendChild(card);
+    }
+  });
+
+  if (autoScroll && !searchQuery && selectedTranscriptSessionId === 'live') {
+    listEl.scrollTop = listEl.scrollHeight;
+  }
+}
+
+function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void {
+  bodyEl.innerHTML = '';
+
+  const isChinese = /[\u4e00-\u9fff]/.test(block.sourceText) && !/[\u3040-\u30ff]/.test(block.sourceText);
+  if (isChinese) {
+    const zhTokensEl = document.createElement('div');
+    zhTokensEl.className = 'seg-zh-tokens';
+    zhTokensEl.style.columnGap = `${Math.max(4, Math.round((settings.wordGapPx ?? 11) * 0.75))}px`;
+    const tokens = analyzeChineseSentence(block.sourceText);
+
+    for (const tok of tokens) {
+      if (!tok.isChineseWord) {
+        const p = document.createElement('span');
+        p.textContent = tok.surface;
+        zhTokensEl.appendChild(p);
+        continue;
+      }
+      const st = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
+      const tEl = document.createElement('span');
+      tEl.className = `seg-token ${st.colorType === 'high' ? 'high' : ''}`;
+      if (st.showPinyin && tok.pinyin) {
+        const py = document.createElement('span');
+        py.className = 'seg-py';
+        py.textContent = tok.pinyin;
+        tEl.appendChild(py);
+      }
+      const hz = document.createElement('span');
+      hz.className = 'seg-hz';
+      hz.textContent = tok.surface;
+      tEl.appendChild(hz);
+      zhTokensEl.appendChild(tEl);
+    }
+    bodyEl.appendChild(zhTokensEl);
+  } else {
+    const srcEl = document.createElement('div');
+    srcEl.style.fontSize = '14px';
+    srcEl.style.color = '#334155';
+    srcEl.style.lineHeight = '1.5';
+    srcEl.textContent = block.sourceText;
+    bodyEl.appendChild(srcEl);
+  }
+
+  const vi = document.createElement('div');
+  vi.className = 'seg-vi';
+  vi.textContent = block.translatedText ||
+    (block.segments.some((seg) => seg.status === 'error') ? t('translationUnavailable') : '...');
+  bodyEl.appendChild(vi);
+}
+
+function patchReadingBlockCard(card: HTMLElement, block: ReadingBlock): void {
+  const sig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+  if (card.dataset.contentSig !== sig) {
+    card.dataset.contentSig = sig;
+    card.dataset.copySource = block.sourceText;
+    card.dataset.copyTrans = block.translatedText;
+    const bodyEl = card.querySelector<HTMLElement>('.seg-body');
+    if (bodyEl) {
+      renderBlockBodyContent(bodyEl, block);
+    }
+  }
+
+  const exp = explanations.get(block.groupId);
+  let expEl = card.querySelector<HTMLElement>('.seg-explain');
+  if (exp) {
+    if (!expEl) {
+      expEl = document.createElement('div');
+      expEl.className = 'seg-explain';
+      card.appendChild(expEl);
+    }
+    expEl.textContent = exp;
+  } else if (expEl) {
+    expEl.remove();
+  }
+}
+
+function buildReadingBlockCard(
+  block: ReadingBlock,
+  idx: number,
+  allVisible: ReadingBlock[]
+): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'seg-card';
+  card.dataset.groupId = block.groupId;
+  card.dataset.contentSig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+  card.dataset.copySource = block.sourceText;
+  card.dataset.copyTrans = block.translatedText;
+
+  const top = document.createElement('div');
+  top.className = 'seg-top';
+
+  const leftMeta = document.createElement('span');
+  const timeStr = formatClockTime(block.timestamp);
+  leftMeta.innerHTML = `<span class="seg-speaker">${escapeHtml(block.speaker)}</span> • ${timeStr}`;
+
+  const actions = document.createElement('div');
+  actions.className = 'seg-actions';
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'mini-btn';
+  copyBtn.textContent = t('btnCopy');
+  copyBtn.addEventListener('click', async () => {
+    const src = card.dataset.copySource || block.sourceText;
+    const tr = card.dataset.copyTrans || block.translatedText;
+    const ok = await safeCopyText(`${src}\n${tr}`);
+    if (ok) {
+      copyBtn.textContent = t('btnCopied');
+      setTimeout(() => {
+        copyBtn.textContent = t('btnCopy');
+      }, 1200);
+    } else {
+      copyBtn.textContent = t('btnCopyFail');
+    }
+  });
+
+  const explainBtn = document.createElement('button');
+  explainBtn.type = 'button';
+  explainBtn.className = 'mini-btn';
+  explainBtn.textContent = t('btnExplain');
+  explainBtn.addEventListener('click', async () => {
+    explainBtn.disabled = true;
+    explainBtn.textContent = '...';
+    const ctx = allVisible
+      .slice(Math.max(0, idx - 2), idx + 1)
+      .map((s) => `${s.speaker}: ${s.sourceText}`)
+      .join('\n');
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: 'EXPLAIN_SEGMENT',
+        segmentId: block.groupId,
+        sourceText: card.dataset.copySource || block.sourceText,
+        contextText: ctx
+      });
+      if (!res?.ok) throw new Error(res?.error || 'Error');
+      explanations.set(block.groupId, res.explanation);
+      patchReadingBlockCard(card, block);
+    } catch (err) {
+      explanations.set(
+        block.groupId,
+        `Error: ${err instanceof Error ? err.message : String(err)}`
+      );
+      patchReadingBlockCard(card, block);
+    } finally {
+      explainBtn.disabled = false;
+      explainBtn.textContent = t('btnExplain');
+    }
+  });
+
+  actions.append(copyBtn, explainBtn);
+  top.append(leftMeta, actions);
+  card.appendChild(top);
+
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'seg-body';
+  renderBlockBodyContent(bodyEl, block);
+  card.appendChild(bodyEl);
+
+  const exp = explanations.get(block.groupId);
+  if (exp) {
+    const expEl = document.createElement('div');
+    expEl.className = 'seg-explain';
+    expEl.textContent = exp;
+    card.appendChild(expEl);
+  }
+
+  return card;
+}
+
+function showExportStatus(msg: string, isWarn = false): void {
+  exportStatusEl.textContent = msg;
+  exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
+}
+
+function downloadTextFile(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+  initSidePanel().catch((err) => console.error('SidePanel init error:', err));
+}

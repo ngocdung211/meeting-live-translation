@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Live Translate" />
+    <title>Meeting Live Translation — Classroom Mobile</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/icon180.png" />
+    <link rel="icon" type="image/png" href="./icons/icon192.png" />
+    <link rel="stylesheet" href="./mobile.css" />
+  </head>
+  <body class="theme-dark">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-top">
+        <div class="brand-wrap">
+          <span id="live-dot" class="live-dot"></span>
+          <span class="brand-title">Live Translation</span>
+          <span id="lbl-lang-pair" class="lang-pill">中文 → VI</span>
+        </div>
+        <div class="header-actions">
+          <button id="btn-theme-toggle" type="button" class="icon-btn" title="Đổi giao diện Tối/Sáng">
+            ☀️
+          </button>
+        </div>
+      </div>
+
+      <div id="session-strip" class="session-strip">
+        <select id="sel-session" aria-label="Chọn buổi học"></select>
+        <button id="btn-rename-session" type="button" class="mini-pill">Đổi tên</button>
+        <button id="btn-new-session" type="button" class="mini-pill">+ Mới</button>
+      </div>
+
+      <div id="rename-bar" class="rename-bar hidden">
+        <input id="inp-rename" type="text" placeholder="Nhập tên môn học / buổi học..." />
+        <button id="btn-rename-save" type="button" class="btn-save">Lưu</button>
+        <button id="btn-rename-cancel" type="button" class="mini-pill">Huỷ</button>
+      </div>
+    </header>
+
+    <!-- TAB 1: LIVE CLASSROOM VIEW -->
+    <main id="view-live" class="view active">
+      <div id="ios-install-banner" class="install-banner hidden">
+        <div class="install-text">
+          <b>Mẹo iPhone:</b> Bấm nút <b>Chia sẻ (↑)</b> ở Safari → <b>Thêm vào Màn hình chính</b> để mở toàn màn hình khi đi học.
+        </div>
+        <button id="btn-dismiss-install" type="button" class="banner-close" aria-label="Đóng">✕</button>
+      </div>
+
+      <div id="status-banner" class="status-banner hidden" role="status"></div>
+
+      <div id="caption-scroll" class="caption-scroll">
+        <div id="empty-state" class="empty-state">
+          <div class="empty-icon">🎙️</div>
+          <p id="empty-desc">
+            Đặt điện thoại trên bàn và bấm <b>Bắt đầu nghe</b> để dịch trực tiếp bài giảng tiếng Trung kèm Pinyin ngay trong lớp.
+          </p>
+          <button id="btn-demo" type="button" class="btn-secondary-pill">
+            ▶ Xem thử đoạn giảng mẫu
+          </button>
+        </div>
+      </div>
+
+      <button id="btn-jump-bottom" type="button" class="jump-bottom hidden">↓ Mới nhất</button>
+
+      <!-- Floating Mic Control Bar -->
+      <div class="mic-dock">
+        <button id="btn-listen" type="button" class="mic-btn">
+          <span id="mic-btn-icon">🎙</span>
+          <span id="mic-btn-label">Bắt đầu nghe</span>
+        </button>
+        <div id="mic-subtext" class="mic-subtext">
+          Chế độ: Nhận diện trực tiếp (Miễn phí)
+        </div>
+      </div>
+    </main>
+
+    <!-- TAB 2: SETTINGS -->
+    <main id="view-settings" class="view">
+      <div class="settings-scroll">
+        <section class="s-group">
+          <div class="s-title">NGÔN NGỮ & NGHE GIẢNG</div>
+          <div class="s-card">
+            <div class="s-row">
+              <label for="sel-src-lang">Ngôn ngữ giảng</label>
+              <select id="sel-src-lang"></select>
+            </div>
+            <div class="s-row">
+              <label for="sel-tgt-lang">Dịch sang</label>
+              <select id="sel-tgt-lang"></select>
+            </div>
+            <div class="s-row">
+              <label for="sel-stt-mode">Chế độ nghe (STT)</label>
+              <select id="sel-stt-mode">
+                <option value="webspeech">Trực tiếp trên máy (Miễn phí, nhanh)</option>
+                <option value="gemini_audio">AI nghe âm thanh (Chuẩn giọng xa, cần Key)</option>
+              </select>
+            </div>
+            <div class="s-row">
+              <label for="sel-trans-mode">Nguồn dịch</label>
+              <select id="sel-trans-mode">
+                <option value="google_free">Google Translate</option>
+                <option value="hybrid">Google + AI (Gemma / Gemini)</option>
+                <option value="gemini_only">AI (Gemma / Gemini)</option>
+              </select>
+            </div>
+
+            <div id="ai-key-box" class="s-sub hidden">
+              <div class="key-row">
+                <input
+                  id="inp-api-key"
+                  type="password"
+                  placeholder="Google AI Studio API Key (AIza...)"
+                  autocomplete="off"
+                />
+                <button id="btn-test-key" type="button" class="mini-pill">Test</button>
+              </div>
+              <div id="key-status" class="s-hint"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="s-group">
+          <div class="s-title">HIỂN THỊ & PINYIN</div>
+          <div class="s-card">
+            <label class="s-row clickable" for="chk-pinyin">
+              <span>Hiện Pinyin căn giữa cụm từ</span>
+              <input id="chk-pinyin" type="checkbox" checked />
+            </label>
+            <div class="s-row">
+              <label for="sel-hsk-hide">Ẩn Pinyin từ quen</label>
+              <select id="sel-hsk-hide">
+                <option value="0">Hiện hết (0 từ)</option>
+                <option value="150">HSK 1 (150 từ)</option>
+                <option value="300">HSK 2 (300 từ)</option>
+                <option value="600">HSK 3 (600 từ)</option>
+                <option value="1200">HSK 4 (1.200 từ)</option>
+                <option value="2500">HSK 5 (2.500 từ)</option>
+              </select>
+            </div>
+            <label class="s-row clickable" for="chk-high-color">
+              <span>Tô màu vàng từ khó (HSK cao)</span>
+              <input id="chk-high-color" type="checkbox" checked />
+            </label>
+            <div class="s-row">
+              <label for="rng-font-size">Cỡ chữ gốc (<span id="lbl-font-size">20</span>px)</label>
+              <input id="rng-font-size" type="range" min="15" max="30" step="1" value="20" />
+            </div>
+          </div>
+        </section>
+
+        <details class="s-details">
+          <summary>Tuỳ chỉnh nâng cao (Model AI, Chủ đề môn học)</summary>
+          <div class="s-details-body">
+            <div class="s-row">
+              <label for="sel-live-model">Model dịch chính</label>
+              <select id="sel-live-model">
+                <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              </select>
+            </div>
+            <div class="s-row">
+              <label for="sel-fallback-model">Model dự phòng</label>
+              <select id="sel-fallback-model">
+                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                <option value="none">Chỉ Google Translate</option>
+              </select>
+            </div>
+            <div class="s-sub">
+              <label for="inp-context" class="s-small-lbl">Chủ đề môn học / thuật ngữ chuyên ngành</label>
+              <input
+                id="inp-context"
+                type="text"
+                placeholder="VD: Kinh tế vi mô, Y học, Lập trình..."
+              />
+            </div>
+            <div class="s-row">
+              <label for="sel-sent-block">Số câu mỗi đoạn</label>
+              <select id="sel-sent-block">
+                <option value="1">1 câu</option>
+                <option value="2">2 câu (Hợp lý)</option>
+                <option value="3">3 câu</option>
+              </select>
+            </div>
+          </div>
+        </details>
+      </div>
+    </main>
+
+    <!-- TAB 3: EXPORT & NOTEBOOKLM -->
+    <main id="view-export" class="view">
+      <div class="settings-scroll">
+        <section class="s-group">
+          <div class="s-title">GỬI SANG GOOGLE NOTEBOOKLM</div>
+          <div class="s-card">
+            <div id="nb-guide" class="guide-box">
+              <b>Gắn Notebook mặc định (chỉ cần 1 lần):</b><br />
+              1. Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> và chọn cuốn sổ môn học của bạn.<br />
+              2. Copy đường link dán vào ô dưới đây:
+            </div>
+            <div class="s-sub">
+              <label for="inp-nb-url" class="s-small-lbl">Link Notebook mặc định</label>
+              <input
+                id="inp-nb-url"
+                type="url"
+                placeholder="https://notebook.google.com/notebook/..."
+                autocomplete="off"
+              />
+            </div>
+            <label class="s-row clickable" for="chk-exp-trans">
+              <span>Kèm bản dịch</span>
+              <input id="chk-exp-trans" type="checkbox" checked />
+            </label>
+            <label class="s-row clickable" for="chk-exp-pinyin">
+              <span>Kèm dòng Pinyin</span>
+              <input id="chk-exp-pinyin" type="checkbox" />
+            </label>
+            <div class="s-actions">
+              <button id="btn-open-nb" type="button" class="btn-primary-full">
+                📋 Copy bài giảng & Mở NotebookLM
+              </button>
+              <div class="btn-split">
+                <button id="btn-dl-txt" type="button" class="btn-outline">📥 Tải file .txt</button>
+                <button id="btn-copy-txt" type="button" class="btn-outline">📋 Copy toàn bộ</button>
+              </div>
+              <button id="btn-ai-summary" type="button" class="btn-outline">
+                ✨ Tóm tắt bài giảng bằng AI
+              </button>
+            </div>
+            <div id="export-feedback" class="s-hint"></div>
+            <div id="summary-box" class="summary-box hidden"></div>
+          </div>
+        </section>
+
+        <section class="s-group">
+          <div class="s-title">QUẢN LÝ BUỔI HỌC</div>
+          <div class="s-card">
+            <div class="s-actions">
+              <button id="btn-delete-session" type="button" class="btn-danger-outline">
+                🗑 Xoá buổi học đang chọn
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="bottom-nav" role="tablist">
+      <button class="nav-btn active" role="tab" data-view="live">
+        <span class="nav-ic">🎙</span>
+        <span>Lớp học</span>
+      </button>
+      <button class="nav-btn" role="tab" data-view="settings">
+        <span class="nav-ic">⚙️</span>
+        <span>Cài đặt</span>
+      </button>
+      <button class="nav-btn" role="tab" data-view="export">
+        <span class="nav-ic">📓</span>
+        <span>NotebookLM</span>
+      </button>
+    </nav>
+
+    <script type="module" src="./mobile.js"></script>
+  </body>
+</html>

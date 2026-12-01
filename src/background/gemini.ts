@@ -1,0 +1,604 @@
+import { saveSettings } from '../shared/storage';
+import {
+  ExtensionSettings,
+  getLanguagePromptName,
+  TranscriptSegment
+} from '../shared/types';
+
+export interface TranslationResult {
+  translatedText: string;
+  pinyin?: string;
+  engine: 'gemini' | 'google_fast';
+}
+
+const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
+const modelsWithoutThinkingConfig = new Set<string>();
+const modelsWithoutSystemInstruction = new Set<string>();
+const resolvedFallbackModels = new Map<string, string>();
+
+const MODEL_COOLDOWN_MS = 45_000;
+const AI_TIMEOUT_MS = 12_000;
+const GOOGLE_TIMEOUT_MS = 8_000;
+const modelRateLimitCooldownUntil = new Map<string, number>();
+
+class ModelHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryAfterMs: number
+  ) {
+    super(`Gemini/Gemma API HTTP ${status}`);
+  }
+}
+
+function modelIsAvailable(apiKey: string, modelId: string): boolean {
+  const key = JSON.stringify([apiKey, modelId]);
+  const until = modelRateLimitCooldownUntil.get(key);
+  if (until === undefined) return true;
+  if (until > Date.now()) return false;
+  modelRateLimitCooldownUntil.delete(key);
+  return true;
+}
+
+function getRetryAfterMs(retryAfter: string | null, errorBody: string): number {
+  const seconds = retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000 : 0;
+  const dateDelay = retryAfter && !seconds ? (Date.parse(retryAfter) - Date.now() || 0) : 0;
+  // Google can send google.rpc.RetryInfo in the body without a Retry-After header.
+  const detail = errorBody.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)?.[1];
+  return Math.max(seconds, dateDelay, detail ? Number(detail) * 1000 : 0);
+}
+
+/**
+ * Queries the user's API key for all active text-generation Gemini AND Gemma models.
+ */
+export async function fetchAvailableGeminiModels(apiKey: string): Promise<string[]> {
+  const res = await fetch(
+    `${GEMINI_BASE_URL}?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
+    { signal: AbortSignal.timeout(AI_TIMEOUT_MS) }
+  );
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  if (!Array.isArray(data?.models)) return [];
+
+  const excludedKeywords = ['embedding', 'imagen', 'veo', 'aqa', 'tts', 'audio', 'vision', 'bisheng'];
+  const names: string[] = [];
+
+  for (const m of data.models) {
+    const rawName = typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : '';
+    const methods: string[] = Array.isArray(m?.supportedGenerationMethods)
+      ? m.supportedGenerationMethods
+      : [];
+    if (!rawName.startsWith('gemini-') && !rawName.startsWith('gemma-')) continue;
+    if (!methods.includes('generateContent')) continue;
+    if (excludedKeywords.some((kw) => rawName.toLowerCase().includes(kw))) continue;
+    names.push(rawName);
+  }
+
+  // Sort Gemma 4 & newest Gemini 3.x models to the top
+  names.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  return Array.from(new Set(names));
+}
+
+function pickBestReplacementModel(
+  requestedModel: string,
+  errBody: string,
+  available: string[]
+): string | null {
+  const suggestedMatch = errBody.match(/use\s+models\/((?:gemini|gemma)-[a-z0-9.-]+)/i);
+  if (suggestedMatch?.[1]) {
+    return suggestedMatch[1];
+  }
+
+  if (available.length === 0) return null;
+
+  const reqLower = requestedModel.toLowerCase();
+
+  // Match closest variant on the account (e.g. gemma-4-31b-it <-> gemma-4-31b, gemini-3.1-flash-lite <-> gemini-3.1-flash-lite-preview)
+  if (reqLower.startsWith('gemma-4')) {
+    const g4 = available.find((m) => m.startsWith('gemma-4') && m.includes('31b')) ||
+               available.find((m) => m.startsWith('gemma-4'));
+    if (g4) return g4;
+  }
+  if (reqLower.startsWith('gemma')) {
+    const anyGemma = available.find((m) => m.startsWith('gemma-'));
+    if (anyGemma) return anyGemma;
+  }
+  if (reqLower.includes('3.1') && reqLower.includes('lite')) {
+    const f31 = available.find((m) => m.includes('3.1') && m.includes('lite'));
+    if (f31) return f31;
+  }
+
+  const wantsPro = reqLower.includes('pro');
+  const wantsLite = reqLower.includes('lite');
+
+  if (wantsLite) {
+    const lite = available.find((m) => m.includes('flash') && m.includes('lite'));
+    if (lite) return lite;
+  }
+  if (wantsPro) {
+    const pro = available.find((m) => m.includes('pro'));
+    if (pro) return pro;
+  }
+  const flash = available.find((m) => m.includes('flash') && !m.includes('lite'));
+  return flash || available[0] || null;
+}
+
+function detectSourceLangParam(text: string, preferred = 'zh-TW'): string {
+  if (preferred && preferred !== 'auto') {
+    if (preferred.startsWith('zh')) {
+      const hasKana = /[\u3040-\u30ff]/.test(text);
+      return hasKana ? 'ja' : preferred;
+    }
+    return preferred;
+  }
+  const hasHanzi = /[\u4e00-\u9fff]/.test(text);
+  const hasKana = /[\u3040-\u30ff]/.test(text);
+  if (hasHanzi && !hasKana) {
+    return 'zh-TW';
+  }
+  return 'auto';
+}
+
+const wordLookupCache = new Map<string, { meaning: string; details: string[] }>();
+
+export async function lookupChineseWordMeaning(
+  word: string,
+  targetLang = 'vi'
+): Promise<{ meaning: string; details: string[] }> {
+  const cacheKey = `${targetLang}|${word}`;
+  const cached = wordLookupCache.get(cacheKey);
+  if (cached) return cached;
+
+  const url =
+    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-TW` +
+    `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Lookup HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  let primary = '';
+  if (Array.isArray(data?.[0])) {
+    for (const part of data[0]) {
+      if (typeof part?.[0] === 'string') primary += part[0];
+    }
+  }
+
+  const details: string[] = [];
+  if (Array.isArray(data?.[1])) {
+    for (const entry of data[1].slice(0, 3)) {
+      const pos = typeof entry?.[0] === 'string' ? entry[0] : '';
+      const terms = Array.isArray(entry?.[1]) ? entry[1].slice(0, 4).join(', ') : '';
+      if (terms) {
+        details.push(pos ? `${pos}: ${terms}` : terms);
+      }
+    }
+  }
+
+  const result = {
+    meaning: primary.trim() || word,
+    details
+  };
+
+  wordLookupCache.set(cacheKey, result);
+  if (wordLookupCache.size > 1500) {
+    const first = wordLookupCache.keys().next().value;
+    if (first) wordLookupCache.delete(first);
+  }
+  return result;
+}
+
+export async function translateViaGoogleFast(
+  text: string,
+  targetLang = 'vi',
+  includePinyin = false,
+  sourceLangPref = 'zh-TW'
+): Promise<TranslationResult> {
+  const sl = detectSourceLangParam(text, sourceLangPref);
+  const url =
+    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}` +
+    `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=rm&q=${encodeURIComponent(text)}`;
+
+  const res = await fetch(url, { signal: AbortSignal.timeout(GOOGLE_TIMEOUT_MS) });
+  if (!res.ok) {
+    throw new Error(`Google Translate HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  let translatedText = '';
+  let pinyin = '';
+
+  if (Array.isArray(data?.[0])) {
+    for (const part of data[0]) {
+      if (typeof part?.[0] === 'string') {
+        translatedText += part[0];
+      }
+      if (includePinyin && typeof part?.[3] === 'string') {
+        pinyin += (pinyin ? ' ' : '') + part[3];
+      }
+    }
+  }
+
+  if (!translatedText.trim()) throw new Error('Google Translate returned no translation');
+  return {
+    translatedText: translatedText.trim(),
+    pinyin: includePinyin && pinyin.trim() ? pinyin.trim() : undefined,
+    engine: 'google_fast'
+  };
+}
+
+interface GeminiGenerateOptions {
+  apiKey: string;
+  model: string;
+  fallbackModel?: string;
+  systemInstruction?: string;
+  userPrompt: string;
+  jsonSchemaOutput?: boolean;
+  disableThinkingForSpeed?: boolean;
+  temperature?: number;
+}
+
+/**
+ * Calls Google Generative Language API supporting BOTH `gemma-*` and `gemini-*` models,
+ * with automatic 404 model-ID resolution AND automatic 429/503 fallback to `fallbackModel`!
+ */
+async function callGeminiGenerateContent(
+  opts: GeminiGenerateOptions
+): Promise<{ text: string; usedModel: string }> {
+  const primaryRequested = opts.model.replace(/^models\//, '').trim() || 'gemma-4-31b-it';
+  const rawSecondary = opts.fallbackModel?.replace(/^models\//, '').trim() || '';
+  const secondaryRequested = rawSecondary === 'none' ? '' : rawSecondary;
+
+  const key = opts.apiKey.trim();
+  const candidates = [primaryRequested, secondaryRequested].filter((model, index) =>
+    model && (index === 0 || model !== primaryRequested) && modelIsAvailable(key, model)
+  );
+  let lastError: unknown;
+  for (const model of candidates) {
+    try {
+      return await executeSingleModelCall(model, opts);
+    } catch (error) {
+      lastError = error;
+      if (error instanceof ModelHttpError && [429, 503, 401, 403].includes(error.status)) {
+        const delay = error.status === 401 || error.status === 403 ? 5 * 60_000 : MODEL_COOLDOWN_MS;
+        const cooldownKey = JSON.stringify([key, model]);
+        const until = Date.now() + Math.max(delay, error.retryAfterMs);
+        modelRateLimitCooldownUntil.set(
+          cooldownKey, Math.max(until, modelRateLimitCooldownUntil.get(cooldownKey) ?? 0)
+        );
+      }
+    }
+  }
+  throw lastError ?? new Error('AI models are on cooldown');
+}
+
+async function executeSingleModelCall(
+  requestedModel: string,
+  opts: GeminiGenerateOptions
+): Promise<{ text: string; usedModel: string }> {
+  let activeModel = resolvedFallbackModels.get(requestedModel) || requestedModel;
+  const signal = AbortSignal.timeout(AI_TIMEOUT_MS);
+
+  const sendWithModel = async (modelId: string): Promise<Response> => {
+    const url = `${GEMINI_BASE_URL}/${encodeURIComponent(
+      modelId
+    )}:generateContent?key=${encodeURIComponent(opts.apiKey.trim())}`;
+
+    const isGemma = modelId.toLowerCase().startsWith('gemma-');
+    const allowSysInstruction = !isGemma && !modelsWithoutSystemInstruction.has(modelId);
+    const useThinkingZero =
+      !isGemma &&
+      Boolean(opts.disableThinkingForSpeed) &&
+      modelId.includes('flash') &&
+      !modelsWithoutThinkingConfig.has(modelId);
+
+    const buildBody = (withThinking: boolean, withSysInst: boolean) => {
+      const generationConfig: Record<string, unknown> = {
+        temperature: opts.temperature ?? 0.2
+      };
+      // Note: Gemma models on AI Studio often reject responseMimeType: application/json
+      if (opts.jsonSchemaOutput && !isGemma) {
+        generationConfig.responseMimeType = 'application/json';
+      }
+      if (withThinking) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
+      const combinedPrompt =
+        !withSysInst && opts.systemInstruction
+          ? `${opts.systemInstruction}\n\n---\n\n${opts.userPrompt}`
+          : opts.userPrompt;
+
+      const body: Record<string, unknown> = {
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: combinedPrompt }]
+          }
+        ],
+        generationConfig
+      };
+
+      if (withSysInst && opts.systemInstruction) {
+        body.systemInstruction = {
+          parts: [{ text: opts.systemInstruction }]
+        };
+      }
+
+      return body;
+    };
+
+    let res = await fetch(url, {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildBody(useThinkingZero, allowSysInstruction))
+    });
+
+    if (!res.ok && res.status === 400) {
+      const errTxt = await res.clone().text().catch(() => '');
+      if (/API_KEY_INVALID|API_KEY_SERVICE_BLOCKED/i.test(errTxt)) {
+        throw new ModelHttpError(403, 0);
+      }
+      if (errTxt.toLowerCase().includes('developer instruction') || isGemma) {
+        modelsWithoutSystemInstruction.add(modelId);
+        modelsWithoutThinkingConfig.add(modelId);
+        res = await fetch(url, {
+          method: 'POST',
+          signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildBody(false, false))
+        });
+      } else if (useThinkingZero) {
+        modelsWithoutThinkingConfig.add(modelId);
+        res = await fetch(url, {
+          method: 'POST',
+          signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildBody(false, allowSysInstruction))
+        });
+      }
+    }
+
+    return res;
+  };
+
+  let res = await sendWithModel(activeModel);
+
+  // Auto-resolve exact model name if 404 (e.g. gemma-4-31b-it vs gemma-4-31b or gemini-3.1-flash-lite-preview)
+  if (res.status === 404) {
+    const errBody = await res.text().catch(() => '');
+    const available = await fetchAvailableGeminiModels(opts.apiKey).catch(() => []);
+    const replacement = pickBestReplacementModel(activeModel, errBody, available);
+
+    if (replacement && replacement !== activeModel) {
+      resolvedFallbackModels.set(requestedModel, replacement);
+      activeModel = replacement;
+      if (available.length > 0) {
+        saveSettings({ availableModels: available }).catch(() => {});
+      }
+      res = await sendWithModel(activeModel);
+    } else {
+      throw new Error(`Gemini/Gemma API (404): ${errBody.slice(0, 220)}`);
+    }
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new ModelHttpError(res.status, getRetryAfterMs(res.headers.get('Retry-After'), errText));
+  }
+
+  const json = await res.json();
+  const parts = json?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) {
+    throw new Error('API không trả về nội dung hợp lệ.');
+  }
+
+  const text = parts
+    .filter((p: { thought?: boolean; text?: string }) => !p.thought && typeof p.text === 'string')
+    .map((p: { text: string }) => p.text)
+    .join('')
+    .trim();
+
+  if (!text) throw new Error('AI returned no text');
+  return { text, usedModel: activeModel };
+}
+
+export async function translateViaGemini(
+  sourceText: string,
+  speaker: string,
+  recentContext: Pick<TranscriptSegment, 'speaker' | 'sourceText' | 'translatedText'>[],
+  settings: ExtensionSettings
+): Promise<TranslationResult> {
+  const sourceLangName = getLanguagePromptName(settings.sourceLang || 'auto');
+  const targetLangName = getLanguagePromptName(settings.targetLang || 'vi');
+  const isChineseSource =
+    (settings.sourceLang || '').startsWith('zh') || /[\u4e00-\u9fff]/.test(sourceText);
+
+  const contextLines = recentContext
+    .slice(-3)
+    .map(
+      (c) =>
+        `[${c.speaker}] Source: ${c.sourceText}${
+          c.translatedText ? ` -> ${targetLangName}: ${c.translatedText}` : ''
+        }`
+    )
+    .join('\n');
+
+  const domainHint = settings.meetingContext?.trim()
+    ? `\nMeeting domain / terminology hints: ${settings.meetingContext.trim()}`
+    : '';
+
+  const systemInstruction = [
+    `You are an expert simultaneous conference interpreter translating live Google Meet speech-to-text captions from ${sourceLangName} into ${targetLangName}.`,
+    `Preserve the natural clause structure (commas and periods) where appropriate so clauses align smoothly. Infer intended meaning from context and fix STT homophone errors.${domainHint}`,
+    settings.showPinyin && isChineseSource
+      ? `Return ONLY valid JSON without markdown fences: {"translation": "${targetLangName} translation", "pinyin": "mandarin pinyin"}`
+      : `Return ONLY valid JSON without markdown fences: {"translation": "${targetLangName} translation"}`
+  ].join('\n');
+
+  const userPrompt = [
+    contextLines
+      ? `Recent context (for reference ONLY, do NOT re-translate):\n${contextLines}\n`
+      : '',
+    `Translate this utterance now [${speaker}]:\n${sourceText}`
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const { text: raw } = await callGeminiGenerateContent({
+    apiKey: settings.geminiApiKey,
+    model: settings.liveModel || 'gemma-4-31b-it',
+    fallbackModel: settings.fallbackLiveModel || 'gemini-3.1-flash-lite',
+    systemInstruction,
+    userPrompt,
+    jsonSchemaOutput: true,
+    disableThinkingForSpeed: true,
+    temperature: 0.15
+  });
+
+  try {
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    const cleaned = jsonMatch
+      ? jsonMatch[0]
+      : raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+    const parsed = JSON.parse(cleaned) as { translation?: string; pinyin?: string };
+    if (parsed.translation?.trim()) {
+      return {
+        translatedText: parsed.translation.trim(),
+        pinyin: settings.showPinyin ? parsed.pinyin?.trim() : undefined,
+        engine: 'gemini'
+      };
+    }
+  } catch {
+    // Fallback if plain text returned
+  }
+
+  return {
+    translatedText: raw.replace(/^["']|["']$/g, '').trim() || sourceText,
+    engine: 'gemini'
+  };
+}
+
+export async function generateMeetingSummaryWithGemini(
+  segments: TranscriptSegment[],
+  meetingCode: string,
+  settings: ExtensionSettings
+): Promise<string> {
+  if (!settings.geminiApiKey?.trim()) {
+    throw new Error('Vui lòng nhập API Key trong tab Cài đặt trước khi tạo tóm tắt AI.');
+  }
+  if (segments.length === 0) {
+    throw new Error('Chưa có dữ liệu phụ đề nào để tóm tắt.');
+  }
+
+  const transcriptBlock = segments
+    .map(
+      (s) =>
+        `[${new Date(s.timestamp).toLocaleTimeString('vi-VN', { hour12: false })}] ${s.speaker}: ${
+          s.sourceText
+        } | Dịch: ${s.translatedText || ''}`
+    )
+    .join('\n');
+
+  const domainHint = settings.meetingContext?.trim()
+    ? `\nBối cảnh cuộc họp: ${settings.meetingContext.trim()}`
+    : '';
+
+  const systemInstruction = [
+    `Bạn là trợ lý thư ký cuộc họp chuyên nghiệp.`,
+    `Hãy phân tích toàn bộ bản ghi lời thoại cuộc họp Google Meet (${meetingCode}) và viết biên bản tóm tắt rõ ràng bằng Tiếng Việt.${domainHint}`,
+    `Cấu trúc gồm: 1. Tóm tắt tổng quan, 2. Các nội dung thảo luận chính, 3. Quyết định & Việc cần làm (Action Items), 4. Thuật ngữ quan trọng trong buổi họp.`
+  ].join('\n');
+
+  // Always prefer Gemini 3.1 Flash Lite (250K TPM) for full-meeting summary, falling back to liveModel
+  const { text } = await callGeminiGenerateContent({
+    apiKey: settings.geminiApiKey,
+    model: 'gemini-3.1-flash-lite',
+    fallbackModel: settings.liveModel || 'gemma-4-31b-it',
+    systemInstruction,
+    userPrompt: `Dưới đây là toàn bộ phụ đề buổi họp:\n\n${transcriptBlock}`,
+    temperature: 0.25
+  });
+  return text;
+}
+
+export async function explainSegmentWithGemini(
+  sourceText: string,
+  contextText: string,
+  settings: ExtensionSettings
+): Promise<string> {
+  if (settings.translationMode === 'google_free' || !settings.geminiApiKey?.trim()) {
+    const fast = await translateViaGoogleFast(
+      sourceText,
+      settings.targetLang,
+      true,
+      settings.sourceLang
+    );
+    return [
+      `Câu gốc: ${sourceText}`,
+      fast.pinyin ? `Pinyin: ${fast.pinyin}` : '',
+      `Bản dịch: ${fast.translatedText}`
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  const systemInstruction = [
+    `Giải thích ngắn gọn câu nói trong cuộc họp dưới đây bằng Tiếng Việt:`,
+    `1. Dịch chuẩn theo ngữ cảnh.`,
+    `2. Pinyin (nếu là tiếng Trung).`,
+    `3. 3–5 từ vựng / thuật ngữ đáng chú ý.`
+  ].join('\n');
+
+  const { text } = await callGeminiGenerateContent({
+    apiKey: settings.geminiApiKey,
+    model: settings.liveModel || 'gemma-4-31b-it',
+    fallbackModel: settings.fallbackLiveModel || 'gemini-3.1-flash-lite',
+    systemInstruction,
+    userPrompt: `Ngữ cảnh xung quanh:\n${contextText || '(Không có)'}\n\nCâu cần phân tích:\n${sourceText}`,
+    disableThinkingForSpeed: true,
+    temperature: 0.2
+  });
+  return text;
+}
+
+export async function testGeminiApiKey(
+  apiKey: string,
+  model = 'gemma-4-31b-it'
+): Promise<{
+  ok: boolean;
+  latencyMs: number;
+  sample: string;
+  usedModel: string;
+  availableModels: string[];
+}> {
+  const availableModels = await fetchAvailableGeminiModels(apiKey).catch(() => []);
+  const t0 = Date.now();
+  const { text, usedModel } = await callGeminiGenerateContent({
+    apiKey,
+    model,
+    userPrompt: 'Translate briefly into Vietnamese (output translation only): 會議現在開始。',
+    disableThinkingForSpeed: true,
+    temperature: 0.1
+  });
+
+  if (availableModels.length > 0) {
+    const merged = Array.from(
+      new Set(['gemma-4-31b-it', 'gemini-3.1-flash-lite', ...availableModels])
+    );
+    await saveSettings({
+      availableModels: merged,
+      liveModel: usedModel
+    });
+  }
+
+  return {
+    ok: true,
+    latencyMs: Date.now() - t0,
+    sample: text,
+    usedModel,
+    availableModels
+  };
+}

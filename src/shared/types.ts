@@ -1,0 +1,296 @@
+export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
+export type NotebookLMTargetMode = 'saved_notebook';
+export type PinyinPosition = 'above' | 'below';
+export type UiLocale = 'vi' | 'en';
+
+export interface LanguageOption {
+  code: string;
+  labelVi: string;
+  labelEn: string;
+  promptName: string;
+}
+
+export const SOURCE_LANGUAGES: LanguageOption[] = [
+  { code: 'zh-TW', labelVi: 'Tiếng Trung (中文)', labelEn: 'Chinese (中文)', promptName: 'Chinese' },
+  { code: 'en', labelVi: 'Tiếng Anh (English)', labelEn: 'English', promptName: 'English' },
+  { code: 'ja', labelVi: 'Tiếng Nhật (日本語)', labelEn: 'Japanese (日本語)', promptName: 'Japanese' },
+  { code: 'ko', labelVi: 'Tiếng Hàn (한국어)', labelEn: 'Korean (한국어)', promptName: 'Korean' },
+  { code: 'vi', labelVi: 'Tiếng Việt', labelEn: 'Vietnamese', promptName: 'Vietnamese' },
+  { code: 'fr', labelVi: 'Tiếng Pháp (Français)', labelEn: 'French', promptName: 'French' },
+  { code: 'de', labelVi: 'Tiếng Đức (Deutsch)', labelEn: 'German', promptName: 'German' },
+  { code: 'es', labelVi: 'Tiếng Tây Ban Nha (Español)', labelEn: 'Spanish', promptName: 'Spanish' },
+  { code: 'th', labelVi: 'Tiếng Thái (ไทย)', labelEn: 'Thai', promptName: 'Thai' },
+  { code: 'auto', labelVi: 'Tự nhận diện', labelEn: 'Auto-detect', promptName: 'the spoken language' }
+];
+
+export const TARGET_LANGUAGES: LanguageOption[] = [
+  { code: 'vi', labelVi: 'Tiếng Việt', labelEn: 'Vietnamese', promptName: 'Vietnamese' },
+  { code: 'en', labelVi: 'Tiếng Anh (English)', labelEn: 'English', promptName: 'English' },
+  { code: 'zh-TW', labelVi: 'Tiếng Trung Phồn thể (繁體)', labelEn: 'Traditional Chinese', promptName: 'Traditional Chinese' },
+  { code: 'zh-CN', labelVi: 'Tiếng Trung Giản thể (简体)', labelEn: 'Simplified Chinese', promptName: 'Simplified Chinese' },
+  { code: 'ja', labelVi: 'Tiếng Nhật (日本語)', labelEn: 'Japanese', promptName: 'Japanese' },
+  { code: 'ko', labelVi: 'Tiếng Hàn (한국어)', labelEn: 'Korean', promptName: 'Korean' },
+  { code: 'fr', labelVi: 'Tiếng Pháp (Français)', labelEn: 'French', promptName: 'French' },
+  { code: 'de', labelVi: 'Tiếng Đức (Deutsch)', labelEn: 'German', promptName: 'German' },
+  { code: 'es', labelVi: 'Tiếng Tây Ban Nha (Español)', labelEn: 'Spanish', promptName: 'Spanish' }
+];
+
+export function getLanguagePromptName(code: string): string {
+  const found =
+    TARGET_LANGUAGES.find((l) => l.code === code) ||
+    SOURCE_LANGUAGES.find((l) => l.code === code);
+  return found ? found.promptName : code;
+}
+
+/**
+ * Validates and normalizes both `notebook.google.com` and `notebooklm.google.com`
+ * notebook URLs (including multi-account `/u/0/` paths and query params).
+ */
+export function normalizeNotebookLMUrl(raw: string): string {
+  let trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function isValidNotebookLMUrl(raw: string): boolean {
+  const normalized = normalizeNotebookLMUrl(raw);
+  return /^https:\/\/(?:notebook|notebooklm)\.google\.com\/(?:u\/\d+\/)?notebook\/[a-zA-Z0-9_-]+/i.test(
+    normalized
+  );
+}
+
+export interface SavedNotebookInfo {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface SavedVocabItem {
+  key: string;
+  surface: string;
+  pinyin: string;
+  meaning: string;
+  level: number;
+  rank: number;
+  contextSentence?: string;
+  addedAt: number;
+}
+
+export interface ExtensionSettings {
+  uiLocale: UiLocale;
+  geminiApiKey: string;
+  translationMode: TranslationEngineMode;
+  liveModel: string;
+  fallbackLiveModel: string;
+  availableModels?: string[];
+  sourceLang: string;
+  targetLang: string;
+  meetingContext: string;
+  hideNativeCaptions: boolean;
+  showFloatingBox: boolean;
+  showPinyin: boolean;
+  pinyinPosition: PinyinPosition;
+  wordSpacing: boolean;
+  wordGapPx: number; // Customizable inter-word spacing in pixels (0..28px)
+  clauseGapPx: number; // Extra visual gap after commas/periods on both lines (0..48px)
+  sentencesPerBlock: number; // Target sentences per block before breaking (1..4)
+  minBlockUnits: number; // Minimum reading length before breaking (8..55)
+  hidePinyinThreshold: number;
+  enableLevelColor: boolean;
+  highLevelThreshold: number;
+  showSpeakerInOverlay: boolean;
+  zhFontSize: number;
+  pinyinFontSize: number;
+  viFontSize: number;
+  zhColor: string;
+  pinyinColor?: string;
+  highLevelColor: string;
+  savedWordColor: string;
+  viColor: string;
+  overlayBgColor: string;
+  overlayOpacity: number;
+  overlayHeight: number;
+  overlayWidth?: number;
+  overlayLeft?: number;
+  overlayTop?: number;
+  notebookTargetMode: NotebookLMTargetMode;
+  defaultNotebookUrl: string;
+  savedNotebooks?: SavedNotebookInfo[];
+  exportIncludePinyin: boolean;
+  exportIncludeTranslation: boolean;
+}
+
+export const DEFAULT_OVERLAY_WIDTH = 1050;
+export const DEFAULT_OVERLAY_HEIGHT = 306;
+
+export const DEFAULT_SETTINGS: ExtensionSettings = {
+  uiLocale: 'vi',
+  geminiApiKey: '',
+  translationMode: 'google_free',
+  liveModel: 'gemma-4-31b-it',
+  fallbackLiveModel: 'gemini-3.1-flash-lite',
+  availableModels: ['gemma-4-31b-it', 'gemini-3.1-flash-lite'],
+  sourceLang: 'zh-TW',
+  targetLang: 'vi',
+  meetingContext: '',
+  hideNativeCaptions: true,
+  showFloatingBox: true,
+  showPinyin: true,
+  pinyinPosition: 'above',
+  wordSpacing: true,
+  wordGapPx: 11,
+  clauseGapPx: 22,
+  sentencesPerBlock: 2,
+  minBlockUnits: 12,
+  hidePinyinThreshold: 150,
+  enableLevelColor: true,
+  highLevelThreshold: 600,
+  showSpeakerInOverlay: false,
+  zhFontSize: 18,
+  pinyinFontSize: 12,
+  viFontSize: 15,
+  zhColor: '#ffffff',
+  highLevelColor: '#fbbf24',
+  savedWordColor: '#34d399',
+  viColor: '#cbd5e1',
+  overlayBgColor: '#0f172a',
+  overlayOpacity: 0.88,
+  overlayHeight: DEFAULT_OVERLAY_HEIGHT,
+  notebookTargetMode: 'saved_notebook',
+  defaultNotebookUrl: '',
+  savedNotebooks: [],
+  exportIncludePinyin: false,
+  exportIncludeTranslation: true
+};
+
+export interface TranscriptSegment {
+  id: string;
+  meetingCode: string;
+  speaker: string;
+  avatarUrl?: string;
+  sourceText: string;
+  translatedText: string;
+  pinyin?: string;
+  isFinal: boolean;
+  status: 'pending' | 'draft' | 'translating' | 'done' | 'error';
+  engine?: 'gemini' | 'google_fast';
+  timestamp: number;
+}
+
+export interface MeetingSession {
+  id?: string;
+  meetingCode: string;
+  title: string;
+  startedAt: number;
+  updatedAt: number;
+  segments: TranscriptSegment[];
+  aiSummary?: string;
+}
+
+export interface ExportFormatOptions {
+  includePinyin?: boolean;
+  includeTranslation?: boolean;
+}
+
+export interface PendingNotebookLMPayload {
+  id: string;
+  title: string;
+  meetingCode: string;
+  content: string;
+  sessionSnapshot?: MeetingSession;
+  exportOptions?: ExportFormatOptions;
+  segmentCount: number;
+  targetMode: NotebookLMTargetMode;
+  targetNotebookUrl?: string;
+  autoTriggered?: boolean;
+  createdAt: number;
+}
+
+export type RuntimeMessage =
+  | {
+      type: 'CAPTION_SEGMENT_UPSERT';
+      segment: Omit<TranscriptSegment, 'translatedText' | 'pinyin' | 'status' | 'engine'>;
+    }
+  | {
+      type: 'RETRY_TRANSLATION';
+    }
+  | {
+      type: 'GET_SESSION_STATE';
+      meetingCode?: string;
+    }
+  | {
+      type: 'GET_SESSION_ARCHIVE';
+    }
+  | {
+      type: 'DELETE_ARCHIVED_SESSION';
+      sessionId: string;
+    }
+  | {
+      type: 'RENAME_SESSION';
+      sessionId: string;
+      title: string;
+    }
+  | {
+      type: 'CLEAR_SESSION';
+      meetingCode?: string;
+    }
+  | {
+      type: 'OPEN_SIDE_PANEL';
+    }
+  | {
+      type: 'GENERATE_SUMMARY';
+      sessionId?: string;
+      meetingCode?: string;
+    }
+  | {
+      type: 'EXPLAIN_SEGMENT';
+      segmentId: string;
+      sourceText: string;
+      contextText: string;
+    }
+  | {
+      type: 'LOOKUP_WORD';
+      word: string;
+      targetLang?: string;
+    }
+  | {
+      type: 'TEST_GEMINI_KEY';
+      apiKey: string;
+      model: string;
+    }
+  | {
+      type: 'PREPARE_NOTEBOOKLM';
+      sessionId?: string;
+      meetingCode?: string;
+      sessionSnapshot?: MeetingSession;
+      exportOptions?: ExportFormatOptions;
+      targetMode?: NotebookLMTargetMode;
+      targetNotebookUrl?: string;
+      useSampleIfEmpty?: boolean;
+    }
+  | {
+      type: 'TOGGLE_PIP_WINDOW';
+    }
+  | {
+      type: 'INJECT_DEMO_CAPTIONS';
+    }
+  | {
+      type: 'TOGGLE_MEET_CC';
+    }
+  | {
+      type: 'GET_MEET_STATUS';
+    }
+  | {
+      type: 'RESET_OVERLAY_POSITION';
+    }
+  | {
+      type: 'SESSION_UPDATED';
+      session: MeetingSession;
+    }
+  | {
+      type: 'SEGMENT_TRANSLATED';
+      segment: TranscriptSegment;
+    };

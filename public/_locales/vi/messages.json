@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Meeting Live Translation"
+  },
+  "extDesc": {
+    "message": "Hiển thị phụ đề song ngữ trực tiếp trên Google Meet (Trung, Anh, Nhật, Hàn, Việt...), hỗ trợ Pinyin thẳng trục từng từ, cửa sổ nổi PiP và xuất sang NotebookLM."
+  }
+}

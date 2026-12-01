@@ -1,0 +1,8 @@
+{
+  "extName": {
+    "message": "Meeting Live Translation"
+  },
+  "extDesc": {
+    "message": "Real-time bilingual subtitles for Google Meet (Chinese with aligned Pinyin, English, Japanese, Korean, Vietnamese...), Picture-in-Picture floating window, and 1-click NotebookLM export."
+  }
+}

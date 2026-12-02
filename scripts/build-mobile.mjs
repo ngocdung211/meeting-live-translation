@@ -5,7 +5,10 @@ import path from 'node:path';
 const rootDir = process.cwd();
 const docsDir = path.join(rootDir, 'docs');
 
-fs.rmSync(docsDir, { recursive: true, force: true });
+// Clean only PWA build outputs so non-PWA docs (e.g. architecture.md) remain intact
+for (const target of ['icons', 'index.html', 'mobile.css', 'mobile.js', 'manifest.webmanifest', 'sw.js', '.nojekyll']) {
+  fs.rmSync(path.join(docsDir, target), { recursive: true, force: true });
+}
 fs.mkdirSync(path.join(docsDir, 'icons'), { recursive: true });
 
 // Copy static PWA shell files & app icons

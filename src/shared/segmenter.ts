@@ -15,7 +15,6 @@ export interface EmittedSegment {
 }
 
 const STRONG_END_RE = /[。？！?!；;\n]+/;
-const CLAUSE_BREAK_RE = /[，,、：:]/g;
 const CJK_CHAR_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
 
 export interface SegmenterConfig {
@@ -65,17 +64,13 @@ export function splitIntoSentences(
   const minSentences = Math.max(1, config.minSentences ?? DEFAULT_MIN_SENTENCES);
   const minUnits = Math.max(4, config.minUnits ?? DEFAULT_MIN_UNITS);
   const singleLongThreshold = Math.max(minUnits + 10, Math.round(minUnits * 2.2));
-  const maxChunkUnits = Math.max(
-    singleLongThreshold + 6,
-    config.maxUnits ?? Math.round(minUnits * 3.4)
-  );
 
   const cleaned = rawText.replace(/\s+/g, ' ').trim();
   if (!cleaned) {
     return { sentences: [], endsWithStrongPunct: false };
   }
 
-  // Step 1: Extract atomic sentences by terminal punctuation
+  // Step 1: Extract atomic sentences by terminal punctuation (never slice mid-sentence)
   const atomicParts: { text: string; complete: boolean }[] = [];
   let buf = '';
 
@@ -97,9 +92,7 @@ export function splitIntoSentences(
     if (isCjkStrong || isLatinPeriod) {
       const trimmed = buf.trim();
       if (trimmed) {
-        for (const piece of splitLongClauseIfNeeded(trimmed, maxChunkUnits, minUnits)) {
-          atomicParts.push({ text: piece, complete: true });
-        }
+        atomicParts.push({ text: trimmed, complete: true });
       }
       buf = '';
     }
@@ -112,13 +105,7 @@ export function splitIntoSentences(
     trailing.length === 0;
 
   if (trailing) {
-    const pieces = splitLongClauseIfNeeded(trailing, maxChunkUnits, minUnits);
-    pieces.forEach((p, idx) => {
-      atomicParts.push({
-        text: p,
-        complete: idx < pieces.length - 1
-      });
-    });
+    atomicParts.push({ text: trailing, complete: false });
   }
 
   // Step 2: Group atomic sentences into smart chunks according to user's `minSentences` & `minUnits`
@@ -134,13 +121,6 @@ export function splitIntoSentences(
     const item = atomicParts[i];
     const itemUnits = getReadingUnits(item.text);
     if (itemUnits === 0) continue;
-
-    if (accUnits >= Math.min(10, minUnits) && accUnits + itemUnits > maxChunkUnits) {
-      groupedChunks.push(accParts.join(joinSep).trim());
-      accParts = [];
-      accSentenceCount = 0;
-      accUnits = 0;
-    }
 
     accParts.push(item.text);
     if (item.complete) {
@@ -169,53 +149,6 @@ export function splitIntoSentences(
     sentences: groupedChunks.filter((s) => normalizeForMatch(s).length > 0),
     endsWithStrongPunct
   };
-}
-
-function splitLongClauseIfNeeded(
-  text: string,
-  maxUnits: number,
-  minUnits = DEFAULT_MIN_UNITS
-): string[] {
-  if (getReadingUnits(text) <= maxUnits) {
-    return [text];
-  }
-
-  const minClauseBreak = Math.max(6, Math.min(20, minUnits));
-  const result: string[] = [];
-  let remaining = text.trim();
-
-  while (getReadingUnits(remaining) > maxUnits) {
-    let splitIdx = -1;
-    CLAUSE_BREAK_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = CLAUSE_BREAK_RE.exec(remaining)) !== null) {
-      const prefixUnits = getReadingUnits(remaining.slice(0, match.index + 1));
-      if (prefixUnits >= minClauseBreak && prefixUnits <= maxUnits) {
-        splitIdx = match.index + 1;
-      } else if (prefixUnits > maxUnits) {
-        if (splitIdx === -1 && prefixUnits <= maxUnits + 16) {
-          splitIdx = match.index + 1;
-        }
-        break;
-      }
-    }
-
-    if (splitIdx === -1) {
-      const approxCharLimit = CJK_CHAR_RE.test(remaining)
-        ? Math.max(16, Math.round(maxUnits))
-        : Math.max(40, Math.round(maxUnits * 2.5));
-      const spaceIdx = remaining.lastIndexOf(' ', approxCharLimit);
-      splitIdx = spaceIdx >= 20 ? spaceIdx + 1 : Math.min(remaining.length, approxCharLimit);
-    }
-
-    const head = remaining.slice(0, splitIdx).trim();
-    if (head) result.push(head);
-    remaining = remaining.slice(splitIdx).trim();
-  }
-
-  if (remaining) result.push(remaining);
-  return result;
 }
 
 interface BlockTracker {

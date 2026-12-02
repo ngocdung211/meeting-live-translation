@@ -80,4 +80,46 @@ describe('RollingCaptionProcessor', () => {
     expect(flushed[0].isFinal).toBe(true);
     expect(flushed[0].sourceText).toBe('我們下週再評估');
   });
+
+  it('never splits an unfinished long sentence or ejects a growing 2nd sentence from its box', () => {
+    const longUnfinished =
+      '我們今天要討論的重點包含整個深度學習模型在低功耗晶片上的推論延遲，以及記憶體頻寬的瓶頸問題，還有量化之後的準確率變化';
+    const { sentences } = splitIntoSentences(longUnfinished);
+    expect(sentences).toHaveLength(1);
+    expect(sentences[0]).toBe(longUnfinished);
+
+    const proc = new RollingCaptionProcessor('mic-session', { minSentences: 2, minUnits: 12 });
+    const s1 = '先看第一點。';
+    const s2Short = '這個模型的參數量';
+    const s2Long =
+      '這個模型的參數量非常龐大，如果在邊緣裝置上直接部署未經過剪枝與量化的權重，記憶體跟延遲都會超出限制，所以必須做蒸餾。';
+
+    // Step 1: 1st sentence + start of 2nd sentence share the same live box
+    let out = proc.processBlock({ blockKey: 'b1', speaker: 'Giảng viên', fullText: `${s1}${s2Short}` }, 1000);
+    expect(out).toHaveLength(1);
+    expect(out[0].isFinal).toBe(false);
+    const box1Id = out[0].id;
+    expect(out[0].sourceText).toBe(`${s1}${s2Short}`);
+
+    // Step 2: 2nd sentence grows very long -> stays in the SAME box (same id, never ejected)
+    out = proc.processBlock({ blockKey: 'b1', speaker: 'Giảng viên', fullText: `${s1}${s2Long}` }, 2000);
+    expect(out).toHaveLength(1);
+    expect(out[0].id).toBe(box1Id);
+    expect(out[0].isFinal).toBe(false);
+    expect(out[0].sourceText).toBe(`${s1}${s2Long}`);
+
+    // Step 3: Only when a NEW 3rd sentence begins does Box 1 commit and Box 2 start
+    out = proc.processBlock(
+      { blockKey: 'b1', speaker: 'Giảng viên', fullText: `${s1}${s2Long}我們看下一個實驗` },
+      3000
+    );
+    const finals = out.filter((s) => s.isFinal);
+    const lives = out.filter((s) => !s.isFinal);
+    expect(finals).toHaveLength(1);
+    expect(finals[0].id).toBe(box1Id);
+    expect(finals[0].sourceText).toBe(`${s1}${s2Long}`);
+    expect(lives).toHaveLength(1);
+    expect(lives[0].id).not.toBe(box1Id);
+    expect(lives[0].sourceText).toBe('我們看下一個實驗');
+  });
 });

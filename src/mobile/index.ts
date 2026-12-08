@@ -66,6 +66,14 @@ const EMPTY_SET = new Set<string>();
 const CLAUSE_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
 const STT_MODE_KEY = 'mbt_mobile_stt_mode_v1';
 const THEME_KEY = 'mbt_mobile_theme_v1';
+const RAW_MIC_KEY = 'mbt_mobile_raw_mic_v1';
+const RAW_MIC_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false
+  }
+};
 
 let settings: ExtensionSettings;
 let activeSession: MeetingSession;
@@ -77,6 +85,9 @@ let isListening = false;
 let recognition: SpeechRecognitionLike | null = null;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 let mediaStream: MediaStream | null = null;
+let rawMicStream: MediaStream | null = null;
+let rawMicEnabled = true;
+let rawMicConflictFallback = false;
 let mediaRecorder: MediaRecorder | null = null;
 let audioChunkTimer: ReturnType<typeof setInterval> | null = null;
 let wakeLockSentinel: { release: () => Promise<void> } | null = null;
@@ -633,6 +644,51 @@ function flushPendingSpeechIdle(): void {
   }
 }
 
+function setMicDebugText(msg: string): void {
+  const el = document.getElementById('mic-settings-debug');
+  if (el) el.textContent = msg;
+}
+
+function formatTrackSettings(track?: MediaStreamTrack): string {
+  const s = track?.getSettings?.();
+  if (!s) return 'track.getSettings() không khả dụng';
+  console.log('[Mobile Mic track.getSettings]', s);
+  const sAny = s as MediaTrackSettings & {
+    echoCancellation?: boolean;
+    noiseSuppression?: boolean;
+    autoGainControl?: boolean;
+  };
+  const rate = s.sampleRate ? `${s.sampleRate}Hz` : 'n/a';
+  return `Mic: EC=${String(sAny.echoCancellation)}, NS=${String(sAny.noiseSuppression)}, AGC=${String(
+    sAny.autoGainControl
+  )}, ${rate}`;
+}
+
+function releaseRawMicStream(): void {
+  if (rawMicStream) {
+    rawMicStream.getTracks().forEach((t) => t.stop());
+    rawMicStream = null;
+  }
+}
+
+async function acquireRawMicStream(): Promise<MediaStream | null> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setMicDebugText('getUserMedia không khả dụng trên trình duyệt này.');
+    return null;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(RAW_MIC_CONSTRAINTS);
+    const info = formatTrackSettings(stream.getAudioTracks()[0]);
+    setMicDebugText(info);
+    showStatusBanner(info, 4500);
+    return stream;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    setMicDebugText(`getUserMedia lỗi: ${msg}`);
+    return null;
+  }
+}
+
 function startWebSpeech(): void {
   const Ctor = getSpeechRecognitionCtor();
   if (!Ctor) {
@@ -673,6 +729,20 @@ function startWebSpeech(): void {
   };
 
   rec.onerror = (ev) => {
+    if (
+      (ev.error === 'audio-capture' || ev.error === 'aborted' || ev.error === 'service-not-allowed') &&
+      rawMicStream &&
+      !rawMicConflictFallback
+    ) {
+      // iOS can reject concurrent getUserMedia + SpeechRecognition; release raw mic and retry plain Web Speech.
+      releaseRawMicStream();
+      rawMicConflictFallback = true;
+      const msg = `⚠️ iOS xung đột mic song song (${ev.error}) — đã tự chuyển về Web Speech thường`;
+      setMicDebugText(msg);
+      showStatusBanner(msg, 5000);
+      return;
+    }
+
     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
       showStatusBanner(
         'Bạn chưa cấp quyền Micro. Hãy vào Cài đặt Safari/Chrome bật quyền Microphone rồi bấm Bắt đầu nghe lại.'
@@ -823,11 +893,25 @@ async function startGeminiAudioListening(): Promise<void> {
   }
 
   try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mediaStream = await navigator.mediaDevices.getUserMedia(
+      rawMicEnabled ? RAW_MIC_CONSTRAINTS : { audio: true }
+    );
+    setMicDebugText(formatTrackSettings(mediaStream.getAudioTracks()[0]));
   } catch {
-    showStatusBanner('Không có quyền truy cập Microphone. Hãy cấp quyền Micro rồi thử lại.');
-    stopListening();
-    return;
+    if (rawMicEnabled) {
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        setMicDebugText(formatTrackSettings(mediaStream.getAudioTracks()[0]));
+      } catch {
+        showStatusBanner('Không có quyền truy cập Microphone. Hãy cấp quyền Micro rồi thử lại.');
+        stopListening();
+        return;
+      }
+    } else {
+      showStatusBanner('Không có quyền truy cập Microphone. Hãy cấp quyền Micro rồi thử lại.');
+      stopListening();
+      return;
+    }
   }
 
   const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -891,6 +975,7 @@ async function startListening(): Promise<void> {
   accumulatedFinalSpeech = '';
   lastSessionTranscript = '';
   consecutiveSttFailures = 0;
+  rawMicConflictFallback = false;
   speechBlockId = `cls-${Date.now()}`;
   hideStatusBanner();
   updateListenUI();
@@ -899,12 +984,20 @@ async function startListening(): Promise<void> {
   if (sttMode === 'gemini_audio') {
     await startGeminiAudioListening();
   } else {
+    if (rawMicEnabled) {
+      rawMicStream = await acquireRawMicStream();
+      if (!isListening || sttMode !== 'webspeech') {
+        releaseRawMicStream();
+        return;
+      }
+    }
     startWebSpeech();
   }
 }
 
 function stopListening(): void {
   isListening = false;
+  releaseRawMicStream();
   if (restartTimer) {
     clearTimeout(restartTimer);
     restartTimer = null;
@@ -998,6 +1091,7 @@ async function initApp(): Promise<void> {
   }
 
   sttMode = (localStorage.getItem(STT_MODE_KEY) as MobileSttMode) || 'webspeech';
+  rawMicEnabled = localStorage.getItem(RAW_MIC_KEY) !== '0';
   const savedTheme = localStorage.getItem(THEME_KEY) || 'dark';
   document.body.classList.toggle('theme-light', savedTheme === 'light');
   (document.getElementById('btn-theme-toggle') as HTMLButtonElement).textContent =
@@ -1086,6 +1180,8 @@ function populateSettingsUI(): void {
   tgtSel.value = settings.targetLang || 'vi';
 
   (document.getElementById('sel-stt-mode') as HTMLSelectElement).value = sttMode;
+  const chkRawMic = document.getElementById('chk-raw-mic') as HTMLInputElement | null;
+  if (chkRawMic) chkRawMic.checked = rawMicEnabled;
   (document.getElementById('sel-trans-mode') as HTMLSelectElement).value = settings.translationMode;
   (document.getElementById('inp-api-key') as HTMLInputElement).value = settings.geminiApiKey || '';
 
@@ -1264,6 +1360,13 @@ function setupEventListeners(): void {
     sttMode = nextStt;
     localStorage.setItem(STT_MODE_KEY, sttMode);
 
+    const chkRawMic = document.getElementById('chk-raw-mic') as HTMLInputElement | null;
+    if (chkRawMic) {
+      rawMicEnabled = chkRawMic.checked;
+      localStorage.setItem(RAW_MIC_KEY, rawMicEnabled ? '1' : '0');
+      if (!rawMicEnabled) releaseRawMicStream();
+    }
+
     const transMode = (document.getElementById('sel-trans-mode') as HTMLSelectElement)
       .value as TranslationEngineMode;
     const needsKey = transMode !== 'google_free' || sttMode === 'gemini_audio';
@@ -1328,6 +1431,7 @@ function setupEventListeners(): void {
     'sel-src-lang',
     'sel-tgt-lang',
     'sel-stt-mode',
+    'chk-raw-mic',
     'sel-trans-mode',
     'inp-api-key',
     'chk-pinyin',

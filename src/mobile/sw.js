@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mlt-mobile-v4';
+const CACHE_NAME = 'mlt-mobile-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',

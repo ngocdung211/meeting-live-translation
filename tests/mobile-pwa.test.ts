@@ -90,6 +90,8 @@ describe('Mobile Classroom PWA & Universal Storage', () => {
     expect(html).toContain('id="chk-show-sentence-trans"');
     expect(html).toContain('id="chk-show-inline-gloss"');
     expect(html).toContain('id="sel-hsk-gloss-hide"');
+    expect(html).toContain('id="chk-raw-mic"');
+    expect(html).toContain('id="mic-settings-debug"');
   });
 
   it('batches and caches inline glosses in web mode without chrome.runtime', async () => {

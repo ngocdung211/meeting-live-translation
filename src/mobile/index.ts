@@ -1,11 +1,20 @@
 import {
+  localizeDictionaryEntry,
+  lookupCaptionDictionary,
+  lookupShortGlosses,
+  translateDictionarySenses
+} from '../background/caption-dictionary';
+import {
   generateMeetingSummaryWithGemini,
+  lookupChineseWordMeaning,
   testGeminiApiKey,
   translateViaGemini,
   translateViaGoogleFast
 } from '../background/gemini';
+import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
 import { buildMarkdownExport, buildNotebookLMSource, formatClockTime } from '../shared/exporter';
+import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
 import { RollingCaptionProcessor } from '../shared/segmenter';
 import {
   computeChronologicalSessionTitles,
@@ -73,9 +82,22 @@ let audioChunkTimer: ReturnType<typeof setInterval> | null = null;
 let wakeLockSentinel: { release: () => Promise<void> } | null = null;
 
 let processor: RollingCaptionProcessor;
+let captionLookup: CaptionLookup | null = null;
 let accumulatedFinalSpeech = '';
+let lastSessionTranscript = '';
+let consecutiveSttFailures = 0;
 let speechBlockId = `cls-${Date.now()}`;
 let autoScroll = true;
+
+const mobileGloss = new InlineGlossClient(async (words, targetLang) =>
+  lookupShortGlosses(words, targetLang, async (batch, lang) => {
+    const res = await translateViaGoogleFast(batch.join('\n'), lang, false, 'zh-TW');
+    return res.translatedText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  })
+);
 
 const mobileTransCache = new Map<string, { translatedText: string; pinyin?: string }>();
 const interimTranslateTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -172,6 +194,10 @@ function applyTypographyCss(): void {
   const zhSize = settings.zhFontSize || 20;
   document.documentElement.style.setProperty('--zh-size', `${zhSize}px`);
   document.documentElement.style.setProperty('--py-size', `${Math.max(11, Math.round(zhSize * 0.64))}px`);
+  document.documentElement.style.setProperty(
+    '--gloss-size',
+    `${Math.max(10, Math.min(14, Math.round(zhSize * 0.56)))}px`
+  );
   document.documentElement.style.setProperty('--vi-size', `${Math.max(14, Math.round(zhSize * 0.82))}px`);
 }
 
@@ -218,11 +244,23 @@ function shouldRenderChineseRuby(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(text) && !/[\u3040-\u30ff]/.test(text);
 }
 
+function applyMobileResolvedGloss(glossKey: string, gloss: string): void {
+  captionScrollEl.querySelectorAll<HTMLElement>('.cap-word[data-gloss-key]').forEach((wEl) => {
+    if (wEl.dataset.glossKey !== glossKey) return;
+    const glossEl = wEl.querySelector<HTMLElement>('.cap-gloss');
+    if (glossEl) glossEl.textContent = gloss;
+  });
+}
+
 function populateSourceNode(wrap: HTMLElement, text: string): void {
-  wrap.innerHTML = '';
+  const previousChild = wrap.firstElementChild as HTMLElement | null;
+
   if (shouldRenderChineseRuby(text)) {
     const line = document.createElement('div');
     line.className = 'cap-zh-line';
+    const targetLang = settings.targetLang || 'vi';
+    let lineHasGloss = false;
+
     const tokens = analyzeChineseSentence(text);
     for (const tok of tokens) {
       if (!tok.isChineseWord) {
@@ -241,18 +279,74 @@ function populateSourceNode(wrap: HTMLElement, text: string): void {
         py.textContent = tok.pinyin;
         w.appendChild(py);
       }
+      markLookupToken(w, tok.surface, tok.pinyin, 'click', true);
       const hz = document.createElement('span');
       hz.className = 'cap-hz';
       hz.textContent = tok.surface;
       w.appendChild(hz);
+
+      if (st.showInlineGloss) {
+        lineHasGloss = true;
+        w.classList.add('has-word-gloss');
+        const gKey = glossItemKey(tok.surface, tok.pinyin);
+        w.dataset.glossKey = gKey;
+        const glossEl = document.createElement('span');
+        glossEl.className = 'cap-gloss';
+        const cached = mobileGloss.getCached(tok.surface, tok.pinyin, targetLang);
+        if (cached !== undefined) {
+          glossEl.textContent = cached;
+        } else {
+          mobileGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
+            applyMobileResolvedGloss(gKey, gloss);
+          });
+        }
+        w.appendChild(glossEl);
+      }
       line.appendChild(w);
     }
-    wrap.appendChild(line);
+    if (lineHasGloss) line.classList.add('has-gloss');
+
+    if (previousChild?.classList.contains('cap-zh-line')) {
+      // Preserve unchanged prefix token nodes during live STT updates so open tap popups remain intact.
+      previousChild.className = line.className;
+      const previousTokens = Array.from(previousChild.children) as HTMLElement[];
+      const nextTokens = Array.from(line.children) as HTMLElement[];
+      let prefix = 0;
+      while (prefix < previousTokens.length && prefix < nextTokens.length) {
+        const oldToken = previousTokens[prefix];
+        const newToken = nextTokens[prefix];
+        const oldHz = oldToken.querySelector('.cap-hz');
+        const newHz = newToken.querySelector('.cap-hz');
+        if (!oldHz && !newHz) {
+          if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) break;
+        } else if (
+          oldToken.className !== newToken.className ||
+          oldHz?.textContent !== newHz?.textContent ||
+          oldToken.querySelector('.cap-py')?.textContent !== newToken.querySelector('.cap-py')?.textContent ||
+          oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
+          oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
+          oldToken.dataset.glossKey !== newToken.dataset.glossKey
+        ) {
+          break;
+        } else {
+          const oldGloss = oldToken.querySelector<HTMLElement>('.cap-gloss');
+          const newGloss = newToken.querySelector<HTMLElement>('.cap-gloss');
+          if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
+            oldGloss.textContent = newGloss.textContent;
+          }
+        }
+        prefix += 1;
+      }
+      previousTokens.slice(prefix).forEach((token) => token.remove());
+      previousChild.append(...nextTokens.slice(prefix));
+    } else {
+      wrap.replaceChildren(line);
+    }
   } else {
     const srcEl = document.createElement('div');
     srcEl.className = 'cap-plain-src';
     srcEl.textContent = text;
-    wrap.appendChild(srcEl);
+    wrap.replaceChildren(srcEl);
   }
 }
 
@@ -286,7 +380,9 @@ function buildCaptionCard(seg: TranscriptSegment): HTMLElement {
   populateSourceNode(srcWrap, seg.sourceText);
 
   const viEl = document.createElement('div');
-  viEl.className = `cap-vi ${seg.translatedText ? '' : 'pending'}`;
+  viEl.className = `cap-vi ${seg.translatedText ? '' : 'pending'} ${
+    settings.showSentenceTranslation === false ? 'hidden' : ''
+  }`;
   viEl.textContent = seg.translatedText || '...';
 
   card.append(meta, srcWrap, viEl);
@@ -340,7 +436,9 @@ function patchSingleCaption(seg: TranscriptSegment): void {
       existing.dataset.transSig = transSig;
       const viEl = existing.querySelector<HTMLElement>('.cap-vi');
       if (viEl) {
-        viEl.className = `cap-vi ${seg.translatedText ? '' : 'pending'}`;
+        viEl.className = `cap-vi ${seg.translatedText ? '' : 'pending'} ${
+          settings.showSentenceTranslation === false ? 'hidden' : ''
+        }`;
         viEl.textContent = seg.translatedText || '...';
       }
       const badgeSpan = existing.querySelectorAll('.cap-meta span')[1];
@@ -506,6 +604,35 @@ async function upsertAndTranslate(
 }
 
 // --- STT Engine 1: Web Speech API (Free, Instant, Auto-Restart for iOS Safari) ---
+function joinSpeechParts(a: string, b: string): string {
+  if (!a) return b;
+  if (!b) return a;
+  const hasCjk = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(a + b);
+  return hasCjk ? `${a}${b}` : `${a} ${b}`;
+}
+
+function emitSpeechToProcessor(fullText: string): void {
+  if (!fullText.trim()) return;
+  const emitted = processor.processBlock(
+    {
+      blockKey: speechBlockId,
+      speaker: 'Giảng viên',
+      fullText
+    },
+    Date.now()
+  );
+  for (const seg of emitted) {
+    upsertAndTranslate(seg.id, seg.sourceText, seg.isFinal).catch(() => {});
+  }
+}
+
+function flushPendingSpeechIdle(): void {
+  const flushed = processor.flushIdle(Date.now() + 5000, 100);
+  for (const seg of flushed) {
+    upsertAndTranslate(seg.id, seg.sourceText, true).catch(() => {});
+  }
+}
+
 function startWebSpeech(): void {
   const Ctor = getSpeechRecognitionCtor();
   if (!Ctor) {
@@ -523,31 +650,26 @@ function startWebSpeech(): void {
 
   rec.onresult = (ev: SpeechRecognitionEventLike) => {
     hideStatusBanner();
-    let interimStr = '';
-    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+    consecutiveSttFailures = 0;
+
+    let sessionFinal = '';
+    let sessionInterim = '';
+    for (let i = 0; i < ev.results.length; i++) {
       const r = ev.results[i];
-      const txt = r[0]?.transcript || '';
+      const txt = (r[0]?.transcript || '').trim();
+      if (!txt) continue;
       if (r.isFinal) {
-        accumulatedFinalSpeech += (accumulatedFinalSpeech ? ' ' : '') + txt.trim();
+        sessionFinal = joinSpeechParts(sessionFinal, txt);
       } else {
-        interimStr += txt;
+        sessionInterim = joinSpeechParts(sessionInterim, txt);
       }
     }
 
-    const combined = `${accumulatedFinalSpeech} ${interimStr}`.trim();
+    const sessionCombined = joinSpeechParts(sessionFinal, sessionInterim);
+    lastSessionTranscript = sessionCombined;
+    const combined = joinSpeechParts(accumulatedFinalSpeech, sessionCombined);
     if (!combined) return;
-
-    const emitted = processor.processBlock(
-      {
-        blockKey: speechBlockId,
-        speaker: 'Giảng viên',
-        fullText: combined
-      },
-      Date.now()
-    );
-    for (const seg of emitted) {
-      upsertAndTranslate(seg.id, seg.sourceText, seg.isFinal).catch(() => {});
-    }
+    emitSpeechToProcessor(combined);
   };
 
   rec.onerror = (ev) => {
@@ -556,26 +678,59 @@ function startWebSpeech(): void {
         'Bạn chưa cấp quyền Micro. Hãy vào Cài đặt Safari/Chrome bật quyền Microphone rồi bấm Bắt đầu nghe lại.'
       );
       stopListening();
+    } else if (ev.error === 'audio-capture') {
+      showStatusBanner('Micro đang bận hoặc không khả dụng. Hãy kiểm tra lại thiết bị.');
+      stopListening();
+    } else if (ev.error === 'network') {
+      consecutiveSttFailures += 1;
+      showStatusBanner('Mạng chập chờn, đang tự kết nối lại...', 3000);
     }
+    // Ignore transient 'no-speech' and 'aborted' so onend can restart seamlessly.
   };
 
   rec.onend = () => {
     recognition = null;
-    if (!isListening) return;
-    // Flush any pause text & auto-restart smoothly (crucial for iOS Safari timeout)
-    const flushed = processor.flushIdle(Date.now() + 5000, 100);
-    for (const seg of flushed) {
-      upsertAndTranslate(seg.id, seg.sourceText, true).catch(() => {});
+    if (!isListening) {
+      if (lastSessionTranscript) {
+        accumulatedFinalSpeech = joinSpeechParts(accumulatedFinalSpeech, lastSessionTranscript);
+        lastSessionTranscript = '';
+        emitSpeechToProcessor(accumulatedFinalSpeech);
+      }
+      flushPendingSpeechIdle();
+      return;
     }
+
+    if (lastSessionTranscript) {
+      // Safari cuts continuous recognition mid-speech: preserve interim text and restart rapidly.
+      accumulatedFinalSpeech = joinSpeechParts(accumulatedFinalSpeech, lastSessionTranscript);
+      lastSessionTranscript = '';
+      emitSpeechToProcessor(accumulatedFinalSpeech);
+      if (accumulatedFinalSpeech.length > 1200) {
+        flushPendingSpeechIdle();
+        accumulatedFinalSpeech = '';
+        speechBlockId = `cls-${Date.now()}`;
+      }
+      if (restartTimer) clearTimeout(restartTimer);
+      restartTimer = setTimeout(() => {
+        if (isListening && sttMode === 'webspeech') {
+          startWebSpeech();
+        }
+      }, 60);
+      return;
+    }
+
+    flushPendingSpeechIdle();
     accumulatedFinalSpeech = '';
     speechBlockId = `cls-${Date.now()}`;
+    consecutiveSttFailures += 1;
+    const backoffMs = Math.min(1000, 150 * Math.pow(2, Math.min(3, consecutiveSttFailures - 1)));
 
     if (restartTimer) clearTimeout(restartTimer);
     restartTimer = setTimeout(() => {
       if (isListening && sttMode === 'webspeech') {
         startWebSpeech();
       }
-    }, 280);
+    }, backoffMs);
   };
 
   recognition = rec;
@@ -634,7 +789,10 @@ async function transcribeAudioBlobWithGemini(blob: Blob): Promise<void> {
       generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
     })
   });
-  if (!res.ok) return;
+  if (!res.ok) {
+    showStatusBanner(`⚠️ Gemini Audio lỗi HTTP ${res.status}`, 4000);
+    return;
+  }
 
   const data = await res.json().catch(() => null);
   const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
@@ -731,6 +889,8 @@ async function startListening(): Promise<void> {
 
   isListening = true;
   accumulatedFinalSpeech = '';
+  lastSessionTranscript = '';
+  consecutiveSttFailures = 0;
   speechBlockId = `cls-${Date.now()}`;
   hideStatusBanner();
   updateListenUI();
@@ -773,6 +933,14 @@ function stopListening(): void {
     mediaStream.getTracks().forEach((t) => t.stop());
     mediaStream = null;
   }
+  if (lastSessionTranscript) {
+    accumulatedFinalSpeech = joinSpeechParts(accumulatedFinalSpeech, lastSessionTranscript);
+    lastSessionTranscript = '';
+    emitSpeechToProcessor(accumulatedFinalSpeech);
+  }
+  flushPendingSpeechIdle();
+  accumulatedFinalSpeech = '';
+  consecutiveSttFailures = 0;
   releaseWakeLock().catch(() => {});
   updateListenUI();
 }
@@ -840,6 +1008,29 @@ async function initApp(): Promise<void> {
     minUnits: settings.minBlockUnits ?? 12
   });
 
+  captionLookup = new CaptionLookup(
+    captionScrollEl,
+    document.body,
+    () => ({ ...settings, wordLookupMode: 'click' }),
+    async (word, candidates) => {
+      const targetLang = settings.targetLang || 'vi';
+      const entry = await lookupCaptionDictionary(word, candidates).catch(() => undefined);
+      if (entry) {
+        return localizeDictionaryEntry(
+          entry,
+          targetLang,
+          async (text, sourceLang) =>
+            (await translateViaGoogleFast(text, targetLang, false, sourceLang)).translatedText
+        );
+      }
+      return lookupChineseWordMeaning(word, targetLang);
+    },
+    (word, pinyin) =>
+      translateDictionarySenses(word, pinyin, async (text) =>
+        (await translateViaGoogleFast(text, settings.targetLang || 'vi', false, 'en')).translatedText
+      )
+  );
+
   // Show iOS Add-to-Home-Screen tip if opened in regular mobile Safari
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches ||
@@ -905,6 +1096,15 @@ function populateSettingsUI(): void {
   (document.getElementById('sel-hsk-hide') as HTMLSelectElement).value = String(
     settings.hidePinyinThreshold ?? 150
   );
+  const chkSentenceTrans = document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null;
+  if (chkSentenceTrans) chkSentenceTrans.checked = settings.showSentenceTranslation !== false;
+  const chkInlineGloss = document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null;
+  if (chkInlineGloss) chkInlineGloss.checked = settings.showInlineGloss !== false;
+  const selGlossHide = document.getElementById('sel-hsk-gloss-hide') as HTMLSelectElement | null;
+  if (selGlossHide) selGlossHide.value = String(settings.hideLookupThreshold ?? 150);
+  document
+    .getElementById('row-hsk-gloss-hide')
+    ?.classList.toggle('hidden', settings.showInlineGloss === false);
   (document.getElementById('chk-high-color') as HTMLInputElement).checked =
     settings.enableLevelColor !== false;
 
@@ -941,6 +1141,7 @@ function setupEventListeners(): void {
   navBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.view;
+      if (target !== 'live') captionLookup?.close();
       navBtns.forEach((b) => b.classList.toggle('active', b === btn));
       views.forEach((v) => v.classList.toggle('active', v.id === `view-${target}`));
     });
@@ -989,6 +1190,7 @@ function setupEventListeners(): void {
   const inpRename = document.getElementById('inp-rename') as HTMLInputElement;
 
   selSession.addEventListener('change', () => {
+    captionLookup?.close();
     renameBar.classList.add('hidden');
     selectedSessionId = selSession.value;
     autoScroll = true;
@@ -1070,6 +1272,20 @@ function setupEventListeners(): void {
     const fontSize = Number((document.getElementById('rng-font-size') as HTMLInputElement).value || 20);
     (document.getElementById('lbl-font-size') as HTMLSpanElement).textContent = String(fontSize);
 
+    const showSentenceTranslation =
+      (document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null)?.checked ?? true;
+    const showInlineGloss =
+      (document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null)?.checked ?? true;
+    const hideLookupThreshold = Number(
+      (document.getElementById('sel-hsk-gloss-hide') as HTMLSelectElement | null)?.value ??
+        settings.hideLookupThreshold ??
+        150
+    );
+    document
+      .getElementById('row-hsk-gloss-hide')
+      ?.classList.toggle('hidden', !showInlineGloss);
+    captionLookup?.close();
+
     settings = await saveSettings({
       sourceLang: (document.getElementById('sel-src-lang') as HTMLSelectElement).value,
       targetLang: (document.getElementById('sel-tgt-lang') as HTMLSelectElement).value,
@@ -1079,6 +1295,9 @@ function setupEventListeners(): void {
       hidePinyinThreshold: Number(
         (document.getElementById('sel-hsk-hide') as HTMLSelectElement).value || 0
       ),
+      showSentenceTranslation,
+      showInlineGloss,
+      hideLookupThreshold,
       enableLevelColor: (document.getElementById('chk-high-color') as HTMLInputElement).checked,
       zhFontSize: fontSize,
       liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value,
@@ -1113,6 +1332,9 @@ function setupEventListeners(): void {
     'inp-api-key',
     'chk-pinyin',
     'sel-hsk-hide',
+    'chk-show-sentence-trans',
+    'chk-show-inline-gloss',
+    'sel-hsk-gloss-hide',
     'chk-high-color',
     'rng-font-size',
     'sel-live-model',

@@ -161,22 +161,25 @@ function detectSourceLangParam(text: string, preferred = 'zh-TW'): string {
   return 'auto';
 }
 
-const wordLookupCache = new Map<string, { meaning: string; details: string[] }>();
+interface WordMeaning {
+  meaning: string;
+  details: string[];
+}
 
-export async function lookupChineseWordMeaning(
-  word: string,
-  targetLang = 'vi'
-): Promise<{ meaning: string; details: string[] }> {
-  const cacheKey = `${targetLang}|${word}`;
-  const cached = wordLookupCache.get(cacheKey);
-  if (cached) return cached;
+const wordLookupCache = new Map<string, WordMeaning>();
+let wordLookupPrimaryCooldownUntil = 0;
 
+async function fetchPrimaryWordMeaning(word: string, targetLang: string): Promise<WordMeaning> {
   const url =
     `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-TW` +
     `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   if (!res.ok) {
+    if (res.status === 429) {
+      const delay = getRetryAfterMs(res.headers.get('Retry-After'), '');
+      wordLookupPrimaryCooldownUntil = Date.now() + Math.max(30_000, delay);
+    }
     throw new Error(`Lookup HTTP ${res.status}`);
   }
 
@@ -199,10 +202,25 @@ export async function lookupChineseWordMeaning(
     }
   }
 
-  const result = {
-    meaning: primary.trim() || word,
-    details
-  };
+  const meaning = primary.trim();
+  if (!meaning || meaning === word) throw new Error('Word meaning unavailable');
+  return { meaning, details };
+}
+
+export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'): Promise<WordMeaning> {
+  const cacheKey = `${targetLang}|${word}`;
+  const cached = wordLookupCache.get(cacheKey);
+  if (cached) return cached;
+
+  let result: WordMeaning | undefined;
+  if (Date.now() >= wordLookupPrimaryCooldownUntil) {
+    result = await fetchPrimaryWordMeaning(word, targetLang).catch(() => undefined);
+  }
+  if (!result) {
+    const meaning = await fetchGoogleMirror(word, targetLang, 'zh-TW');
+    if (meaning === word) throw new Error('Word meaning unavailable');
+    result = { meaning, details: [] };
+  }
 
   wordLookupCache.set(cacheKey, result);
   if (wordLookupCache.size > 1500) {
@@ -271,23 +289,22 @@ export async function translateViaGoogleFast(
     primaryError = err instanceof Error ? err : new Error(String(err));
   }
 
-  // Fallback mirror endpoint on separate quota bucket (e.g. if primary returns 429 or times out)
-  const mirrorUrl =
-    `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sl)}` +
+  try {
+    return { translatedText: await fetchGoogleMirror(text, targetLang, sl), engine: 'google_fast' };
+  } catch (mirrorError) {
+    throw primaryError || mirrorError;
+  }
+}
+
+async function fetchGoogleMirror(text: string, targetLang: string, sourceLang: string): Promise<string> {
+  const url =
+    `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sourceLang)}` +
     `&tl=${encodeURIComponent(targetLang)}&q=${encodeURIComponent(text)}`;
-  const mirrorRes = await fetchWithTimeout(mirrorUrl, {}, GOOGLE_TIMEOUT_MS);
-  if (!mirrorRes.ok) {
-    throw primaryError || new Error(`Google Translate mirror HTTP ${mirrorRes.status}`);
-  }
-  const mirrorData = await mirrorRes.json().catch(() => null);
-  const mirrorText = parseClients5GoogleResponse(mirrorData);
-  if (!mirrorText) {
-    throw primaryError || new Error('Google Translate returned no translation');
-  }
-  return {
-    translatedText: mirrorText,
-    engine: 'google_fast'
-  };
+  const res = await fetchWithTimeout(url, {}, GOOGLE_TIMEOUT_MS);
+  if (!res.ok) throw new Error(`Google Translate mirror HTTP ${res.status}`);
+  const meaning = parseClients5GoogleResponse(await res.json().catch(() => null));
+  if (!meaning) throw new Error('Google Translate returned no translation');
+  return meaning;
 }
 
 interface GeminiGenerateOptions {

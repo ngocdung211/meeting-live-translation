@@ -84,6 +84,58 @@ describe('UX, Accessibility, Clamping & Panel Reading Blocks', () => {
     expect(blocks[1].speaker).toBe('Guest');
   });
 
+  it('keeps a growing live segment in its starting reading block even past 240 combined chars', () => {
+    const now = Date.now();
+    const firstPart = '這是一段已經穩定的前導句子內容，長度不到兩百四十字。';
+    const seg1: TranscriptSegment = {
+      id: 'g1',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Giảng viên',
+      sourceText: firstPart,
+      translatedText: 'Đây là câu mở đầu đã ổn định.',
+      isFinal: true,
+      status: 'done',
+      timestamp: now
+    };
+    const seg2Short: TranscriptSegment = {
+      id: 'g2',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Giảng viên',
+      sourceText: '接著開始講',
+      translatedText: 'Tiếp theo bắt đầu nói',
+      isFinal: false,
+      status: 'done',
+      timestamp: now + 1000
+    };
+
+    const initialBlocks = groupSegmentsForReading([seg1, seg2Short]);
+    expect(initialBlocks).toHaveLength(1);
+    expect(initialBlocks[0].groupId).toBe('g1');
+
+    // Now seg2 grows very long (> 230 chars, pushing combined block > 240 chars)
+    const seg2Long: TranscriptSegment = {
+      ...seg2Short,
+      sourceText: '接著開始講'.repeat(48),
+      isFinal: true
+    };
+    const seg3Next: TranscriptSegment = {
+      id: 'g3',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Giảng viên',
+      sourceText: '下一句新開始。',
+      translatedText: 'Câu mới tiếp theo.',
+      isFinal: true,
+      status: 'done',
+      timestamp: now + 3000
+    };
+
+    const grownBlocks = groupSegmentsForReading([seg1, seg2Long, seg3Next]);
+    expect(grownBlocks).toHaveLength(2);
+    expect(grownBlocks[0].groupId).toBe('g1');
+    expect(grownBlocks[0].segments.map((s) => s.id)).toEqual(['g1', 'g2']);
+    expect(grownBlocks[1].groupId).toBe('g3');
+  });
+
   it('verifies Side Panel HTML opens on Captions, has proper labels, collapsible Advanced, and no 3.8/summaryModel', () => {
     const html = fs.readFileSync(
       path.resolve(__dirname, '../src/sidepanel/sidepanel.html'),

@@ -6,12 +6,17 @@ const rootDir = process.cwd();
 const docsDir = path.join(rootDir, 'docs');
 
 // Clean only PWA build outputs so non-PWA docs (e.g. architecture.md) remain intact
-for (const target of ['icons', 'index.html', 'mobile.css', 'mobile.js', 'manifest.webmanifest', 'sw.js', '.nojekyll']) {
+for (const target of ['dictionary', 'icons', 'index.html', 'mobile.css', 'mobile.js', 'manifest.webmanifest', 'sw.js', '.nojekyll']) {
   fs.rmSync(path.join(docsDir, target), { recursive: true, force: true });
 }
 fs.mkdirSync(path.join(docsDir, 'icons'), { recursive: true });
+fs.mkdirSync(path.join(docsDir, 'dictionary'), { recursive: true });
 
-// Copy static PWA shell files & app icons
+// Copy static PWA shell files, offline dictionary & app icons
+fs.copyFileSync(
+  path.join(rootDir, 'public/dictionary/entries.json.gz'),
+  path.join(docsDir, 'dictionary/entries.json.gz')
+);
 for (const file of ['index.html', 'mobile.css', 'manifest.webmanifest', 'sw.js']) {
   fs.copyFileSync(path.join(rootDir, 'src/mobile', file), path.join(docsDir, file));
 }

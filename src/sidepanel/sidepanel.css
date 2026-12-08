@@ -277,24 +277,48 @@ body {
   align-items: center;
   justify-content: flex-end;
 }
-.pv-zh-line.pinyin-below .pv-word {
-  flex-direction: column-reverse;
-  justify-content: flex-end;
+.pv-zh-line.has-gloss:not(.pinyin-below) .pv-word:not(.has-word-gloss)::after {
+  content: '\00a0';
+  order: 3;
+  font-size: 10.5px;
+  line-height: 1.2;
+  height: 1.2em;
+  margin-top: 2px;
+  visibility: hidden;
 }
 .pv-py {
+  order: 1;
   line-height: 1.15;
   white-space: nowrap;
   text-align: center;
   margin-bottom: 1px;
 }
 .pv-zh-line.pinyin-below .pv-py {
+  order: 2;
   margin-bottom: 0;
   margin-top: 1px;
 }
 .pv-hz {
+  order: 2;
   line-height: 1.22;
   white-space: nowrap;
   text-align: center;
+}
+.pv-zh-line.pinyin-below .pv-hz {
+  order: 1;
+}
+.pv-gloss {
+  order: 3;
+  font-size: 10.5px;
+  line-height: 1.2;
+  height: 1.2em;
+  opacity: 0.9;
+  white-space: nowrap;
+  max-width: 11ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 2px;
 }
 .pv-vi {
   font-weight: 400;
@@ -334,6 +358,9 @@ body {
   gap: 8px;
   padding: 8px 0;
   border-top: 1px solid var(--divider);
+}
+.sub-box.no-border {
+  border-top: none;
 }
 
 .pip-tip {
@@ -613,10 +640,20 @@ input.box-height-field {
   justify-content: flex-end;
   color: #334155;
 }
+.seg-zh-tokens.has-gloss .seg-token:not(.has-word-gloss)::after {
+  content: '\00a0';
+  order: 3;
+  font-size: 10.5px;
+  line-height: 1.2;
+  height: 1.2em;
+  margin-top: 2px;
+  visibility: hidden;
+}
 .seg-token.high {
   color: #b45309;
 }
 .seg-py {
+  order: 1;
   font-size: 11px;
   line-height: 1.15;
   white-space: nowrap;
@@ -624,10 +661,24 @@ input.box-height-field {
   margin-bottom: 1px;
 }
 .seg-hz {
+  order: 2;
   font-size: 14.5px;
   line-height: 1.25;
   white-space: nowrap;
   text-align: center;
+}
+.seg-gloss {
+  order: 3;
+  font-size: 10.5px;
+  line-height: 1.2;
+  height: 1.2em;
+  color: var(--subtext);
+  white-space: nowrap;
+  max-width: 11ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 2px;
 }
 
 .seg-vi {
@@ -799,6 +850,32 @@ input.box-height-field {
 .live-status-text {
   font-size: 11px;
   color: var(--muted);
+}
+
+.mic-level-bar {
+  width: 110px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.mic-level-fill {
+  height: 100%;
+  width: 0%;
+  background: #10b981;
+  transition: width 80ms linear;
+}
+
+.btn.mic-active {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+.btn.mic-active:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #fca5a5;
 }
 
 .btn-xs {

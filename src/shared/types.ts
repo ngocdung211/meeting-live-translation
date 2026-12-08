@@ -1,6 +1,7 @@
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
+export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
 
 export interface LanguageOption {
@@ -82,6 +83,7 @@ export interface SavedVocabItem {
 export interface ExtensionSettings {
   uiLocale: UiLocale;
   geminiApiKey: string;
+  groqApiKey?: string;
   translationMode: TranslationEngineMode;
   liveModel: string;
   fallbackLiveModel: string;
@@ -92,6 +94,9 @@ export interface ExtensionSettings {
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
   showPinyin: boolean;
+  showSentenceTranslation: boolean;
+  showInlineGloss: boolean;
+  wordLookupMode: WordLookupMode;
   pinyinPosition: PinyinPosition;
   wordSpacing: boolean;
   wordGapPx: number; // Customizable inter-word spacing in pixels (0..28px)
@@ -99,6 +104,7 @@ export interface ExtensionSettings {
   sentencesPerBlock: number; // Target sentences per block before breaking (1..4)
   minBlockUnits: number; // Minimum reading length before breaking (8..55)
   hidePinyinThreshold: number;
+  hideLookupThreshold: number;
   enableLevelColor: boolean;
   highLevelThreshold: number;
   showSpeakerInOverlay: boolean;
@@ -129,6 +135,7 @@ export const DEFAULT_OVERLAY_HEIGHT = 306;
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLocale: 'vi',
   geminiApiKey: '',
+  groqApiKey: '',
   translationMode: 'google_free',
   liveModel: 'gemma-4-31b-it',
   fallbackLiveModel: 'gemini-3.1-flash-lite',
@@ -139,6 +146,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   hideNativeCaptions: true,
   showFloatingBox: true,
   showPinyin: true,
+  showSentenceTranslation: true,
+  showInlineGloss: true,
+  wordLookupMode: 'click',
   pinyinPosition: 'above',
   wordSpacing: true,
   wordGapPx: 11,
@@ -146,6 +156,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   sentencesPerBlock: 2,
   minBlockUnits: 12,
   hidePinyinThreshold: 150,
+  hideLookupThreshold: 150,
   enableLevelColor: true,
   highLevelThreshold: 600,
   showSpeakerInOverlay: false,
@@ -254,6 +265,13 @@ export type RuntimeMessage =
   | {
       type: 'LOOKUP_WORD';
       word: string;
+      candidates?: string[];
+      targetLang?: string;
+    }
+  | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
+  | {
+      type: 'LOOKUP_WORD_GLOSSES';
+      words: Array<{ word: string; pinyin?: string }>;
       targetLang?: string;
     }
   | {

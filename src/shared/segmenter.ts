@@ -50,9 +50,8 @@ export function getReadingUnits(text: string): number {
 /**
  * Splits continuous caption text into comfortable multi-sentence reading blocks:
  * - Prefers grouping 2 sentences together before breaking.
- * - If 2 short sentences are still under `MIN_TWO_SENTENCE_UNITS` (~22 CJK chars),
- *   continues accumulating until long enough to avoid choppy 1-2 word breaks.
- * - Splits overly long unpunctuated run-on clauses cleanly at commas.
+ * - If 2 short sentences are still under `minUnits`, continues accumulating until long enough.
+ * - Splits overly long unpunctuated run-on clauses at commas once accumulated units reach `2 * minUnits`.
  */
 export function splitIntoSentences(
   rawText: string,
@@ -64,14 +63,15 @@ export function splitIntoSentences(
   const minSentences = Math.max(1, config.minSentences ?? DEFAULT_MIN_SENTENCES);
   const minUnits = Math.max(4, config.minUnits ?? DEFAULT_MIN_UNITS);
   const singleLongThreshold = Math.max(minUnits + 10, Math.round(minUnits * 2.2));
+  const commaBreakThreshold = minUnits * 2;
 
   const cleaned = rawText.replace(/\s+/g, ' ').trim();
   if (!cleaned) {
     return { sentences: [], endsWithStrongPunct: false };
   }
 
-  // Step 1: Extract atomic sentences by terminal punctuation (never slice mid-sentence)
-  const atomicParts: { text: string; complete: boolean }[] = [];
+  // Step 1: Extract atomic sentences and comma clauses (never slice mid-clause)
+  const atomicParts: { text: string; kind: 'sentence' | 'comma' | 'trailing' }[] = [];
   let buf = '';
 
   for (let i = 0; i < cleaned.length; i++) {
@@ -89,10 +89,27 @@ export function splitIntoSentences(
       ) &&
       (i === cleaned.length - 1 || cleaned[i + 1] === ' ');
 
+    const isCjkComma = ch === '，';
+    const isLatinComma =
+      ch === ',' &&
+      !(
+        i > 0 &&
+        /\d/.test(cleaned[i - 1]) &&
+        i + 1 < cleaned.length &&
+        /\d/.test(cleaned[i + 1])
+      ) &&
+      (i === cleaned.length - 1 || cleaned[i + 1] === ' ');
+
     if (isCjkStrong || isLatinPeriod) {
       const trimmed = buf.trim();
       if (trimmed) {
-        atomicParts.push({ text: trimmed, complete: true });
+        atomicParts.push({ text: trimmed, kind: 'sentence' });
+      }
+      buf = '';
+    } else if (isCjkComma || isLatinComma) {
+      const trimmed = buf.trim();
+      if (trimmed) {
+        atomicParts.push({ text: trimmed, kind: 'comma' });
       }
       buf = '';
     }
@@ -105,7 +122,7 @@ export function splitIntoSentences(
     trailing.length === 0;
 
   if (trailing) {
-    atomicParts.push({ text: trailing, complete: false });
+    atomicParts.push({ text: trailing, kind: 'trailing' });
   }
 
   // Step 2: Group atomic sentences into smart chunks according to user's `minSentences` & `minUnits`
@@ -123,15 +140,16 @@ export function splitIntoSentences(
     if (itemUnits === 0) continue;
 
     accParts.push(item.text);
-    if (item.complete) {
+    if (item.kind === 'sentence') {
       accSentenceCount += 1;
     }
     accUnits += itemUnits;
 
     const isReadyToBreak =
-      item.complete &&
-      ((accSentenceCount >= minSentences && accUnits >= minUnits) ||
-        accUnits >= singleLongThreshold);
+      (item.kind === 'sentence' &&
+        ((accSentenceCount >= minSentences && accUnits >= minUnits) ||
+          accUnits >= singleLongThreshold)) ||
+      (item.kind === 'comma' && accUnits >= commaBreakThreshold);
 
     if (isReadyToBreak && i < atomicParts.length - 1) {
       groupedChunks.push(accParts.join(joinSep).trim());

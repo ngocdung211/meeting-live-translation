@@ -41,22 +41,59 @@ describe('chinese-nlp', () => {
     const settings = {
       ...DEFAULT_SETTINGS,
       showPinyin: true,
+      showInlineGloss: true,
       hidePinyinThreshold: 150,
+      hideLookupThreshold: 150,
       enableLevelColor: true,
       highLevelThreshold: 600
     };
 
-    // Familiar word (rank <= 150): Pinyin hidden, familiar default color (#ffffff)
+    // Familiar word (rank <= 150): Pinyin & inline gloss hidden, popup lookup remains enabled, familiar default color (#ffffff)
     const taStyle = evaluateTokenVisualStyle(ta, settings, new Set(), new Set());
     expect(taStyle.showPinyin).toBe(false);
+    expect(taStyle.showInlineGloss).toBe(false);
+    expect(taStyle.showLookup).toBe(true);
     expect(taStyle.colorType).toBe('familiar');
 
-    // High-level word (rank > 600): Pinyin shown, high-level color (#fbbf24)
+    // High-level word (rank > 600): Pinyin, inline gloss & popup lookup shown, high-level color (#fbbf24)
     const huxiStyle = evaluateTokenVisualStyle(huxi, settings, new Set(), new Set());
     expect(huxiStyle.showPinyin).toBe(true);
+    expect(huxiStyle.showInlineGloss).toBe(true);
+    expect(huxiStyle.showLookup).toBe(true);
     expect(huxiStyle.colorType).toBe('high');
 
-    // If user marks "呼吸" as Known -> hides Pinyin & reverts to familiar white color!
+    // Setting hideLookupThreshold independently (0) enables inline gloss on familiar words while keeping Pinyin hidden
+    const taGlossAll = evaluateTokenVisualStyle(
+      ta,
+      { ...settings, hideLookupThreshold: 0 },
+      new Set(),
+      new Set()
+    );
+    expect(taGlossAll.showPinyin).toBe(false);
+    expect(taGlossAll.showInlineGloss).toBe(true);
+    expect(taGlossAll.showLookup).toBe(true);
+
+    // Turning showInlineGloss off hides inline gloss even on high-level words while keeping popup lookup enabled
+    const huxiNoGloss = evaluateTokenVisualStyle(
+      huxi,
+      { ...settings, showInlineGloss: false },
+      new Set(),
+      new Set()
+    );
+    expect(huxiNoGloss.showInlineGloss).toBe(false);
+    expect(huxiNoGloss.showLookup).toBe(true);
+
+    // Turning wordLookupMode off disables popup lookup without hiding inline glosses
+    const huxiLookupOff = evaluateTokenVisualStyle(
+      huxi,
+      { ...settings, wordLookupMode: 'off' },
+      new Set(),
+      new Set()
+    );
+    expect(huxiLookupOff.showLookup).toBe(false);
+    expect(huxiLookupOff.showInlineGloss).toBe(true);
+
+    // If user marks "呼吸" as Known -> hides Pinyin & inline gloss, reverts to familiar white color!
     const huxiKnown = evaluateTokenVisualStyle(
       huxi,
       settings,
@@ -64,11 +101,13 @@ describe('chinese-nlp', () => {
       new Set()
     );
     expect(huxiKnown.showPinyin).toBe(false);
+    expect(huxiKnown.showInlineGloss).toBe(false);
     expect(huxiKnown.colorType).toBe('familiar');
 
-    // If user Stars/Saves a word -> always shows Pinyin & uses saved color!
+    // If user Stars/Saves a word -> always shows Pinyin & inline gloss, uses saved color!
     const taSaved = evaluateTokenVisualStyle(ta, settings, new Set(), new Set([ta.simplified]));
     expect(taSaved.showPinyin).toBe(true);
+    expect(taSaved.showInlineGloss).toBe(true);
     expect(taSaved.colorType).toBe('saved');
   });
 });

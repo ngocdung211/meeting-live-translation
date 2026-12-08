@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findMeetStayButton } from '../src/content-meet/dom-detector';
 import { FloatingSubtitleOverlay } from '../src/content-meet/floating-overlay';
 import { sortNotebooksForPicker } from '../src/sidepanel/index';
-import { DEFAULT_SETTINGS } from '../src/shared/types';
+import { DEFAULT_SETTINGS, RuntimeMessage, TranscriptSegment } from '../src/shared/types';
 
 describe('Caption controls', () => {
   it('uses a wider floating box and enough height for three short caption blocks by default', () => {
@@ -76,13 +76,17 @@ describe('Meet inactive-call confirmation', () => {
 const captionHtml = () => readFileSync(resolve(__dirname, '../src/sidepanel/sidepanel.html'), 'utf8')
   .replace(/<link[^>]*>|<script[^>]*>[\s\S]*?<\/script>/g, '');
 
-function mockChrome(initialSettings = {}) {
+function mockChrome(
+  initialSettings = {},
+  handleMessage: (message: { type: string }) => object = () => ({ ok: true, archive: [] }),
+  receiveMessage = (_listener: (message: RuntimeMessage) => void) => {}
+) {
   const records: Record<string, unknown> = {
     mbt_settings_v1: initialSettings,
     mbt_gemma4_clean_v10: true
   };
   const listeners: Array<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void> = [];
-  const sendMessage = vi.fn(async (_message: { type: string }) => ({ ok: true, archive: [] }));
+  const sendMessage = vi.fn(async (message: { type: string }) => handleMessage(message));
   vi.stubGlobal('chrome', {
     storage: {
       local: {
@@ -100,7 +104,7 @@ function mockChrome(initialSettings = {}) {
       },
       onChanged: { addListener: (callback: typeof listeners[number]) => listeners.push(callback) }
     },
-    runtime: { onMessage: { addListener() {} }, sendMessage }
+    runtime: { onMessage: { addListener: receiveMessage }, sendMessage }
   });
   return records;
 }
@@ -147,6 +151,93 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     height.dispatchEvent(new Event('change'));
     await vi.advanceTimersByTimeAsync(0);
     expect(height.value).toBe('175');
+  });
+
+  it('reads captions with lookup in the Side Panel and saves the chosen trigger', async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    const caption: TranscriptSegment = {
+      id: 'panel', meetingCode: 'abc', speaker: 'A', sourceText: '你好。',
+      translatedText: '', timestamp: 1, status: 'pending', isFinal: true
+    };
+    let deliver!: (message: RuntimeMessage) => void;
+    const records = mockChrome({}, ({ type }) => {
+      if (type === 'LOOKUP_WORD') return { ok: true, meaning: 'xin chào', details: [] };
+      if (type === 'LOOKUP_WORD_GLOSSES') {
+        return { ok: true, glosses: { '你好|nǐ hǎo': 'xin chào', '中文|zhōng wén': 'tiếng Trung' } };
+      }
+      if (type === 'GET_SESSION_STATE') {
+        return { ok: true, session: {
+          id: 'panel-session', meetingCode: 'abc', startedAt: 1, segments: [caption]
+        } };
+      }
+      return { ok: true, archive: [] };
+    }, (listener) => { deliver = listener; });
+    document.body.innerHTML = captionHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const token = document.querySelector<HTMLElement>('[data-lookup-word]')!;
+    token.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('.mbt-lookup')?.textContent).toContain('xin chào');
+    deliver({ type: 'SEGMENT_TRANSLATED', segment: {
+      ...caption, translatedText: 'Xin chào bạn.', status: 'done'
+    } });
+    expect(document.querySelector('[data-lookup-word]')).toBe(token);
+    expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(false);
+
+    deliver({ type: 'SEGMENT_TRANSLATED', segment: {
+      ...caption, id: 'panel-continued', sourceText: '我們學習中文。', timestamp: 2
+    } });
+    expect(document.querySelector('[data-lookup-word]')).toBe(token);
+    expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(false);
+
+    document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')!.click();
+    expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(true);
+    document.querySelector<HTMLButtonElement>('.tab[data-tab="transcript"]')!.click();
+
+    const mode = document.querySelector<HTMLSelectElement>('#sel-word-lookup')!;
+    mode.value = 'off';
+    mode.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ wordLookupMode: 'off' });
+    expect(document.querySelector('[data-lookup-word]')).toBeNull();
+    // Inline gloss threshold stays visible while showInlineGloss is enabled
+    expect(document.querySelector('#hide-lookup-threshold-block')?.classList.contains('hidden')).toBe(false);
+
+    // Re-enable click lookup: familiar word "我們" has no .seg-gloss yet stays clickable, hard word "中文" shows .seg-gloss
+    mode.value = 'click';
+    mode.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[data-lookup-word="我們"]')).not.toBeNull();
+    expect(document.querySelector('[data-lookup-word="我們"] .seg-gloss')).toBeNull();
+    expect(document.querySelector('[data-lookup-word="中文"] .seg-gloss')?.textContent).toBe('tiếng Trung');
+
+    const preset = document.querySelector<HTMLSelectElement>('#sel-hide-lookup-preset')!;
+    preset.value = '0';
+    preset.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ hideLookupThreshold: 0 });
+    expect(document.querySelector('[data-lookup-word="我們"] .seg-gloss')).not.toBeNull();
+
+    // Toggle full sentence translation off -> hides .seg-vi while keeping .seg-gloss visible
+    const chkSentenceTrans = document.querySelector<HTMLInputElement>('#chk-show-sentence-trans')!;
+    chkSentenceTrans.checked = false;
+    chkSentenceTrans.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ showSentenceTranslation: false });
+    expect(document.querySelector('.seg-vi')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('[data-lookup-word="中文"] .seg-gloss')?.textContent).toBe('tiếng Trung');
+
+    // Toggle inline gloss off -> hides #hide-lookup-threshold-block and removes .seg-gloss
+    const chkInlineGloss = document.querySelector<HTMLInputElement>('#chk-show-inline-gloss')!;
+    chkInlineGloss.checked = false;
+    chkInlineGloss.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ showInlineGloss: false });
+    expect(document.querySelector('#hide-lookup-threshold-block')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('.seg-gloss')).toBeNull();
   });
 
   it('automatically clicks the correct visible Meet confirmation once per appearance', async () => {

@@ -303,10 +303,23 @@ body.theme-light .status-banner {
   justify-content: flex-end;
   color: var(--text);
 }
+.cap-zh-line.has-gloss .cap-word:not(.has-word-gloss)::after {
+  content: '\00a0';
+  order: 3;
+  font-size: var(--gloss-size, 11px);
+  line-height: 1.2;
+  height: 1.2em;
+  margin-top: 2px;
+  visibility: hidden;
+}
+.cap-zh-line.has-gloss .cap-punct {
+  padding-bottom: calc(var(--gloss-size, 11px) * 1.2 + 2px);
+}
 .cap-word.tier-high {
   color: var(--high);
 }
 .cap-py {
+  order: 1;
   font-size: var(--py-size);
   line-height: 1.15;
   white-space: nowrap;
@@ -315,10 +328,24 @@ body.theme-light .status-banner {
   opacity: 0.92;
 }
 .cap-hz {
+  order: 2;
   font-size: var(--zh-size);
   line-height: 1.22;
   white-space: nowrap;
   text-align: center;
+}
+.cap-gloss {
+  order: 3;
+  font-size: var(--gloss-size, 11px);
+  line-height: 1.2;
+  height: 1.2em;
+  color: var(--subtext);
+  white-space: nowrap;
+  max-width: 11ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  margin-top: 2px;
 }
 .cap-punct {
   font-size: var(--zh-size);
@@ -342,6 +369,12 @@ body.theme-light .status-banner {
 }
 .cap-vi.pending {
   opacity: 0.45;
+}
+.cap-vi.hidden {
+  display: none;
+}
+[data-lookup-word] {
+  touch-action: manipulation;
 }
 
 .jump-bottom {

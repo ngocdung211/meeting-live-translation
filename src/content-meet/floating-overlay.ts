@@ -3,6 +3,8 @@ import {
   analyzeChineseSentence,
   evaluateTokenVisualStyle
 } from '../shared/chinese-nlp';
+import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
+import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
 import { saveSettings } from '../shared/storage';
 import {
   DEFAULT_OVERLAY_HEIGHT,
@@ -209,14 +211,23 @@ const SHARED_SUBTITLE_CSS = `
     padding: 0 1px;
     color: var(--mbt-zh-color, #ffffff);
   }
-  .mbt-zh-line.pinyin-below .mbt-word {
-    flex-direction: column-reverse;
-    justify-content: flex-end;
+  .mbt-zh-line.has-gloss:not(.pinyin-below) .mbt-word:not(.has-word-gloss)::after {
+    content: '\\00a0';
+    order: 3;
+    font-size: var(--mbt-gloss-size, 11px);
+    line-height: 1.2;
+    height: 1.2em;
+    margin-top: 2px;
+    visibility: hidden;
+  }
+  .mbt-zh-line.has-gloss:not(.pinyin-below) .mbt-punct {
+    padding-bottom: calc(var(--mbt-gloss-size, 11px) * 1.2 + 2px);
   }
   .mbt-word.tier-high {
     color: var(--mbt-high-color, #fbbf24);
   }
   .mbt-py {
+    order: 1;
     font-size: var(--mbt-pinyin-size, 12px);
     line-height: 1.15;
     font-weight: 400;
@@ -228,16 +239,35 @@ const SHARED_SUBTITLE_CSS = `
     opacity: 0.94;
   }
   .mbt-zh-line.pinyin-below .mbt-py {
+    order: 2;
     margin-bottom: 0;
     margin-top: 2px;
   }
   .mbt-hz {
+    order: 2;
     font-size: var(--mbt-zh-size, 18px);
     line-height: 1.22;
     font-weight: 400;
     color: inherit;
     white-space: nowrap;
     text-align: center;
+  }
+  .mbt-zh-line.pinyin-below .mbt-hz {
+    order: 1;
+  }
+  .mbt-gloss {
+    order: 3;
+    font-size: var(--mbt-gloss-size, 11px);
+    line-height: 1.2;
+    height: 1.2em;
+    color: var(--mbt-vi-color, #cbd5e1);
+    opacity: 0.9;
+    white-space: nowrap;
+    max-width: 11ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
+    margin-top: 2px;
   }
   .mbt-vi {
     font-size: var(--mbt-vi-size, 15px);
@@ -246,6 +276,9 @@ const SHARED_SUBTITLE_CSS = `
     font-weight: 400;
     color: var(--mbt-vi-color, #cbd5e1);
     word-break: break-word;
+  }
+  .mbt-vi.hidden {
+    display: none;
   }
   .mbt-vi.pending {
     opacity: 0.45;
@@ -306,6 +339,9 @@ export class FloatingSubtitleOverlay {
   private pipScrollEl: HTMLDivElement | null = null;
   private pipJumpBtnEl: HTMLButtonElement | null = null;
   private pipAutoScroll = true;
+  private readonly captionLookup: CaptionLookup;
+  private pipCaptionLookup: CaptionLookup | null = null;
+  private readonly inlineGloss = new InlineGlossClient();
 
   private settings: ExtensionSettings;
   private callbacks: OverlayCallbacks;
@@ -343,6 +379,7 @@ export class FloatingSubtitleOverlay {
     this.hostEl.id = 'mbt-overlay-host';
     this.shadow = this.hostEl.attachShadow({ mode: 'open' });
     this.buildDOM();
+    this.captionLookup = new CaptionLookup(this.scrollEl, this.shadow, () => this.settings);
     document.documentElement.appendChild(this.hostEl);
     this.applySettings(initialSettings);
   }
@@ -350,9 +387,14 @@ export class FloatingSubtitleOverlay {
   private computeVisualSettingsKey(s: ExtensionSettings): string {
     return [
       s.sourceLang,
+      s.targetLang,
       s.showPinyin,
+      s.showSentenceTranslation,
+      s.showInlineGloss,
+      s.wordLookupMode,
       s.pinyinPosition,
       s.hidePinyinThreshold,
+      s.hideLookupThreshold,
       s.enableLevelColor,
       s.highLevelThreshold,
       s.showSpeakerInOverlay
@@ -830,6 +872,8 @@ export class FloatingSubtitleOverlay {
    */
   public async togglePictureInPicture(): Promise<boolean> {
     if (this.pipWindow && !this.pipWindow.closed) {
+      this.pipCaptionLookup?.dispose();
+      this.pipCaptionLookup = null;
       this.pipWindow.close();
       this.pipWindow = null;
       this.pipRootEl = null;
@@ -906,7 +950,12 @@ export class FloatingSubtitleOverlay {
     this.pipScrollEl = scroll;
     this.pipJumpBtnEl = pipJump;
 
+    const lookup = new CaptionLookup(scroll, pipWin.document.body, () => this.settings);
+    this.pipCaptionLookup = lookup;
     pipWin.addEventListener('pagehide', () => {
+      if (this.pipCaptionLookup !== lookup) return;
+      lookup.dispose();
+      this.pipCaptionLookup = null;
       this.pipWindow = null;
       this.pipRootEl = null;
       this.pipScrollEl = null;
@@ -960,6 +1009,7 @@ export class FloatingSubtitleOverlay {
   private syncBoxVisibility(): void {
     const pipActive = Boolean(this.pipWindow && !this.pipWindow.closed);
     if (!this.settings.showFloatingBox || !this.inActiveRoom || pipActive) {
+      this.captionLookup.close();
       this.boxEl.classList.add('hidden');
     } else {
       this.boxEl.classList.remove('hidden');
@@ -981,6 +1031,10 @@ export class FloatingSubtitleOverlay {
     target.style.setProperty('--mbt-zh-size', `${s.zhFontSize}px`);
     target.style.setProperty('--mbt-pinyin-size', `${s.pinyinFontSize || 12}px`);
     target.style.setProperty('--mbt-pinyin-color', s.pinyinColor || 'inherit');
+    target.style.setProperty(
+      '--mbt-gloss-size',
+      `${Math.max(10, Math.min(14, Math.round((s.viFontSize || 15) * 0.73)))}px`
+    );
     target.style.setProperty('--mbt-vi-size', `${s.viFontSize}px`);
     target.style.setProperty('--mbt-zh-color', s.zhColor || '#ffffff');
     target.style.setProperty('--mbt-high-color', s.highLevelColor || '#fbbf24');
@@ -1022,6 +1076,8 @@ export class FloatingSubtitleOverlay {
 
     // Only rebuild existing DOM nodes if structural token/Pinyin/speaker settings actually changed!
     if (prevVisualKey !== nextVisualKey) {
+      this.captionLookup.close();
+      this.pipCaptionLookup?.close();
       this.renderSegmentsFull();
     }
   }
@@ -1080,17 +1136,21 @@ export class FloatingSubtitleOverlay {
   }
 
   private populateSourceWrap(srcWrap: HTMLElement, sourceText: string): void {
-    srcWrap.innerHTML = '';
+    const doc = srcWrap.ownerDocument || document;
+    const previousChild = srcWrap.firstElementChild as HTMLElement | null;
+
     if (this.shouldRenderChineseRuby(sourceText)) {
-      const zhLine = document.createElement('div');
+      const zhLine = doc.createElement('div');
       zhLine.className = `mbt-zh-line ${
         this.settings.pinyinPosition === 'below' ? 'pinyin-below' : ''
       }`;
+      const targetLang = this.settings.targetLang || 'vi';
+      let lineHasGloss = false;
 
       const tokens = this.getTokensCached(sourceText);
       tokens.forEach((tok, tIdx) => {
         if (!tok.isChineseWord) {
-          const punct = document.createElement('span');
+          const punct = doc.createElement('span');
           const isClausePunct = CLAUSE_PUNCT_RE.test(tok.surface.trim());
           const isLastToken = tIdx === tokens.length - 1;
           punct.className = isClausePunct
@@ -1102,29 +1162,112 @@ export class FloatingSubtitleOverlay {
         }
 
         const styleInfo = evaluateTokenVisualStyle(tok, this.settings, EMPTY_SET, EMPTY_SET);
-        const wordEl = document.createElement('span');
+        const wordEl = doc.createElement('span');
         wordEl.className = `mbt-word ${styleInfo.colorType === 'high' ? 'tier-high' : ''}`;
 
         if (styleInfo.showPinyin && tok.pinyin) {
-          const py = document.createElement('span');
+          const py = doc.createElement('span');
           py.className = 'mbt-py';
           py.textContent = tok.pinyin;
           wordEl.appendChild(py);
         }
 
-        const hz = document.createElement('span');
+        markLookupToken(
+          wordEl,
+          tok.surface,
+          tok.pinyin,
+          this.settings.wordLookupMode,
+          styleInfo.showLookup
+        );
+        const hz = doc.createElement('span');
         hz.className = 'mbt-hz';
         hz.textContent = tok.surface;
         wordEl.appendChild(hz);
 
+        if (styleInfo.showInlineGloss) {
+          lineHasGloss = true;
+          wordEl.classList.add('has-word-gloss');
+          const gKey = glossItemKey(tok.surface, tok.pinyin);
+          wordEl.dataset.glossKey = gKey;
+          const glossEl = doc.createElement('span');
+          glossEl.className = 'mbt-gloss';
+          const cached = this.inlineGloss.getCached(tok.surface, tok.pinyin, targetLang);
+          if (cached !== undefined) {
+            glossEl.textContent = cached;
+          } else {
+            this.inlineGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
+              this.applyResolvedGloss(gKey, gloss);
+            });
+          }
+          wordEl.appendChild(glossEl);
+        }
+
         zhLine.appendChild(wordEl);
       });
-      srcWrap.appendChild(zhLine);
+
+      if (lineHasGloss) {
+        zhLine.classList.add('has-gloss');
+      }
+
+      if (previousChild?.classList.contains('mbt-zh-line')) {
+        // Preserve unchanged prefix token nodes during live speech updates so open lookup popups and focus do not drop.
+        previousChild.className = zhLine.className;
+        const previousTokens = Array.from(previousChild.children) as HTMLElement[];
+        const nextTokens = Array.from(zhLine.children) as HTMLElement[];
+        let prefix = 0;
+        while (prefix < previousTokens.length && prefix < nextTokens.length) {
+          const oldToken = previousTokens[prefix];
+          const newToken = nextTokens[prefix];
+          const oldHz = oldToken.querySelector('.mbt-hz');
+          const newHz = newToken.querySelector('.mbt-hz');
+          if (!oldHz && !newHz) {
+            if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) {
+              break;
+            }
+          } else if (
+            oldToken.className !== newToken.className ||
+            oldHz?.textContent !== newHz?.textContent ||
+            oldToken.querySelector('.mbt-py')?.textContent !== newToken.querySelector('.mbt-py')?.textContent ||
+            oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
+            oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
+            oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
+            oldToken.dataset.glossKey !== newToken.dataset.glossKey
+          ) {
+            break;
+          } else {
+            const oldGloss = oldToken.querySelector<HTMLElement>('.mbt-gloss');
+            const newGloss = newToken.querySelector<HTMLElement>('.mbt-gloss');
+            if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
+              oldGloss.textContent = newGloss.textContent;
+            }
+          }
+          prefix += 1;
+        }
+        previousTokens.slice(prefix).forEach((token) => token.remove());
+        previousChild.append(...nextTokens.slice(prefix));
+      } else {
+        srcWrap.replaceChildren(zhLine);
+      }
     } else {
-      const srcEl = document.createElement('div');
+      const srcEl = doc.createElement('div');
       srcEl.className = 'mbt-plain-src';
       appendTextWithClauseGaps(srcEl, sourceText);
-      srcWrap.appendChild(srcEl);
+      srcWrap.replaceChildren(srcEl);
+    }
+  }
+
+  private applyResolvedGloss(glossKey: string, gloss: string): void {
+    const containers: Array<HTMLDivElement | null> = [
+      this.scrollEl,
+      this.pipScrollEl && this.pipWindow && !this.pipWindow.closed ? this.pipScrollEl : null
+    ];
+    for (const container of containers) {
+      if (!container) continue;
+      container.querySelectorAll<HTMLElement>('.mbt-word[data-gloss-key]').forEach((wordEl) => {
+        if (wordEl.dataset.glossKey !== glossKey) return;
+        const glossEl = wordEl.querySelector<HTMLElement>('.mbt-gloss');
+        if (glossEl) glossEl.textContent = gloss;
+      });
     }
   }
 
@@ -1133,6 +1276,7 @@ export class FloatingSubtitleOverlay {
     viEl.className = 'mbt-vi';
     viEl.classList.toggle('pending', !hasTrans && seg.status !== 'error');
     viEl.classList.toggle('translation-error', seg.status === 'error');
+    viEl.classList.toggle('hidden', this.settings.showSentenceTranslation === false);
     if (hasTrans) {
       appendTextWithClauseGaps(viEl, seg.translatedText);
     } else if (seg.status === 'error') {

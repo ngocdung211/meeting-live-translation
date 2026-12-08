@@ -1,9 +1,12 @@
+import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
+import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
 import {
   buildMarkdownExport,
   buildNotebookLMSource,
   formatClockTime
 } from '../shared/exporter';
+import { testGroqApiKey } from '../shared/groq-whisper';
 import {
   computeChronologicalSessionTitles,
   formatLocalDateYYYYMMDD,
@@ -26,8 +29,10 @@ import {
   TARGET_LANGUAGES,
   TranscriptSegment,
   TranslationEngineMode,
-  UiLocale
+  UiLocale,
+  WordLookupMode
 } from '../shared/types';
+import { MicCaptureState, MicGroqController } from './mic-capture';
 
 let activeLiveSession: MeetingSession | null = null;
 let archivedSessions: MeetingSession[] = [];
@@ -36,6 +41,10 @@ let settings: ExtensionSettings;
 let searchQuery = '';
 let autoScroll = true;
 let meetTabStatus = { hasMeetTab: false, inRoom: false, captionDetected: false, meetingCode: '' };
+let micCaptureState: MicCaptureState = 'idle';
+let micCaptureError = '';
+let micSeq = 0;
+let micController: MicGroqController | null = null;
 const explanations = new Map<string, string>();
 const EMPTY_SET = new Set<string>();
 
@@ -88,6 +97,15 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusNoMeet: 'Chưa mở Google Meet',
     statusMeetCcOff: 'Meet đang tắt phụ đề (CC)',
     btnToggleMeetCC: 'Bật phụ đề Meet',
+    btnMicStart: '🎤 Nghe Mic',
+    btnMicStop: '⏹ Dừng Mic',
+    statusMicListening: 'Đang nghe Mic (Groq Whisper)...',
+    statusMicTranscribing: 'Đang nhận dạng tiếng nói...',
+    statusMicError: 'Lỗi Mic: ',
+    secMicStt: 'NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)',
+    lblGroqKey: 'Groq API Key',
+    groqKeyHint:
+      'Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.',
     btnStartDemo: 'Bắt đầu dịch thử',
     btnTrySample: 'Dùng thử đoạn mẫu',
     lblSessionHistory: 'Chọn cuộc họp đã lưu',
@@ -108,6 +126,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblShowBox: 'Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)',
     lblHideNative: 'Ẩn phụ đề gốc của Meet',
     lblShowPinyin: 'Hiện Pinyin',
+    lblShowSentenceTrans: 'Hiện bản dịch cả câu',
+    lblShowInlineGloss: 'Hiện nghĩa ngắn dưới từ khó',
+    lblWordLookup: 'Tra nghĩa tiếng Trung',
+    lookupClick: 'Bấm',
+    lookupHover: 'Di chuột',
+    lookupOff: 'Tắt',
     lblOverlayPos: 'Vị trí khung phụ đề',
     btnResetPos: 'Đặt lại vị trí',
     pipTip:
@@ -131,6 +155,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     posBelow: 'Dưới chữ',
     lblWordGap: 'Khoảng cách cụm từ',
     lblHideFamiliar: 'Ẩn Pinyin từ quen',
+    lblHideLookupFamiliar: 'Ẩn nghĩa ngắn từ quen',
     lblHighlightHigh: 'Đổi màu từ khó',
     secStyle: 'MÀU SẮC & KÍCH THƯỚC',
     colDefault: 'Màu chữ gốc',
@@ -188,6 +213,15 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusNoMeet: 'Google Meet not open',
     statusMeetCcOff: 'Meet captions (CC) are off',
     btnToggleMeetCC: 'Turn on Meet CC',
+    btnMicStart: '🎤 Listen Mic',
+    btnMicStop: '⏹ Stop Mic',
+    statusMicListening: 'Listening via Mic (Groq Whisper)...',
+    statusMicTranscribing: 'Transcribing speech...',
+    statusMicError: 'Mic error: ',
+    secMicStt: 'SPEECH TO TEXT (COMPUTER MIC - GROQ WHISPER)',
+    lblGroqKey: 'Groq API Key',
+    groqKeyHint:
+      'Free at <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Uses <b>whisper-large-v3-turbo</b> to transcribe from your computer mic (supports Traditional Chinese <code>zh-TW</code>) without Google Meet.',
     btnStartDemo: 'Start demo',
     btnTrySample: 'Try sample text',
     lblSessionHistory: 'Saved meeting sessions',
@@ -208,6 +242,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblShowBox: 'Show subtitle box (Alt+S / Ctrl+Shift+S)',
     lblHideNative: 'Hide Meet native captions',
     lblShowPinyin: 'Show Pinyin',
+    lblShowSentenceTrans: 'Show full sentence translation',
+    lblShowInlineGloss: 'Show short meaning under hard words',
+    lblWordLookup: 'Chinese word lookup',
+    lookupClick: 'Click',
+    lookupHover: 'Hover',
+    lookupOff: 'Off',
     lblOverlayPos: 'Subtitle box position',
     btnResetPos: 'Reset position',
     pipTip:
@@ -231,6 +271,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     posBelow: 'Below',
     lblWordGap: 'Word spacing',
     lblHideFamiliar: 'Hide familiar Pinyin',
+    lblHideLookupFamiliar: 'Hide short meaning for familiar words',
     lblHighlightHigh: 'Highlight hard words',
     secStyle: 'COLORS & SIZES',
     colDefault: 'Source text color',
@@ -291,7 +332,23 @@ const advancedAiGroupEl = document.getElementById('advanced-ai-group') as HTMLDi
 const savedNotebookGroupEl = document.getElementById('saved-notebook-group') as HTMLDivElement;
 const chineseSettingsGroupEl = document.getElementById('chinese-settings-group') as HTMLDivElement;
 const rowShowPinyinEl = document.getElementById('row-show-pinyin') as HTMLLabelElement;
+const rowShowInlineGlossEl = document.getElementById('row-show-inline-gloss') as HTMLLabelElement | null;
 const previewBoxEl = document.getElementById('live-preview-box') as HTMLDivElement;
+const sidepanelGloss = new InlineGlossClient();
+
+const PREVIEW_INLINE_GLOSS: Record<string, { vi: string; en: string }> = {
+  謝謝: { vi: 'cảm ơn', en: 'thank' },
+  谢谢: { vi: 'cảm ơn', en: 'thank' },
+  看看: { vi: 'thử xem', en: 'try' },
+  吃看看: { vi: 'ăn thử xem', en: 'try eating' },
+  抖音: { vi: 'Douyin', en: 'Douyin' },
+  頑固: { vi: 'bướng bỉnh', en: 'stubborn' },
+  顽固: { vi: 'bướng bỉnh', en: 'stubborn' },
+  幾次: { vi: 'vài lần', en: 'a few times' },
+  几次: { vi: 'vài lần', en: 'a few times' },
+  習慣: { vi: 'quen', en: 'used to' },
+  习惯: { vi: 'quen', en: 'used to' }
+};
 
 function hexToRgba(hex: string, alpha: number): string {
   const clean = hex.replace('#', '').trim();
@@ -341,7 +398,7 @@ export function groupSegmentsForReading(segments: TranscriptSegment[]): ReadingB
       prev.speaker === seg.speaker &&
       seg.timestamp - prev.segments[prev.segments.length - 1].timestamp <= MAX_GAP_MS &&
       prev.segments.length < MAX_SEGS_PER_BLOCK &&
-      prev.sourceText.length + seg.sourceText.length <= MAX_CHARS;
+      prev.sourceText.length < MAX_CHARS;
 
     if (canMerge) {
       const srcHasCjk = /[\u4e00-\u9fff\u3040-\u30ff]/.test(prev.sourceText);
@@ -396,6 +453,22 @@ async function refreshMeetStatus(): Promise<void> {
   }
 }
 
+function updateMicControls(): void {
+  const micBtn = document.getElementById('btn-mic-listen') as HTMLButtonElement | null;
+  const emptyMicBtn = document.getElementById('btn-empty-mic-listen') as HTMLButtonElement | null;
+  const levelBar = document.getElementById('mic-level-bar');
+  const active = micCaptureState === 'listening' || micCaptureState === 'transcribing';
+
+  if (micBtn) {
+    micBtn.textContent = active ? t('btnMicStop') : t('btnMicStart');
+    micBtn.classList.toggle('mic-active', active);
+  }
+  if (emptyMicBtn) {
+    emptyMicBtn.textContent = active ? t('btnMicStop') : t('btnMicStart');
+  }
+  levelBar?.classList.toggle('hidden', !active);
+}
+
 function updateLiveStatusBar(): void {
   const pairEl = document.getElementById('lbl-lang-pair');
   const statusEl = document.getElementById('lbl-live-status');
@@ -416,7 +489,13 @@ function updateLiveStatusBar(): void {
   const retryBtn = document.getElementById('btn-retry-translation');
   retryBtn?.classList.toggle('hidden', !segments.some((seg) => seg.status === 'error'));
   if (statusEl) {
-    if (latest?.status === 'error') {
+    if (micCaptureState === 'error' && micCaptureError) {
+      statusEl.textContent = `${t('statusMicError')}${micCaptureError}`;
+    } else if (micCaptureState === 'transcribing') {
+      statusEl.textContent = t('statusMicTranscribing');
+    } else if (micCaptureState === 'listening') {
+      statusEl.textContent = t('statusMicListening');
+    } else if (latest?.status === 'error') {
       statusEl.textContent = t('statusTranslationError');
     } else if (settings.translationMode !== 'google_free' && latest?.status === 'done' &&
                latest.engine === 'google_fast') {
@@ -435,6 +514,7 @@ function updateLiveStatusBar(): void {
   if (startBtn) {
     startBtn.textContent = meetTabStatus.hasMeetTab ? t('btnToggleMeetCC') : t('btnStartDemo');
   }
+  updateMicControls();
 }
 
 async function initSidePanel(): Promise<void> {
@@ -443,7 +523,43 @@ async function initSidePanel(): Promise<void> {
   populateLanguageDropdowns(settings);
   populateSettingsForm(settings);
   renderLivePreview();
-  setupTabs();
+  const captionLookup = new CaptionLookup(listEl, document.body, () => settings);
+  micController = new MicGroqController({
+    getSettings: () => settings,
+    onStateChange: (state, detail) => {
+      micCaptureState = state;
+      micCaptureError = state === 'error' ? (detail || '') : '';
+      updateLiveStatusBar();
+    },
+    onLevel: (level) => {
+      const fill = document.getElementById('mic-level-fill');
+      if (fill) fill.style.width = `${Math.round(level * 100)}%`;
+    },
+    onTranscript: (text) => {
+      const isEn = settings?.uiLocale === 'en';
+      micSeq += 1;
+      chrome.runtime
+        .sendMessage({
+          type: 'CAPTION_SEGMENT_UPSERT',
+          segment: {
+            id: `mic-${Date.now()}-${micSeq}`,
+            meetingCode: 'mic-session',
+            speaker: isEn ? 'Speaker' : 'Giảng viên',
+            sourceText: text,
+            isFinal: true,
+            timestamp: Date.now()
+          }
+        })
+        .catch(() => {});
+    },
+    onPermissionNeeded: () => {
+      chrome.tabs
+        .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
+        .catch(() => {});
+    }
+  });
+  window.addEventListener('pagehide', () => micController?.stop());
+  setupTabs(() => captionLookup.close());
   setupTranscriptActions();
   setupExportActions();
   setupSettingsActions();
@@ -461,6 +577,7 @@ async function initSidePanel(): Promise<void> {
 
   onSettingsChanged((next) => {
     const localeChanged = next.uiLocale !== settings.uiLocale;
+    captionLookup.close();
     settings = next;
     if (localeChanged) {
       applyUiLocale(next.uiLocale || 'vi');
@@ -522,7 +639,7 @@ function applyUiLocale(locale: UiLocale): void {
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n;
     if (key && dict[key]) {
-      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1') {
+      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1' || key === 'groqKeyHint') {
         el.innerHTML = dict[key];
       } else {
         el.textContent = dict[key];
@@ -634,13 +751,14 @@ function populateSessionSelectors(): void {
   updateExportButtonsState();
 }
 
-function setupTabs(): void {
+function setupTabs(closeCaptionLookup: () => void): void {
   const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab'));
   const panels = Array.from(document.querySelectorAll<HTMLElement>('.tab-panel'));
 
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
+      if (target !== 'transcript') closeCaptionLookup();
       tabBtns.forEach((b) => {
         const isActive = b === btn;
         b.classList.toggle('active', isActive);
@@ -705,6 +823,7 @@ function renderLivePreview(): void {
     const zhLine = document.createElement('div');
     zhLine.className = `pv-zh-line ${settings.pinyinPosition === 'below' ? 'pinyin-below' : ''}`;
     zhLine.style.columnGap = `${wordGap}px`;
+    let lineHasGloss = false;
 
     const clauseTokens = analyzeChineseSentence(sample.src);
     clauseTokens.forEach((tok, tIdx) => {
@@ -744,8 +863,20 @@ function renderLivePreview(): void {
       hz.textContent = tok.surface;
       wEl.appendChild(hz);
 
+      const previewGloss = PREVIEW_INLINE_GLOSS[tok.surface];
+      if (st.showInlineGloss && previewGloss) {
+        lineHasGloss = true;
+        wEl.classList.add('has-word-gloss');
+        const glossEl = document.createElement('span');
+        glossEl.className = 'pv-gloss';
+        glossEl.style.color = settings.viColor || '#cbd5e1';
+        glossEl.textContent = settings.targetLang === 'en' ? previewGloss.en : previewGloss.vi;
+        wEl.appendChild(glossEl);
+      }
+
       zhLine.appendChild(wEl);
     });
+    if (lineHasGloss) zhLine.classList.add('has-gloss');
     previewBoxEl.appendChild(zhLine);
   } else {
     const srcLine = document.createElement('div');
@@ -757,6 +888,7 @@ function renderLivePreview(): void {
 
   const viLine = document.createElement('div');
   viLine.className = 'pv-vi';
+  viLine.classList.toggle('hidden', settings.showSentenceTranslation === false);
   viLine.style.fontSize = `${settings.viFontSize}px`;
   viLine.style.color = settings.viColor || '#cbd5e1';
   appendPreviewClauseGaps(viLine, sample.trans, clauseGap);
@@ -853,6 +985,37 @@ function setupTranscriptActions(): void {
 
   document.getElementById('btn-start-meet-cc')?.addEventListener('click', () => {
     triggerToggleMeetOrDemo().catch(() => {});
+  });
+
+  const toggleMicListening = async () => {
+    if (micController?.isRunning()) {
+      micController.stop();
+      return;
+    }
+    const groqKey = (settings?.groqApiKey || '').trim();
+    if (!groqKey) {
+      const settingsTab = document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]');
+      settingsTab?.click();
+      const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+      const groqRes = document.getElementById('groq-key-test-result');
+      if (groqRes) {
+        groqRes.textContent =
+          settings?.uiLocale === 'en'
+            ? 'Enter a free Groq API Key from console.groq.com/keys to use Mic'
+            : 'Nhập Groq API Key miễn phí tại console.groq.com/keys để dùng Mic';
+      }
+      groqInp?.focus();
+      return;
+    }
+    await micController?.start();
+  };
+
+  document.getElementById('btn-mic-listen')?.addEventListener('click', () => {
+    toggleMicListening().catch(() => {});
+  });
+
+  document.getElementById('btn-empty-mic-listen')?.addEventListener('click', () => {
+    toggleMicListening().catch(() => {});
   });
 
   document.getElementById('btn-empty-toggle-cc')?.addEventListener('click', () => {
@@ -1220,6 +1383,11 @@ function setupSettingsActions(): void {
   const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
   const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
   const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
+
+  const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement;
+  const toggleGroqKeyBtn = document.getElementById('btn-toggle-groq-key') as HTMLButtonElement;
+  const testGroqKeyBtn = document.getElementById('btn-test-groq-key') as HTMLButtonElement;
+  const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement;
   const opacityInp = document.getElementById('inp-opacity') as HTMLInputElement;
   const opacityLbl = document.getElementById('lbl-opacity') as HTMLSpanElement;
 
@@ -1235,6 +1403,10 @@ function setupSettingsActions(): void {
   const hidePresetSel = document.getElementById('sel-hide-pinyin-preset') as HTMLSelectElement;
   const hideRng = document.getElementById('rng-hide-pinyin') as HTMLInputElement;
   const hideNum = document.getElementById('inp-hide-pinyin') as HTMLInputElement;
+
+  const hideLookupPresetSel = document.getElementById('sel-hide-lookup-preset') as HTMLSelectElement;
+  const hideLookupRng = document.getElementById('rng-hide-lookup') as HTMLInputElement;
+  const hideLookupNum = document.getElementById('inp-hide-lookup') as HTMLInputElement;
 
   const highRng = document.getElementById('rng-high-level') as HTMLInputElement;
   const highNum = document.getElementById('inp-high-level') as HTMLInputElement;
@@ -1314,6 +1486,26 @@ function setupSettingsActions(): void {
     bindSave();
   });
 
+  hideLookupPresetSel.addEventListener('change', () => {
+    if (hideLookupPresetSel.value !== 'custom') {
+      hideLookupRng.value = hideLookupPresetSel.value;
+      hideLookupNum.value = hideLookupPresetSel.value;
+      bindSave();
+    }
+  });
+  hideLookupRng.addEventListener('input', () => {
+    hideLookupNum.value = hideLookupRng.value;
+    syncPresetSelectValue(hideLookupPresetSel, Number(hideLookupRng.value));
+    bindSave();
+  });
+  hideLookupNum.addEventListener('change', () => {
+    const clamped = Math.max(0, Math.min(5000, Number(hideLookupNum.value || 0)));
+    hideLookupNum.value = String(clamped);
+    hideLookupRng.value = String(clamped);
+    syncPresetSelectValue(hideLookupPresetSel, clamped);
+    bindSave();
+  });
+
   minUnitsRng.addEventListener('input', () => {
     minUnitsNum.value = minUnitsRng.value;
     bindSave();
@@ -1370,11 +1562,40 @@ function setupSettingsActions(): void {
     }
   });
 
+  toggleGroqKeyBtn.addEventListener('click', () => {
+    const isPwd = groqKeyInp.type === 'password';
+    groqKeyInp.type = isPwd ? 'text' : 'password';
+    toggleGroqKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
+  });
+
+  testGroqKeyBtn.addEventListener('click', async () => {
+    const isEn = settings?.uiLocale === 'en';
+    const key = groqKeyInp.value.trim();
+    if (!key) {
+      groqTestResultEl.textContent = isEn
+        ? 'Please enter a Groq API Key first'
+        : 'Hãy nhập Groq API Key trước';
+      return;
+    }
+    await saveSettings({ groqApiKey: key });
+    testGroqKeyBtn.disabled = true;
+    groqTestResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
+    try {
+      const res = await testGroqApiKey(key);
+      groqTestResultEl.textContent = res.ok ? res.message : `Error: ${res.message}`;
+    } catch (err) {
+      groqTestResultEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      testGroqKeyBtn.disabled = false;
+    }
+  });
+
   const bindSave = () => {
     const srcLang = (document.getElementById('sel-source-lang') as HTMLSelectElement).value;
     const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
     chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
     rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
+    rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
     const enableLvlColor = (document.getElementById('chk-enable-level-color') as HTMLInputElement)
       .checked;
@@ -1399,8 +1620,19 @@ function setupSettingsActions(): void {
       (document.getElementById('sel-sentences-per-block') as HTMLSelectElement).value || 2
     );
 
+    const wordLookupMode = (document.getElementById('sel-word-lookup') as HTMLSelectElement)
+      .value as WordLookupMode;
+    const showSentenceTranslation =
+      (document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null)?.checked ?? true;
+    const showInlineGloss =
+      (document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null)?.checked ?? true;
+    document
+      .getElementById('hide-lookup-threshold-block')
+      ?.classList.toggle('hidden', !showInlineGloss);
+
     const next: Partial<ExtensionSettings> = {
       geminiApiKey: apiKeyInp.value.trim(),
+      groqApiKey: groqKeyInp.value.trim(),
       sourceLang: srcLang,
       targetLang: (document.getElementById('sel-target-lang') as HTMLSelectElement).value,
       liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value,
@@ -1409,6 +1641,9 @@ function setupSettingsActions(): void {
       hideNativeCaptions: (document.getElementById('chk-hide-native') as HTMLInputElement).checked,
       showFloatingBox: (document.getElementById('chk-show-floating') as HTMLInputElement).checked,
       showPinyin: (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked,
+      showSentenceTranslation,
+      showInlineGloss,
+      wordLookupMode,
       pinyinPosition: (document.getElementById('sel-pinyin-pos') as HTMLSelectElement)
         .value as PinyinPosition,
       wordSpacing: gapVal > 0,
@@ -1417,6 +1652,7 @@ function setupSettingsActions(): void {
       sentencesPerBlock: sentencesPerBlockVal,
       minBlockUnits: minUnitsVal,
       hidePinyinThreshold: Number(hideNum.value || 0),
+      hideLookupThreshold: Number(hideLookupNum.value || 0),
       enableLevelColor: enableLvlColor,
       highLevelThreshold: Number(highNum.value || 600),
       showSpeakerInOverlay: (document.getElementById('chk-show-speaker') as HTMLInputElement)
@@ -1437,6 +1673,7 @@ function setupSettingsActions(): void {
     'sel-source-lang',
     'sel-target-lang',
     'inp-api-key',
+    'inp-groq-api-key',
     'sel-live-model',
     'sel-fallback-model',
     'inp-meeting-context',
@@ -1447,6 +1684,9 @@ function setupSettingsActions(): void {
     'rng-min-units',
     'rng-clause-gap',
     'chk-show-pinyin',
+    'chk-show-sentence-trans',
+    'chk-show-inline-gloss',
+    'sel-word-lookup',
     'sel-pinyin-pos',
     'rng-word-gap',
     'chk-enable-level-color',
@@ -1584,8 +1824,10 @@ function populateSettingsForm(s: ExtensionSettings): void {
   const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
   chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
   rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
+  rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
   (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
+  (document.getElementById('inp-groq-api-key') as HTMLInputElement).value = s.groqApiKey || '';
   (document.getElementById('sel-translation-mode') as HTMLSelectElement).value = s.translationMode;
   const hideAi = s.translationMode === 'google_free';
   geminiGroupEl.classList.toggle('hidden', hideAi);
@@ -1599,6 +1841,11 @@ function populateSettingsForm(s: ExtensionSettings): void {
     Boolean(s.showSpeakerInOverlay);
 
   (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked = s.showPinyin;
+  const chkSentenceTrans = document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null;
+  if (chkSentenceTrans) chkSentenceTrans.checked = s.showSentenceTranslation !== false;
+  const chkInlineGloss = document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null;
+  if (chkInlineGloss) chkInlineGloss.checked = s.showInlineGloss !== false;
+  (document.getElementById('sel-word-lookup') as HTMLSelectElement).value = s.wordLookupMode;
   (document.getElementById('sel-pinyin-pos') as HTMLSelectElement).value =
     s.pinyinPosition || 'above';
 
@@ -1627,6 +1874,17 @@ function populateSettingsForm(s: ExtensionSettings): void {
     document.getElementById('sel-hide-pinyin-preset') as HTMLSelectElement,
     hideVal
   );
+
+  const hideLookupVal = s.hideLookupThreshold ?? 150;
+  (document.getElementById('rng-hide-lookup') as HTMLInputElement).value = String(hideLookupVal);
+  (document.getElementById('inp-hide-lookup') as HTMLInputElement).value = String(hideLookupVal);
+  syncPresetSelectValue(
+    document.getElementById('sel-hide-lookup-preset') as HTMLSelectElement,
+    hideLookupVal
+  );
+  document
+    .getElementById('hide-lookup-threshold-block')
+    ?.classList.toggle('hidden', s.showInlineGloss === false);
 
   const enableLvlColor = s.enableLevelColor !== false;
   (document.getElementById('chk-enable-level-color') as HTMLInputElement).checked = enableLvlColor;
@@ -1784,7 +2042,8 @@ function renderTranscript(forceRebuild = false): void {
 }
 
 function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void {
-  bodyEl.innerHTML = '';
+  const previousSource = bodyEl.firstElementChild;
+  let source: HTMLElement;
 
   const isChinese = /[\u4e00-\u9fff]/.test(block.sourceText) && !/[\u3040-\u30ff]/.test(block.sourceText);
   if (isChinese) {
@@ -1792,6 +2051,8 @@ function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void 
     zhTokensEl.className = 'seg-zh-tokens';
     zhTokensEl.style.columnGap = `${Math.max(4, Math.round((settings.wordGapPx ?? 11) * 0.75))}px`;
     const tokens = analyzeChineseSentence(block.sourceText);
+    const targetLang = settings.targetLang || 'vi';
+    let lineHasGloss = false;
 
     for (const tok of tokens) {
       if (!tok.isChineseWord) {
@@ -1809,39 +2070,121 @@ function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void 
         py.textContent = tok.pinyin;
         tEl.appendChild(py);
       }
+      if (settings.sourceLang === 'auto' || settings.sourceLang.startsWith('zh')) {
+        markLookupToken(tEl, tok.surface, tok.pinyin, settings.wordLookupMode, st.showLookup);
+      }
       const hz = document.createElement('span');
       hz.className = 'seg-hz';
       hz.textContent = tok.surface;
       tEl.appendChild(hz);
+
+      if (st.showInlineGloss) {
+        lineHasGloss = true;
+        tEl.classList.add('has-word-gloss');
+        const gKey = glossItemKey(tok.surface, tok.pinyin);
+        tEl.dataset.glossKey = gKey;
+        const glossEl = document.createElement('span');
+        glossEl.className = 'seg-gloss';
+        const cached = sidepanelGloss.getCached(tok.surface, tok.pinyin, targetLang);
+        if (cached !== undefined) {
+          glossEl.textContent = cached;
+        } else {
+          sidepanelGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
+            applySidepanelResolvedGloss(gKey, gloss);
+          });
+        }
+        tEl.appendChild(glossEl);
+      }
       zhTokensEl.appendChild(tEl);
     }
-    bodyEl.appendChild(zhTokensEl);
+    if (lineHasGloss) zhTokensEl.classList.add('has-gloss');
+    source = zhTokensEl;
   } else {
     const srcEl = document.createElement('div');
     srcEl.style.fontSize = '14px';
     srcEl.style.color = '#334155';
     srcEl.style.lineHeight = '1.5';
     srcEl.textContent = block.sourceText;
-    bodyEl.appendChild(srcEl);
+    source = srcEl;
   }
 
-  const vi = document.createElement('div');
-  vi.className = 'seg-vi';
-  vi.textContent = block.translatedText ||
+  if (previousSource?.classList.contains('seg-zh-tokens') && source.classList.contains('seg-zh-tokens')) {
+    // A live reading block can grow without changing the words already on screen.
+    previousSource.className = source.className;
+    const previousTokens = Array.from(previousSource.children) as HTMLElement[];
+    const nextTokens = Array.from(source.children) as HTMLElement[];
+    let prefix = 0;
+    while (prefix < previousTokens.length && prefix < nextTokens.length) {
+      const oldToken = previousTokens[prefix];
+      const newToken = nextTokens[prefix];
+      const oldHz = oldToken.querySelector('.seg-hz');
+      const newHz = newToken.querySelector('.seg-hz');
+      if (!oldHz && !newHz) {
+        if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) break;
+      } else if (
+        oldToken.className !== newToken.className ||
+        oldHz?.textContent !== newHz?.textContent ||
+        oldToken.querySelector('.seg-py')?.textContent !== newToken.querySelector('.seg-py')?.textContent ||
+        oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
+        oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
+        oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
+        oldToken.dataset.glossKey !== newToken.dataset.glossKey
+      ) {
+        break;
+      } else {
+        const oldGloss = oldToken.querySelector<HTMLElement>('.seg-gloss');
+        const newGloss = newToken.querySelector<HTMLElement>('.seg-gloss');
+        if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
+          oldGloss.textContent = newGloss.textContent;
+        }
+      }
+      prefix += 1;
+    }
+    previousTokens.slice(prefix).forEach((token) => token.remove());
+    previousSource.append(...nextTokens.slice(prefix));
+  } else if (previousSource) {
+    previousSource.replaceWith(source);
+  } else {
+    bodyEl.appendChild(source);
+  }
+
+  let translation = bodyEl.querySelector<HTMLElement>('.seg-vi');
+  if (!translation) {
+    translation = document.createElement('div');
+    translation.className = 'seg-vi';
+    bodyEl.appendChild(translation);
+  }
+  updateBlockTranslation(translation, block);
+}
+
+function applySidepanelResolvedGloss(glossKey: string, gloss: string): void {
+  listEl.querySelectorAll<HTMLElement>('.seg-token[data-gloss-key]').forEach((tEl) => {
+    if (tEl.dataset.glossKey !== glossKey) return;
+    const glossEl = tEl.querySelector<HTMLElement>('.seg-gloss');
+    if (glossEl) glossEl.textContent = gloss;
+  });
+}
+
+function updateBlockTranslation(translationEl: HTMLElement, block: ReadingBlock): void {
+  translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
+  translationEl.textContent = block.translatedText ||
     (block.segments.some((seg) => seg.status === 'error') ? t('translationUnavailable') : '...');
-  bodyEl.appendChild(vi);
 }
 
 function patchReadingBlockCard(card: HTMLElement, block: ReadingBlock): void {
   const sig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
   if (card.dataset.contentSig !== sig) {
+    const bodyEl = card.querySelector<HTMLElement>('.seg-body');
+    if (bodyEl && card.dataset.copySource !== block.sourceText) {
+      renderBlockBodyContent(bodyEl, block);
+    } else {
+      // Keep dictionary anchors and keyboard focus when only the translation changes.
+      const translationEl = bodyEl?.querySelector<HTMLElement>('.seg-vi');
+      if (translationEl) updateBlockTranslation(translationEl, block);
+    }
     card.dataset.contentSig = sig;
     card.dataset.copySource = block.sourceText;
     card.dataset.copyTrans = block.translatedText;
-    const bodyEl = card.querySelector<HTMLElement>('.seg-body');
-    if (bodyEl) {
-      renderBlockBodyContent(bodyEl, block);
-    }
   }
 
   const exp = explanations.get(block.groupId);

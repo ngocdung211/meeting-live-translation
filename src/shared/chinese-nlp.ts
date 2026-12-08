@@ -15,6 +15,8 @@ export interface AnalyzedToken {
 
 export interface TokenVisualStyle {
   showPinyin: boolean;
+  showInlineGloss: boolean;
+  showLookup: boolean;
   colorType: 'familiar' | 'high' | 'saved';
   isKnown: boolean;
   isSaved: boolean;
@@ -240,6 +242,8 @@ export function evaluateTokenVisualStyle(
   if (!token.isChineseWord) {
     return {
       showPinyin: false,
+      showInlineGloss: false,
+      showLookup: false,
       colorType: 'familiar',
       isKnown: true,
       isSaved: false
@@ -262,6 +266,20 @@ export function evaluateTokenVisualStyle(
     }
   }
 
+  // Keep popup lookup available on all Chinese words whenever lookup mode is enabled.
+  const showLookup = settings.wordLookupMode !== 'off';
+
+  let showInlineGloss = false;
+  if (settings.showInlineGloss !== false) {
+    if (isSaved) {
+      showInlineGloss = true;
+    } else if (explicitlyKnown) {
+      showInlineGloss = false;
+    } else {
+      showInlineGloss = token.rank > (settings.hideLookupThreshold ?? 150);
+    }
+  }
+
   let colorType: 'familiar' | 'high' | 'saved' = 'familiar';
   if (isSaved) {
     colorType = 'saved';
@@ -275,6 +293,8 @@ export function evaluateTokenVisualStyle(
 
   return {
     showPinyin,
+    showInlineGloss,
+    showLookup,
     colorType,
     isKnown,
     isSaved

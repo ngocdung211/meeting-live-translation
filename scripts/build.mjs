@@ -10,13 +10,14 @@ const releaseDir = path.join(rootDir, 'release');
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 
-// Copy static files, icons & i18n locales
+// Copy static files, icons, dictionaries & i18n locales
 fs.copyFileSync(path.join(rootDir, 'public/manifest.json'), path.join(distDir, 'manifest.json'));
 if (fs.existsSync(path.join(rootDir, 'public/_locales'))) {
   fs.cpSync(path.join(rootDir, 'public/_locales'), path.join(distDir, '_locales'), {
     recursive: true
   });
 }
+fs.cpSync(path.join(rootDir, 'public/dictionary'), path.join(distDir, 'dictionary'), { recursive: true });
 for (const size of [16, 32, 48, 128]) {
   fs.copyFileSync(
     path.join(rootDir, 'public/icons', `icon${size}.png`),
@@ -30,6 +31,10 @@ fs.copyFileSync(
 fs.copyFileSync(
   path.join(rootDir, 'src/sidepanel/sidepanel.css'),
   path.join(distDir, 'sidepanel.css')
+);
+fs.copyFileSync(
+  path.join(rootDir, 'src/sidepanel/mic-permission.html'),
+  path.join(distDir, 'mic-permission.html')
 );
 
 await Promise.all([
@@ -48,6 +53,14 @@ await Promise.all([
     format: 'esm',
     target: 'chrome120',
     outfile: 'dist/sidepanel.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/sidepanel/mic-permission.ts'],
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'chrome120',
+    outfile: 'dist/mic-permission.js'
   }),
   esbuild.build({
     entryPoints: ['src/content-meet/index.ts'],
@@ -69,8 +82,10 @@ await Promise.all([
 
 // Also package ready-to-upload Chrome Web Store ZIP archive
 fs.mkdirSync(releaseDir, { recursive: true });
-const zipPath = path.join(releaseDir, 'meeting-live-translation-v1.1.1.zip');
+const { version } = JSON.parse(fs.readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
+const zipName = `meeting-live-translation-v${version}.zip`;
+const zipPath = path.join(releaseDir, zipName);
 if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
 execSync(`cd "${distDir}" && zip -r -q "${zipPath}" .`);
 
-console.log('✅ Build & Release ZIP completed -> dist/ and release/meeting-live-translation-v1.1.1.zip');
+console.log(`✅ Build & Release ZIP completed -> dist/ and release/${zipName}`);

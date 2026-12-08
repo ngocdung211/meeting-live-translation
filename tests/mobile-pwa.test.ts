@@ -87,5 +87,35 @@ describe('Mobile Classroom PWA & Universal Storage', () => {
     expect(html).toContain('id="btn-listen"');
     expect(html).toContain('id="btn-open-nb"');
     expect(html).toContain('id="sel-stt-mode"');
+    expect(html).toContain('id="chk-show-sentence-trans"');
+    expect(html).toContain('id="chk-show-inline-gloss"');
+    expect(html).toContain('id="sel-hsk-gloss-hide"');
+  });
+
+  it('batches and caches inline glosses in web mode without chrome.runtime', async () => {
+    const { InlineGlossClient } = await import('../src/shared/inline-gloss');
+    const fetcher = vi.fn(async () => ({
+      '討論|tǎo lùn': 'Thảo luận',
+      '呼吸|hū xī': 'hô hấp'
+    }));
+    const client = new InlineGlossClient(fetcher);
+    const resolved: string[] = [];
+
+    client.request('討論', 'tǎo lùn', 'vi', (g) => resolved.push(g));
+    client.request('呼吸', 'hū xī', 'vi', (g) => resolved.push(g));
+    client.request('討論', 'tǎo lùn', 'vi', (g) => resolved.push(g));
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(
+      [
+        { word: '討論', pinyin: 'tǎo lùn' },
+        { word: '呼吸', pinyin: 'hū xī' }
+      ],
+      'vi'
+    );
+    expect(resolved).toEqual(['Thảo luận', 'Thảo luận', 'hô hấp']);
+    expect(client.getCached('呼吸', 'hū xī', 'vi')).toBe('hô hấp');
   });
 });

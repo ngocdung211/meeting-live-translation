@@ -18,6 +18,10 @@ Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực ti�
 4. **Xuất `.txt` & Gửi 1 chạm sang NotebookLM mặc định:**
    - Hỗ trợ hướng dẫn gắn **Notebook mặc định** ngay lần đầu sử dụng, tuỳ chọn bật/tắt Pinyin và bản dịch, tự động nạp nguồn và tự đóng hộp thông báo sau vài giây khi hoàn tất (kèm sao chép dự phòng vào Clipboard nếu mạng gián đoạn).
 
+5. **Tra từ và cụm tiếng Trung trong extension:** Bấm vào chữ Hán trong khung Meet, PiP hoặc Side Panel để mở cụm dài nhất gồm tối đa 3 từ liền nhau có trong từ điển và chứa từ bạn bấm. Dùng các nút trong popup để tra riêng từ đã bấm hoặc chọn cụm khác. Nghĩa được đánh số và nhóm theo Pinyin. Một số mục có nhãn từ loại và ví dụ tiếng Việt.
+   - Tra mục từ offline với CC-CEDICT và phần nghĩa tiếng Việt có sẵn. Nếu mục chỉ có nghĩa tiếng Anh, bấm **Dịch các nghĩa sang tiếng Việt** khi có mạng. Từ hoặc cụm không có mục từ sẽ hiện bản dịch Google nếu dịch được. [Nguồn dữ liệu](public/dictionary/SOURCES.md)
+   - Trong **Cài đặt → Tra nghĩa tiếng Trung**, chọn **Bấm**, **Di chuột** hoặc **Tắt**.
+
 ---
 
 ## ⌨️ Phím tắt nhanh trên Google Meet (Windows / Linux & MacBook)
@@ -44,4 +48,4 @@ npm run typecheck
 npm test
 npm run build
 ```
-Sau khi chạy `npm run build`, bản đóng gói sẵn sàng đưa lên Chrome Web Store nằm tại `dist/` và `release/meeting-live-translation-v1.1.0.zip`.
+Sau khi chạy `npm run build`, bản đóng gói sẵn sàng đưa lên Chrome Web Store nằm tại `dist/` và `release/meeting-live-translation-v<version>.zip`.

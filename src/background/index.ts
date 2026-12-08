@@ -1,3 +1,9 @@
+import {
+  localizeDictionaryEntry,
+  lookupCaptionDictionary,
+  lookupShortGlosses,
+  translateDictionarySenses
+} from './caption-dictionary';
 import { buildMarkdownExport, buildNotebookLMSource } from '../shared/exporter';
 import { normalizeForMatch } from '../shared/segmenter';
 import {
@@ -427,11 +433,47 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
       case 'LOOKUP_WORD': {
         const settings = await getSettings();
-        const res = await lookupChineseWordMeaning(
-          message.word,
-          message.targetLang || settings.targetLang || 'vi'
-        );
+        const targetLang = message.targetLang || settings.targetLang || 'vi';
+        const dictionaryEntry = await lookupCaptionDictionary(message.word, message.candidates).catch(() => undefined);
+        if (dictionaryEntry) {
+          const localized = await localizeDictionaryEntry(
+            dictionaryEntry,
+            targetLang,
+            async (text, sourceLang) =>
+              (await translateViaGoogleFast(text, targetLang, false, sourceLang)).translatedText
+          );
+          sendResponse({ ok: true, ...localized });
+          break;
+        }
+        const res = await lookupChineseWordMeaning(message.word, targetLang);
         sendResponse({ ok: true, ...res });
+        break;
+      }
+
+      case 'TRANSLATE_DICTIONARY_SENSES': {
+        const senses = await translateDictionarySenses(message.word, message.pinyin, async (text) =>
+          (await translateViaGoogleFast(text, 'vi', false, 'en')).translatedText
+        );
+        sendResponse({ ok: true, senses });
+        break;
+      }
+
+      case 'LOOKUP_WORD_GLOSSES': {
+        const settings = await getSettings();
+        const targetLang = message.targetLang || settings.targetLang || 'vi';
+        const words = Array.isArray(message.words)
+          ? message.words
+              .filter((entry) => typeof entry?.word === 'string' && entry.word.trim().length > 0)
+              .slice(0, 24)
+          : [];
+        const glosses = await lookupShortGlosses(words, targetLang, async (batchWords, lang) => {
+          const res = await translateViaGoogleFast(batchWords.join('\n'), lang, false, 'zh-TW');
+          return res.translatedText
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+        });
+        sendResponse({ ok: true, glosses });
         break;
       }
 

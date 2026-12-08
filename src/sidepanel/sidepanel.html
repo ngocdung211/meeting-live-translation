@@ -29,10 +29,16 @@
           <span id="lbl-live-status" class="live-status-text" data-i18n="statusWaiting">
             Đang chờ phụ đề
           </span>
+          <div id="mic-level-bar" class="mic-level-bar hidden" aria-hidden="true">
+            <div id="mic-level-fill" class="mic-level-fill"></div>
+          </div>
         </div>
         <div class="live-status-actions">
           <button id="btn-retry-translation" type="button" class="btn btn-xs hidden" data-i18n="btnRetry">
             Thử lại
+          </button>
+          <button id="btn-mic-listen" type="button" class="btn btn-xs" data-i18n="btnMicStart">
+            🎤 Nghe Mic
           </button>
           <button id="btn-start-meet-cc" type="button" class="btn btn-primary btn-xs" data-i18n="btnToggleMeetCC">
             Bật phụ đề Meet
@@ -88,7 +94,10 @@
             Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet hoặc thử đoạn mẫu ngay bên dưới.
           </p>
           <div class="empty-actions">
-            <button id="btn-empty-toggle-cc" type="button" class="btn btn-primary btn-sm" data-i18n="btnToggleMeetCC">
+            <button id="btn-empty-mic-listen" type="button" class="btn btn-primary btn-sm" data-i18n="btnMicStart">
+              🎤 Nghe Mic
+            </button>
+            <button id="btn-empty-toggle-cc" type="button" class="btn btn-sm" data-i18n="btnToggleMeetCC">
               Bật phụ đề Meet
             </button>
             <button id="btn-try-sample" type="button" class="btn btn-sm" data-i18n="btnTrySample">
@@ -173,6 +182,34 @@
         </section>
       </div>
 
+      <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
+      <div class="group">
+        <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <label class="row-label" for="inp-groq-api-key" data-i18n="lblGroqKey">Groq API Key</label>
+            <div class="input-group">
+              <input
+                id="inp-groq-api-key"
+                type="password"
+                placeholder="Groq API Key (gsk_...)"
+                autocomplete="off"
+              />
+              <button id="btn-toggle-groq-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
+                Hiện
+              </button>
+              <button id="btn-test-groq-key" type="button" class="btn btn-sm" data-i18n="btnTestKey">
+                Test
+              </button>
+            </div>
+            <div id="groq-key-test-result" class="inline-status"></div>
+            <p class="model-hint" data-i18n="groqKeyHint">
+              Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.
+            </p>
+          </div>
+        </section>
+      </div>
+
       <!-- Group 2: Essential Display Toggles -->
       <div class="group">
         <div class="group-title" data-i18n="secDisplay">HIỂN THỊ TRÊN GOOGLE MEET</div>
@@ -190,6 +227,25 @@
           <label id="row-show-pinyin" class="row-item clickable" for="chk-show-pinyin">
             <span class="row-label" data-i18n="lblShowPinyin">Hiện Pinyin</span>
             <input type="checkbox" id="chk-show-pinyin" />
+          </label>
+
+          <label id="row-show-sentence-trans" class="row-item clickable" for="chk-show-sentence-trans">
+            <span class="row-label" data-i18n="lblShowSentenceTrans">Hiện bản dịch cả câu</span>
+            <input type="checkbox" id="chk-show-sentence-trans" checked />
+          </label>
+
+          <label id="row-show-inline-gloss" class="row-item clickable" for="chk-show-inline-gloss">
+            <span class="row-label" data-i18n="lblShowInlineGloss">Hiện nghĩa ngắn dưới từ khó</span>
+            <input type="checkbox" id="chk-show-inline-gloss" checked />
+          </label>
+
+          <label class="row-item" for="sel-word-lookup">
+            <span class="row-label" data-i18n="lblWordLookup">Tra nghĩa tiếng Trung</span>
+            <select id="sel-word-lookup" class="row-select">
+              <option value="click" data-i18n="lookupClick">Bấm</option>
+              <option value="hover" data-i18n="lookupHover">Di chuột</option>
+              <option value="off" data-i18n="lookupOff">Tắt</option>
+            </select>
           </label>
 
           <div class="row-item">
@@ -368,6 +424,30 @@
                   <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
                   <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
                   <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
+                </div>
+              </div>
+
+              <div id="hide-lookup-threshold-block" class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="sel-hide-lookup-preset" data-i18n="lblHideLookupFamiliar">
+                    Ẩn nghĩa ngắn từ quen
+                  </label>
+                  <select id="sel-hide-lookup-preset" class="mini-select">
+                    <option value="0">0 (HSK 0)</option>
+                    <option value="150">HSK 1 (150)</option>
+                    <option value="300">HSK 2 (300)</option>
+                    <option value="600">HSK 3 (600)</option>
+                    <option value="1200">HSK 4 (1,200)</option>
+                    <option value="2500">HSK 5 (2,500)</option>
+                    <option value="5000">HSK 6 (5,000)</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="slider-with-num">
+                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
+                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
+                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
+                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
                 </div>
               </div>
 

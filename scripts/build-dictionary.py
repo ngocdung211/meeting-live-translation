@@ -1,5 +1,7 @@
 """Merge CC-CEDICT, Vietnamese Wiktionary, CVDICT, and Unihan for offline lookup."""
 
+from __future__ import annotations
+
 import argparse
 import bz2
 import collections

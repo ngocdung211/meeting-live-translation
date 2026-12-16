@@ -5,6 +5,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "check": "npm run typecheck && npm test && npm run build && npm run build:mobile",
+    "check:full": "npm run check && npm run test:e2e",
     "build": "node scripts/build.mjs",
     "build:mobile": "node scripts/build-mobile.mjs",
     "typecheck": "tsc --noEmit",

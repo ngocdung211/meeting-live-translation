@@ -1490,6 +1490,216 @@ input.box-height-field {
   color: var(--subtext);
 }
 
+/* Vocabulary Tab */
+#top-panel-vocabulary.active {
+  padding: 10px 12px 22px;
+  gap: 10px;
+}
+
+.vocab-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vocab-toolbar input {
+  flex: 1;
+}
+
+.vocab-controls-card {
+  padding: 8px 10px;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vocab-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vocab-actions-bar .btn {
+  flex: 1 1 auto;
+}
+
+.vocab-url-optin {
+  padding-top: 4px;
+  border-top: 1px solid var(--divider);
+  font-size: 11.5px;
+}
+
+.vocab-notice {
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success-text);
+  flex-shrink: 0;
+}
+
+.vocab-notice.warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.vocab-import-preview {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.vocab-preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.vocab-preview-summary {
+  font-size: 11.5px;
+  color: var(--subtext);
+}
+
+.vocab-preview-errors {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--danger);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vocab-preview-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vocab-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vocab-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vocab-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vocab-word-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.vocab-word {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.vocab-variants {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.vocab-reading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.vocab-pinyin {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.vocab-hanviet {
+  color: var(--tag-text);
+  background: var(--tag-bg);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 11px;
+}
+
+.vocab-card-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.vocab-meaning {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.vocab-context {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--subtext);
+  background: var(--bg);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.vocab-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.vocab-source-link {
+  color: var(--primary);
+  text-decoration: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vocab-source-link:hover {
+  text-decoration: underline;
+}
+
+.vocab-source-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .hidden {
   display: none !important;
 }

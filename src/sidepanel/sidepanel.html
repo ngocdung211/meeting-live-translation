@@ -784,14 +784,54 @@
       aria-labelledby="top-tab-vocabulary"
       hidden
     >
-      <div class="group">
-        <div class="group-title" data-i18n="vocabPanelTitle">SỔ TỪ VỰNG CÁ NHÂN</div>
-        <section class="card placeholder-card">
-          <p class="placeholder-desc" data-i18n="vocabPanelDesc">
-            Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.
-          </p>
-        </section>
+      <div class="vocab-toolbar">
+        <label class="sr-only" for="inp-vocab-search" data-i18n="lblVocabSearch">
+          Tìm từ vựng đã lưu
+        </label>
+        <input
+          id="inp-vocab-search"
+          type="search"
+          placeholder="Tìm từ vựng (chữ Hán, Pinyin, Hán Việt, nghĩa)..."
+          autocomplete="off"
+        />
+        <span id="vocab-count-badge" class="badge">0</span>
       </div>
+
+      <div class="vocab-controls-card card">
+        <div class="vocab-actions-bar">
+          <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
+            Xuất JSON
+          </button>
+          <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
+            Xuất CSV
+          </button>
+          <button id="btn-vocab-import-choose" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabImport">
+            Nhập JSON/CSV
+          </button>
+          <input
+            id="inp-vocab-import-file"
+            type="file"
+            accept=".json,.csv,application/json,text/csv"
+            class="sr-only"
+          />
+        </div>
+        <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
+          <input type="checkbox" id="chk-vocab-capture-url" />
+          <span data-i18n="lblVocabCaptureUrl">
+            Lưu URL trang nguồn khi đánh dấu (tắt mặc định)
+          </span>
+        </label>
+      </div>
+
+      <div id="vocab-status-notice" class="vocab-notice hidden" role="status"></div>
+      <div
+        id="vocab-import-preview"
+        class="vocab-import-preview hidden"
+        role="region"
+        aria-label="Import preview"
+      ></div>
+
+      <div id="vocab-list" class="vocab-list"></div>
     </section>
 
     <script type="module" src="sidepanel.js"></script>

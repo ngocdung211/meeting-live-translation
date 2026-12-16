@@ -37,13 +37,25 @@ import {
   TranscriptSegment,
   TranslationEngineMode,
   UiLocale,
+  VocabularyItem,
   WordLookupMode
 } from '../shared/types';
+import { matchesVocabularyQuery } from '../shared/vocabulary';
+import {
+  detectVocabularyImportFormat,
+  parseAndValidateVocabularyImport,
+  type VocabularyImportPreview
+} from '../shared/vocabulary-io';
 import { DictionaryEntry } from '../shared/dictionary-types';
 import {
   DictionaryDetailsViewData,
   renderDictionaryDetailsView
 } from './dictionary-view';
+import {
+  renderVocabularyImportPreview,
+  renderVocabularyList,
+  showVocabularyNotice
+} from './vocabulary-view';
 import { MicCaptureState, MicGroqController } from './mic-capture';
 
 let activeLiveSession: MeetingSession | null = null;
@@ -80,6 +92,15 @@ let activeSiteState: ActiveSiteState = {
 };
 let dictRequestId = 0;
 let lastDictionaryState: DictionaryDetailsViewData | null = null;
+let closeActiveCaptionLookup: (() => void) | undefined;
+let vocabItems: VocabularyItem[] = [];
+let vocabSearchQuery = '';
+let pendingVocabImport: {
+  format: 'json' | 'csv';
+  content: string;
+  filename: string;
+  preview: VocabularyImportPreview;
+} | null = null;
 type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary';
 let activeTopTab: TopTabId = 'live';
 
@@ -140,6 +161,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     vocabPanelTitle: 'SỔ TỪ VỰNG CÁ NHÂN',
     vocabPanelDesc:
       'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
+    lblVocabSearch: 'Tìm từ vựng đã lưu',
+    vocabSearchPlaceholder: 'Tìm từ vựng (chữ Hán, Pinyin, Hán Việt, nghĩa)...',
+    btnVocabExportJson: 'Xuất JSON',
+    btnVocabExportCsv: 'Xuất CSV',
+    btnVocabImport: 'Nhập JSON/CSV',
+    lblVocabCaptureUrl: 'Lưu URL trang nguồn khi đánh dấu (tắt mặc định)',
     tabSettings: 'Cài đặt',
     tabTranscript: 'Phụ đề',
     tabExport: 'NotebookLM',
@@ -279,6 +306,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     vocabPanelTitle: 'PERSONAL VOCABULARY',
     vocabPanelDesc:
       'Save Chinese vocabulary with Pinyin, Hán Việt, Vietnamese definitions, captured context, and JSON/CSV import & export.',
+    lblVocabSearch: 'Search saved vocabulary',
+    vocabSearchPlaceholder: 'Search vocabulary (Hanzi, Pinyin, Hán Việt, meaning)...',
+    btnVocabExportJson: 'Export JSON',
+    btnVocabExportCsv: 'Export CSV',
+    btnVocabImport: 'Import JSON/CSV',
+    lblVocabCaptureUrl: 'Save source page URL when bookmarking (off by default)',
     tabSettings: 'Settings',
     tabTranscript: 'Captions',
     tabExport: 'NotebookLM',
@@ -716,6 +749,9 @@ function setupCurrentSiteBar(): void {
 function switchTopTab(target: TopTabId, closeCaptionLookup?: () => void): void {
   activeTopTab = target;
   if (target !== 'live') closeCaptionLookup?.();
+  if (target === 'vocabulary') {
+    refreshVocabularyList().catch(() => {});
+  }
 
   const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
   const topPanels = Array.from(document.querySelectorAll<HTMLElement>('.top-panel'));
@@ -852,6 +888,221 @@ function setupDictionaryTab(): void {
   });
 }
 
+function renderVocabularyTabState(closeCaptionLookup: (() => void) | undefined = closeActiveCaptionLookup): void {
+  const listContainer = document.getElementById('vocab-list');
+  const badgeEl = document.getElementById('vocab-count-badge');
+  const noticeEl = document.getElementById('vocab-status-notice');
+  const previewEl = document.getElementById('vocab-import-preview');
+  const chkUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+  const en = settings?.uiLocale === 'en';
+
+  if (chkUrl) {
+    chkUrl.checked = Boolean(settings?.vocabCaptureSourceUrl);
+  }
+
+  const filtered = vocabSearchQuery.trim()
+    ? vocabItems.filter((item) => matchesVocabularyQuery(item, vocabSearchQuery))
+    : vocabItems;
+
+  if (badgeEl) {
+    badgeEl.textContent = vocabSearchQuery.trim()
+      ? `${filtered.length}/${vocabItems.length}`
+      : String(vocabItems.length);
+  }
+
+  if (listContainer) {
+    renderVocabularyList(listContainer, filtered, vocabItems.length, vocabSearchQuery, {
+      getSettings: () => settings || DEFAULT_SETTINGS,
+      noticeEl,
+      onRemove: (id) => {
+        removeVocabularyEntry(id).catch(() => {});
+      },
+      onOpenDetails: (item) => {
+        openDictionaryDetailsInPanel(
+          { word: item.word, pinyin: item.pinyin || undefined },
+          closeCaptionLookup
+        );
+      }
+    });
+  }
+
+  if (previewEl) {
+    renderVocabularyImportPreview(
+      previewEl,
+      pendingVocabImport?.preview ?? null,
+      pendingVocabImport?.filename ?? '',
+      en,
+      {
+        onConfirm: () => {
+          confirmVocabularyImport().catch(() => {});
+        },
+        onCancel: () => {
+          pendingVocabImport = null;
+          const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+          if (fileInp) fileInp.value = '';
+          renderVocabularyTabState(closeCaptionLookup);
+        }
+      }
+    );
+  }
+}
+
+async function refreshVocabularyList(): Promise<void> {
+  const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' }).catch(() => null);
+  if (res?.ok && Array.isArray(res.items)) {
+    vocabItems = res.items as VocabularyItem[];
+    if (pendingVocabImport) {
+      pendingVocabImport.preview = parseAndValidateVocabularyImport(
+        pendingVocabImport.content,
+        pendingVocabImport.format,
+        vocabItems
+      );
+    }
+    renderVocabularyTabState();
+  }
+}
+
+async function removeVocabularyEntry(id: string): Promise<void> {
+  const res = await chrome.runtime
+    .sendMessage({ type: 'VOCABULARY_REMOVE', id })
+    .catch(() => null);
+  if (res?.ok && res.removed) {
+    vocabItems = vocabItems.filter((item) => item.id !== id);
+    renderVocabularyTabState();
+  }
+}
+
+async function exportVocabularyFile(format: 'json' | 'csv'): Promise<void> {
+  const noticeEl = document.getElementById('vocab-status-notice');
+  const en = settings?.uiLocale === 'en';
+  const res = await chrome.runtime
+    .sendMessage({ type: 'VOCABULARY_EXPORT', format })
+    .catch(() => null);
+  if (!res?.ok || typeof res.content !== 'string') {
+    showVocabularyNotice(
+      noticeEl,
+      en ? 'Could not export vocabulary right now.' : 'Không thể xuất sổ từ vựng lúc này.',
+      'warn'
+    );
+    return;
+  }
+
+  const filename =
+    typeof res.filename === 'string' && res.filename
+      ? res.filename
+      : `vocabulary.${format}`;
+  if (format === 'csv') {
+    downloadBlobFile(filename, `\uFEFF${res.content}`, 'text/csv;charset=utf-8');
+  } else {
+    downloadBlobFile(filename, res.content, 'application/json;charset=utf-8');
+  }
+
+  const count = Number(res.itemCount ?? vocabItems.length);
+  showVocabularyNotice(
+    noticeEl,
+    en
+      ? `Exported ${count} item(s) to ${filename}.`
+      : `Đã xuất ${count} từ ra tệp ${filename}.`,
+    'info'
+  );
+}
+
+async function confirmVocabularyImport(): Promise<void> {
+  if (!pendingVocabImport) return;
+  const noticeEl = document.getElementById('vocab-status-notice');
+  const en = settings?.uiLocale === 'en';
+  const { format, content } = pendingVocabImport;
+  const res = await chrome.runtime
+    .sendMessage({ type: 'VOCABULARY_IMPORT', format, content })
+    .catch(() => null);
+
+  pendingVocabImport = null;
+  const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+  if (fileInp) fileInp.value = '';
+
+  if (!res?.ok) {
+    renderVocabularyTabState();
+    showVocabularyNotice(
+      noticeEl,
+      String(res?.error || (en ? 'Import failed.' : 'Nhập dữ liệu thất bại.')),
+      'warn'
+    );
+    return;
+  }
+
+  await refreshVocabularyList();
+  const added = Number(res.addedCount ?? 0);
+  const dupes = Number(res.duplicateCount ?? 0);
+  const errs = Number(res.errorCount ?? 0);
+  showVocabularyNotice(
+    noticeEl,
+    en
+      ? `Imported ${added} item(s), skipped ${dupes} duplicate(s), ${errs} invalid row(s).`
+      : `Đã nhập ${added} từ, bỏ qua ${dupes} từ trùng, ${errs} dòng lỗi.`,
+    errs > 0 ? 'warn' : 'info'
+  );
+}
+
+function setupVocabularyTab(closeCaptionLookup: () => void): void {
+  const searchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
+  const exportJsonBtn = document.getElementById('btn-vocab-export-json');
+  const exportCsvBtn = document.getElementById('btn-vocab-export-csv');
+  const importChooseBtn = document.getElementById('btn-vocab-import-choose');
+  const importFileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+  const chkCaptureUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+  const noticeEl = document.getElementById('vocab-status-notice');
+
+  searchInp?.addEventListener('input', () => {
+    vocabSearchQuery = searchInp.value || '';
+    renderVocabularyTabState(closeCaptionLookup);
+  });
+
+  exportJsonBtn?.addEventListener('click', () => {
+    exportVocabularyFile('json').catch(() => {});
+  });
+  exportCsvBtn?.addEventListener('click', () => {
+    exportVocabularyFile('csv').catch(() => {});
+  });
+
+  importChooseBtn?.addEventListener('click', () => {
+    importFileInp?.click();
+  });
+
+  importFileInp?.addEventListener('change', async () => {
+    const file = importFileInp.files?.[0];
+    if (!file) return;
+    const en = settings?.uiLocale === 'en';
+    try {
+      const content = await file.text();
+      const format = detectVocabularyImportFormat(file.name, content);
+      const preview = parseAndValidateVocabularyImport(content, format, vocabItems);
+      pendingVocabImport = {
+        format,
+        content,
+        filename: file.name,
+        preview
+      };
+      showVocabularyNotice(noticeEl, '');
+      renderVocabularyTabState(closeCaptionLookup);
+    } catch {
+      pendingVocabImport = null;
+      showVocabularyNotice(
+        noticeEl,
+        en ? 'Could not read the selected file.' : 'Không thể đọc tệp đã chọn.',
+        'warn'
+      );
+      renderVocabularyTabState(closeCaptionLookup);
+    }
+  });
+
+  chkCaptureUrl?.addEventListener('change', async () => {
+    const next = await saveSettings({ vocabCaptureSourceUrl: chkCaptureUrl.checked });
+    settings = next;
+  });
+
+  renderVocabularyTabState(closeCaptionLookup);
+}
+
 async function initSidePanel(): Promise<void> {
   settings = await getSettings();
   applyUiLocale(settings.uiLocale || 'vi');
@@ -861,6 +1112,7 @@ async function initSidePanel(): Promise<void> {
   renderLivePreview();
   const captionLookup = new CaptionLookup(listEl, document.body, () => settings);
   const closeLookup = () => captionLookup.close();
+  closeActiveCaptionLookup = closeLookup;
   micController = new MicGroqController({
     getSettings: () => settings,
     onStateChange: (state, detail) => {
@@ -900,9 +1152,12 @@ async function initSidePanel(): Promise<void> {
   setupTopTabs(closeLookup);
   setupTabs(closeLookup);
   setupDictionaryTab();
+  setupVocabularyTab(closeLookup);
   setupTranscriptActions();
   setupExportActions();
   setupSettingsActions();
+
+  refreshVocabularyList().catch(() => {});
 
   const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
   if (pendingDetails?.word) {
@@ -947,6 +1202,7 @@ async function initSidePanel(): Promise<void> {
       populateSessionSelectors();
       if (lastDictionaryState) renderDictionaryState(lastDictionaryState);
     }
+    renderVocabularyTabState(closeLookup);
     renderCurrentSiteBar();
     populateSettingsForm(next);
     updateLiveStatusBar();
@@ -1005,6 +1261,8 @@ async function initSidePanel(): Promise<void> {
     } else if (msg.type === 'DICTIONARY_DETAILS_OPENED') {
       setPendingDictionaryDetails(null).catch(() => {});
       openDictionaryDetailsInPanel(msg, closeLookup);
+    } else if (msg.type === 'VOCABULARY_UPDATED') {
+      refreshVocabularyList().catch(() => {});
     }
   });
 }
@@ -1032,6 +1290,11 @@ function applyUiLocale(locale: UiLocale): void {
   const dictSearchInp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
   if (dictSearchInp && dict.dictSearchPlaceholder) {
     dictSearchInp.placeholder = dict.dictSearchPlaceholder;
+  }
+
+  const vocabSearchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
+  if (vocabSearchInp && dict.vocabSearchPlaceholder) {
+    vocabSearchInp.placeholder = dict.vocabSearchPlaceholder;
   }
 
   const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
@@ -2716,14 +2979,18 @@ function showExportStatus(msg: string, isWarn = false): void {
   exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
 }
 
-function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+function downloadBlobFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadTextFile(filename: string, content: string): void {
+  downloadBlobFile(filename, content, 'text/plain;charset=utf-8');
 }
 
 function escapeHtml(s: string): string {

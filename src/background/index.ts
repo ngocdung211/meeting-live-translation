@@ -1045,7 +1045,6 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           break;
         }
         const words = await setKnownWord(toSimplifiedKey(message.word.trim()), message.known);
-        void getSettings().then(notifyWebLearningSettingsUpdated).catch(console.warn);
         sendResponse({ ok: true, words });
         break;
       }

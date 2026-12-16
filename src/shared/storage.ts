@@ -222,7 +222,7 @@ export function onSettingsChanged(cb: (settings: ExtensionSettings) => void): ()
     areaName: string
   ) => {
     if (areaName !== 'local' ||
-        (!changes[SETTINGS_KEY] && !changes[TRANSLATION_MODE_KEY])) return;
+        (!changes[SETTINGS_KEY] && !changes[TRANSLATION_MODE_KEY] && !changes[KNOWN_WORDS_KEY])) return;
     const requested = ++revision;
     getSettings().then((settings) => {
       if (requested === revision) cb(settings);

@@ -999,6 +999,9 @@ async function initSidePanel(): Promise<void> {
         };
         renderCurrentSiteBar();
       }
+    } else if (msg.type === 'DICTIONARY_DETAILS_REQUESTED') {
+      setPendingDictionaryDetails(null).catch(() => {});
+      openDictionaryDetailsInPanel(msg.details, closeLookup);
     } else if (msg.type === 'DICTIONARY_DETAILS_OPENED') {
       setPendingDictionaryDetails(null).catch(() => {});
       openDictionaryDetailsInPanel(msg, closeLookup);

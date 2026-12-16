@@ -17,7 +17,7 @@ const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
-const PENDING_DICT_DETAILS_KEY = 'mbt_pending_dict_details_v1';
+const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -448,22 +448,29 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
 }
 
 export async function setPendingDictionaryDetails(
-  payload: PendingDictionaryDetails | null
+  details: PendingDictionaryDetails | null
 ): Promise<void> {
-  if (!payload) {
-    await kvRemove(PENDING_DICT_DETAILS_KEY);
+  if (!details) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
     return;
   }
-  await kvSet({ [PENDING_DICT_DETAILS_KEY]: payload });
+  await kvSet({ [DICTIONARY_DETAILS_KEY]: details });
+}
+
+export async function getPendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const data = await kvGet(DICTIONARY_DETAILS_KEY);
+  const details = data[DICTIONARY_DETAILS_KEY] as PendingDictionaryDetails | undefined;
+  if (!details) return null;
+  if (Date.now() - details.createdAt > 15 * 60 * 1000) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
+    return null;
+  }
+  return details;
 }
 
 export async function consumePendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
-  const data = await kvGet(PENDING_DICT_DETAILS_KEY);
-  const payload = data[PENDING_DICT_DETAILS_KEY] as PendingDictionaryDetails | undefined;
-  if (!payload) return null;
-  await kvRemove(PENDING_DICT_DETAILS_KEY);
-  if (Date.now() - payload.createdAt > 5 * 60 * 1000) {
-    return null;
-  }
-  return payload;
+  const details = await getPendingDictionaryDetails();
+  if (!details) return null;
+  await kvRemove(DICTIONARY_DETAILS_KEY);
+  return details;
 }

@@ -558,10 +558,13 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     };
 
     env.deliverRuntimeMessage({
-      type: 'DICTIONARY_DETAILS_OPENED',
-      word: '行走',
-      entry: walkEntry,
-      pinyin: 'xíng zǒu'
+      type: 'DICTIONARY_DETAILS_REQUESTED',
+      details: {
+        word: '行走',
+        entry: walkEntry,
+        pinyin: 'xíng zǒu',
+        createdAt: Date.now()
+      }
     });
     await vi.advanceTimersByTimeAsync(0);
 

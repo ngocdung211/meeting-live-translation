@@ -6,7 +6,8 @@ export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
 export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
-export type SpeechLanguage = 'zh-TW' | 'zh-CN';
+export type SpeechLang = 'zh-TW' | 'zh-CN';
+export type SpeechLanguage = SpeechLang;
 
 export interface LanguageOption {
   code: string;
@@ -142,6 +143,9 @@ export interface ExtensionSettings {
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
   wordLookupMode: WordLookupMode;
+  speechLang?: SpeechLang;
+  speechVoiceURI?: string;
+  speechRate?: number;
   pinyinPosition: PinyinPosition;
   wordSpacing: boolean;
   wordGapPx: number; // Customizable inter-word spacing in pixels (0..28px)
@@ -176,9 +180,6 @@ export interface ExtensionSettings {
   webLearningEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
-  speechLang: SpeechLanguage;
-  speechRate: number;
-  speechVoiceURI: string;
 }
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
@@ -201,6 +202,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showSentenceTranslation: true,
   showInlineGloss: true,
   wordLookupMode: 'click',
+  speechLang: 'zh-TW',
+  speechVoiceURI: '',
+  speechRate: 1.0,
   pinyinPosition: 'above',
   wordSpacing: true,
   wordGapPx: 11,
@@ -230,10 +234,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludeTranslation: true,
   webLearningEnabled: true,
   siteReadingModes: {},
-  siteBlacklist: [],
-  speechLang: 'zh-TW',
-  speechRate: 1,
-  speechVoiceURI: ''
+  siteBlacklist: []
 };
 
 export interface ActiveSiteState {
@@ -249,6 +250,7 @@ export interface PendingDictionaryDetails {
   entry?: DictionaryEntry;
   characters?: CharacterEntry[];
   pinyin?: string;
+  contextSentence?: string;
   createdAt: number;
 }
 
@@ -424,6 +426,11 @@ export type RuntimeMessage =
       word: string;
       entry?: DictionaryEntry;
       pinyin?: string;
+      contextSentence?: string;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_REQUESTED';
+      details: PendingDictionaryDetails;
     }
   | {
       type: 'DICTIONARY_DETAILS_OPENED';

@@ -4,6 +4,7 @@ import type {
   DictionaryReading,
   DictionaryReadingSource
 } from '../shared/dictionary-types';
+import { speakChineseText } from '../shared/speech';
 import type { ExtensionSettings } from '../shared/types';
 
 export interface DictionaryDetailsViewData {
@@ -71,7 +72,6 @@ export function speakChineseWord(
   settings: ExtensionSettings,
   noticeEl: HTMLElement | null
 ): boolean {
-  const en = settings.uiLocale === 'en';
   const showNotice = (msg: string) => {
     if (!noticeEl) return;
     noticeEl.textContent = msg;
@@ -83,59 +83,14 @@ export function speakChineseWord(
     noticeEl.classList.add('hidden');
   };
 
-  if (
-    typeof window === 'undefined' ||
-    !('speechSynthesis' in window) ||
-    typeof SpeechSynthesisUtterance === 'undefined'
-  ) {
-    showNotice(
-      en
-        ? 'Speech playback is not supported in this browser.'
-        : 'Trình duyệt này chưa hỗ trợ phát âm.'
-    );
-    return false;
-  }
-
-  const synth = window.speechSynthesis;
-  const targetLang = settings.speechLang || 'zh-TW';
-  const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
-  let chosenVoice: SpeechSynthesisVoice | undefined;
-
-  if (voices.length > 0) {
-    if (settings.speechVoiceURI) {
-      chosenVoice = voices.find((v) => v.voiceURI === settings.speechVoiceURI);
-    }
-    if (!chosenVoice) {
-      const langPrefix = targetLang.toLowerCase();
-      chosenVoice =
-        voices.find((v) => v.lang.toLowerCase() === langPrefix) ??
-        voices.find((v) => v.lang.toLowerCase().startsWith('zh'));
-    }
-    if (!chosenVoice) {
-      showNotice(
-        en
-          ? `No Chinese speech voice (${targetLang}) is available on this system.`
-          : `Chưa có giọng đọc tiếng Trung (${targetLang}) trên thiết bị này.`
-      );
-      return false;
-    }
-  }
-
   clearNotice();
-  synth.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = chosenVoice?.lang || targetLang;
-  utterance.rate = Number.isFinite(settings.speechRate) && settings.speechRate > 0 ? settings.speechRate : 1;
-  if (chosenVoice) utterance.voice = chosenVoice;
-  utterance.onerror = () => {
-    showNotice(
-      en
-        ? `Unable to play Chinese pronunciation (${targetLang}).`
-        : `Không thể phát âm tiếng Trung (${targetLang}).`
-    );
-  };
-  synth.speak(utterance);
-  return true;
+  const result = speakChineseText(text, settings, {
+    onErrorWarning: showNotice
+  });
+  if (result.warning) {
+    showNotice(result.warning);
+  }
+  return result.ok;
 }
 
 function renderReadingBlock(

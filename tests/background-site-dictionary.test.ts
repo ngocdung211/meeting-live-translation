@@ -291,9 +291,11 @@ describe('Background Current Site handlers', () => {
     });
     expect(worker.runtimeMessages).toContainEqual(
       expect.objectContaining({
-        type: 'DICTIONARY_DETAILS_OPENED',
-        word: '潛力',
-        pinyin: 'qián lì'
+        type: 'DICTIONARY_DETAILS_REQUESTED',
+        details: expect.objectContaining({
+          word: '潛力',
+          pinyin: 'qián lì'
+        })
       })
     );
   });

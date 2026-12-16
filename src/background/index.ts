@@ -31,6 +31,7 @@ import {
   MeetingSession,
   normalizeNotebookLMUrl,
   normalizeSiteHostname,
+  PendingDictionaryDetails,
   PendingNotebookLMPayload,
   ReadingMode,
   RuntimeMessage,
@@ -465,6 +466,33 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
 
+      case 'OPEN_DICTIONARY_DETAILS': {
+        // Call sidePanel.open immediately while user gesture is active when invoked from a tab.
+        const openPanelPromise = sender.tab?.id
+          ? chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {})
+          : chrome.tabs
+              .query({ active: true, currentWindow: true })
+              .then(([activeTab]) =>
+                activeTab?.id ? chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {}) : undefined
+              )
+              .catch(() => {});
+
+        const details: PendingDictionaryDetails = {
+          word: (message.word || '').trim(),
+          ...(message.entry ? { entry: message.entry } : {}),
+          ...(message.pinyin ? { pinyin: message.pinyin } : {}),
+          ...(message.contextSentence ? { contextSentence: message.contextSentence } : {}),
+          createdAt: Date.now()
+        };
+        await setPendingDictionaryDetails(details);
+        await openPanelPromise;
+        await chrome.runtime
+          .sendMessage({ type: 'DICTIONARY_DETAILS_REQUESTED', details })
+          .catch(() => {});
+        sendResponse({ ok: true });
+        break;
+      }
+
       case 'GENERATE_SUMMARY': {
         let targetSession = await ensureSession(message.meetingCode);
         if (message.sessionId && targetSession.id !== message.sessionId) {
@@ -750,38 +778,6 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       case 'LOOKUP_DICTIONARY_DETAILS': {
         const result = await lookupDictionaryDetails(message.query);
         sendResponse({ ok: true, ...result });
-        break;
-      }
-
-      case 'OPEN_DICTIONARY_DETAILS': {
-        // Call sidePanel.open immediately while user gesture is active when invoked from a tab.
-        const openPanelPromise = sender.tab?.id
-          ? chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {})
-          : chrome.tabs
-              .query({ active: true, currentWindow: true })
-              .then(([activeTab]) =>
-                activeTab?.id ? chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {}) : undefined
-              )
-              .catch(() => {});
-
-        const word = (message.word || '').trim();
-        const detailsPayload = {
-          word,
-          entry: message.entry,
-          pinyin: message.pinyin,
-          createdAt: Date.now()
-        };
-        await setPendingDictionaryDetails(detailsPayload);
-        await openPanelPromise;
-        chrome.runtime
-          .sendMessage({
-            type: 'DICTIONARY_DETAILS_OPENED',
-            word,
-            entry: message.entry,
-            pinyin: message.pinyin
-          })
-          .catch(() => {});
-        sendResponse({ ok: true });
         break;
       }
 

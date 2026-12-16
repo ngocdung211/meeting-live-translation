@@ -1,6 +1,33 @@
-import type { DictionaryEntry, DictionaryReading, DictionarySense } from './dictionary-types';
+import type {
+  DictionaryEntry,
+  DictionaryExampleSource,
+  DictionaryReading,
+  DictionarySense
+} from './dictionary-types';
 import { speakChineseText, type SpeechPlaybackResult } from './speech';
 import type { ExtensionSettings } from './types';
+
+const SYNSET_POS_LABELS: Record<string, { vi: string; en: string }> = {
+  n: { vi: 'Danh từ', en: 'Noun' },
+  v: { vi: 'Động từ', en: 'Verb' },
+  a: { vi: 'Tính từ', en: 'Adjective' },
+  s: { vi: 'Tính từ', en: 'Adjective' },
+  r: { vi: 'Phó từ', en: 'Adverb' },
+  x: { vi: 'Khác', en: 'Other' },
+  u: { vi: 'Khác', en: 'Other' }
+};
+
+export function exampleSourceLabel(source: DictionaryExampleSource, en: boolean): string {
+  return source === 'tatoeba' ? 'Tatoeba' : en ? 'Editorial' : 'Biên tập';
+}
+
+export function synsetPosLabel(pos: string | undefined, en: boolean): string | null {
+  if (!pos) return null;
+  const normalized = pos.trim().toLowerCase();
+  const mapped = SYNSET_POS_LABELS[normalized];
+  if (mapped) return en ? mapped.en : mapped.vi;
+  return pos;
+}
 
 export interface DictionaryContext {
   before: string;
@@ -32,6 +59,7 @@ export interface LookupBookmarkPayload {
   meaning: string;
   hanViet?: string;
   contextSentence?: string;
+  sourceUrl?: string;
   entry?: DictionaryEntry;
 }
 
@@ -47,6 +75,21 @@ export interface LookupPopupCallbacks {
   onBookmark?: (item: LookupBookmarkPayload) => boolean | void | Promise<boolean | void>;
   isBookmarked?: (word: string, pinyin?: string) => boolean | Promise<boolean>;
   speak?: (text: string, settings: ExtensionSettings) => SpeechPlaybackResult;
+  getSourceUrl?: () => string | undefined;
+}
+
+function sanitizeHttpSourceUrl(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
 }
 
 export function snapshotRect(rect: DOMRect | RectSnapshot): RectSnapshot {
@@ -164,6 +207,9 @@ export const POPUP_STYLES = `
   .mbt-lookup h3 { font-size: 13px; color: #475569; }
   .mbt-lookup h4 { font-size: 15px; color: #075985; }
   .mbt-lookup .mbt-lookup-example { display: block; color: #475569; }
+  .mbt-lookup .mbt-lookup-example-py { display: block; color: #0369a1; font-size: 12px; }
+  .mbt-lookup .mbt-lookup-unavailable { color: #64748b; font-style: italic; font-size: 12px; margin-top: 3px; }
+  .mbt-lookup .mbt-lookup-syn-group { margin-top: 4px; font-size: 12.5px; }
   .mbt-lookup .mbt-lookup-tag {
     color: #334155;
     background: #e2e8f0;
@@ -209,7 +255,9 @@ export const POPUP_STYLES = `
     .mbt-lookup .mbt-lookup-pinyin,
     .mbt-lookup h3,
     .mbt-lookup .mbt-lookup-example,
+    .mbt-lookup .mbt-lookup-unavailable,
     .mbt-lookup :is(footer, summary) { color: #cbd5e1; }
+    .mbt-lookup .mbt-lookup-example-py { color: #38bdf8; }
     .mbt-lookup h4,
     .mbt-lookup :is(summary, a) { color: #38bdf8; }
     .mbt-lookup .mbt-lookup-tag {
@@ -408,6 +456,70 @@ export function renderDictionaryEntry(
     for (const reading of readings.slice(2)) appendReading(extra, reading, en, translate);
   }
 
+  const lexicalDetails = disclosure(parent, en ? 'Examples & Synonyms' : 'Ví dụ & Từ đồng nghĩa');
+  lexicalDetails.className = 'mbt-lookup-lexical-details';
+
+  const exHeading = document.createElement('h3');
+  exHeading.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
+  lexicalDetails.append(exHeading);
+  if (entry.examples?.length) {
+    const exList = document.createElement('ul');
+    for (const ex of entry.examples) {
+      const li = document.createElement('li');
+      const srcTag = document.createElement('span');
+      srcTag.className = 'mbt-lookup-tag';
+      srcTag.textContent = exampleSourceLabel(ex.source, en);
+      li.append(srcTag, ' ', ex.chinese);
+      if (ex.pinyin?.trim()) {
+        const py = document.createElement('small');
+        py.className = 'mbt-lookup-example-py';
+        py.textContent = ex.pinyin.trim();
+        li.append(py);
+      }
+      const vi = document.createElement('small');
+      vi.className = 'mbt-lookup-example';
+      vi.textContent = ex.vietnamese;
+      li.append(vi);
+      exList.append(li);
+    }
+    lexicalDetails.append(exList);
+  } else {
+    const exEmpty = document.createElement('div');
+    exEmpty.className = 'mbt-lookup-unavailable';
+    exEmpty.textContent = en ? 'No attested examples available.' : 'Chưa có câu ví dụ kiểm chứng.';
+    lexicalDetails.append(exEmpty);
+  }
+
+  const synHeading = document.createElement('h3');
+  synHeading.textContent = en ? 'Sense-linked synonyms' : 'Từ đồng nghĩa theo nghĩa';
+  if (entry.synonyms?.length) {
+    const cowTag = document.createElement('span');
+    cowTag.className = 'mbt-lookup-tag';
+    cowTag.textContent = 'Chinese Open Wordnet';
+    synHeading.append(' ', cowTag);
+  }
+  lexicalDetails.append(synHeading);
+  if (entry.synonyms?.length) {
+    for (const group of entry.synonyms) {
+      const groupRow = document.createElement('div');
+      groupRow.className = 'mbt-lookup-syn-group';
+      const posText = synsetPosLabel(group.pos, en);
+      if (posText) {
+        const posTag = document.createElement('span');
+        posTag.className = 'mbt-lookup-tag';
+        posTag.textContent = posText;
+        groupRow.append(posTag, ' ');
+      }
+      groupRow.append(group.words.map((w) => w.word).join(' · '));
+      lexicalDetails.append(groupRow);
+    }
+  } else {
+    const synEmpty = document.createElement('div');
+    synEmpty.className = 'mbt-lookup-unavailable';
+    synEmpty.textContent = en ? 'No sense-linked synonyms available.' : 'Chưa có từ đồng nghĩa theo nghĩa.';
+    lexicalDetails.append(synEmpty);
+  }
+
   const sources = document.createElement('footer');
   sources.append(en ? 'Sources · ' : 'Nguồn · ');
   appendSource(sources, 'CC-CEDICT', 'https://www.mdbg.net/chinese/dictionary?wdqb=' + encodeURIComponent(entry.word));
@@ -418,6 +530,18 @@ export function renderDictionaryEntry(
   if (entry.readings.some((reading) => reading.source === 'wiktionary')) {
     sources.append(' · ');
     appendSource(sources, 'Wiktionary', 'https://vi.wiktionary.org/wiki/' + encodeURIComponent(entry.traditional));
+  }
+  if (entry.examples?.some((ex) => ex.source === 'tatoeba')) {
+    sources.append(' · ');
+    appendSource(
+      sources,
+      'Tatoeba',
+      'https://tatoeba.org/en/sentences/search?from=cmn&to=vie&query=' + encodeURIComponent(entry.word)
+    );
+  }
+  if (entry.synonyms?.some((syn) => syn.source === 'cow')) {
+    sources.append(' · ');
+    appendSource(sources, 'Chinese Open Wordnet', 'https://bond-lab.github.io/cow/');
   }
   parent.append(sources);
 }
@@ -459,6 +583,7 @@ export class LookupPopup {
   private currentContextSentence = '';
   private currentMeaningText = '';
   private currentEntry?: DictionaryEntry;
+  private savedItemId?: string;
   private lastRect: RectSnapshot | null = null;
 
   constructor(
@@ -660,13 +785,24 @@ export class LookupPopup {
   }
 
   private setBookmarkedState(saved: boolean): void {
+    const en = this.getSettings().uiLocale === 'en';
+    const label = saved
+      ? en
+        ? 'Remove from Vocabulary'
+        : 'Bỏ khỏi sổ từ vựng'
+      : en
+        ? 'Save word'
+        : 'Lưu từ vựng';
     this.bookmarkButton.setAttribute('aria-pressed', String(saved));
     this.bookmarkButton.textContent = saved ? '★' : '☆';
+    this.bookmarkButton.setAttribute('aria-label', label);
+    this.bookmarkButton.title = label;
   }
 
   openShell(rect: RectSnapshot, pinned = false): void {
     this.openState = true;
     this.lastRect = snapshotRect(rect);
+    this.savedItemId = undefined;
     this.setPinned(pinned);
     this.setBookmarkedState(false);
     this.clearNotice();
@@ -681,12 +817,14 @@ export class LookupPopup {
     this.currentContextSentence = contextSentence;
     this.currentEntry = undefined;
     this.currentMeaningText = '';
+    this.savedItemId = undefined;
     this.headword.textContent = word;
     this.pinyinEl.textContent = pinyin;
   }
 
   showLoading(en: boolean): void {
     this.clearNotice();
+    this.savedItemId = undefined;
     this.setBookmarkedState(false);
     this.resultEl.textContent = en ? 'Looking up…' : 'Đang tra nghĩa…';
     this.reposition();
@@ -752,12 +890,34 @@ export class LookupPopup {
   }
 
   private async syncBookmarkState(): Promise<void> {
-    if (!this.callbacks.isBookmarked || !this.currentWord) return;
+    if (!this.currentWord) return;
     const wordSnapshot = this.currentWord;
+    const pinyinSnapshot = this.currentPinyin;
+    const meaningSnapshot = this.currentMeaningText;
     try {
-      const saved = await this.callbacks.isBookmarked(wordSnapshot, this.currentPinyin);
-      if (this.openState && this.currentWord === wordSnapshot) {
-        this.setBookmarkedState(Boolean(saved));
+      if (this.callbacks.isBookmarked) {
+        const saved = await this.callbacks.isBookmarked(wordSnapshot, pinyinSnapshot);
+        if (this.openState && this.currentWord === wordSnapshot) {
+          this.setBookmarkedState(Boolean(saved));
+        }
+        return;
+      }
+      if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+        const res = await chrome.runtime
+          .sendMessage({
+            type: 'VOCABULARY_CHECK',
+            word: wordSnapshot,
+            ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
+            ...(this.currentEntry?.simplified ? { simplified: this.currentEntry.simplified } : {}),
+            pinyin: pinyinSnapshot,
+            meaning: meaningSnapshot
+          })
+          .catch(() => null);
+        if (this.openState && this.currentWord === wordSnapshot && res?.ok) {
+          const item = res.item as { id?: string } | undefined;
+          this.savedItemId = res.saved ? item?.id : undefined;
+          this.setBookmarkedState(Boolean(res.saved));
+        }
       }
     } catch {
       // Ignore bookmark lookup errors so popup remains responsive
@@ -795,7 +955,13 @@ export class LookupPopup {
   }
 
   private async handleBookmark(): Promise<void> {
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
+    const captureSourceUrl = Boolean(settings.vocabCaptureSourceUrl);
+    const sourceUrl = captureSourceUrl
+      ? sanitizeHttpSourceUrl(this.callbacks.getSourceUrl?.() ?? this.win.location?.href)
+      : undefined;
+
     const payload: LookupBookmarkPayload = {
       word: this.currentWord,
       ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
@@ -804,6 +970,7 @@ export class LookupPopup {
       meaning: this.currentMeaningText,
       ...(this.currentEntry?.hanViet?.reading ? { hanViet: this.currentEntry.hanViet.reading } : {}),
       ...(this.currentContextSentence ? { contextSentence: this.currentContextSentence } : {}),
+      ...(sourceUrl ? { sourceUrl } : {}),
       ...(this.currentEntry ? { entry: this.currentEntry } : {})
     };
 
@@ -834,10 +1001,55 @@ export class LookupPopup {
       return;
     }
 
+    if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+      const currentlySaved = this.bookmarkButton.getAttribute('aria-pressed') === 'true';
+      try {
+        if (currentlySaved) {
+          const res = await chrome.runtime.sendMessage({
+            type: 'VOCABULARY_REMOVE',
+            ...(this.savedItemId ? { id: this.savedItemId } : {}),
+            word: payload.word,
+            ...(payload.traditional ? { traditional: payload.traditional } : {}),
+            ...(payload.simplified ? { simplified: payload.simplified } : {}),
+            pinyin: payload.pinyin,
+            meaning: payload.meaning
+          });
+          if (!res?.ok) throw new Error('Remove failed');
+          this.savedItemId = undefined;
+          this.setBookmarkedState(false);
+          this.clearNotice();
+        } else {
+          const res = await chrome.runtime.sendMessage({
+            type: 'VOCABULARY_SAVE',
+            item: {
+              word: payload.word,
+              ...(payload.traditional ? { traditional: payload.traditional } : {}),
+              ...(payload.simplified ? { simplified: payload.simplified } : {}),
+              pinyin: payload.pinyin,
+              ...(payload.hanViet ? { hanViet: payload.hanViet } : {}),
+              meaning: payload.meaning,
+              ...(payload.contextSentence ? { contextSentence: payload.contextSentence } : {}),
+              ...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {})
+            }
+          });
+          if (!res?.ok) throw new Error('Save failed');
+          const savedItem = res.item as { id?: string } | undefined;
+          this.savedItemId = savedItem?.id;
+          this.setBookmarkedState(true);
+          this.clearNotice();
+        }
+      } catch {
+        this.setNotice(
+          en ? 'Could not save word right now.' : 'Không thể lưu từ vựng lúc này.'
+        );
+      }
+      return;
+    }
+
     this.setNotice(
       en
-        ? 'Bookmark hook ready (Vocabulary tab coming soon).'
-        : 'Đã ghi nhận thao tác lưu (Sổ từ vựng sắp ra mắt).'
+        ? 'Vocabulary saving requires the extension context.'
+        : 'Lưu từ vựng chỉ hỗ trợ trong tiện ích mở rộng.'
     );
   }
 
@@ -920,6 +1132,7 @@ export class LookupPopup {
     this.currentContextSentence = '';
     this.currentMeaningText = '';
     this.currentEntry = undefined;
+    this.savedItemId = undefined;
     this.element.hidden = true;
     this.hooks.onClosed?.(restoreFocus);
   }

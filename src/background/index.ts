@@ -1,4 +1,5 @@
 import {
+  annotateReadingTexts,
   localizeDictionaryEntry,
   lookupCaptionDictionary,
   lookupCharacterEntry,
@@ -9,6 +10,19 @@ import {
 } from './caption-dictionary';
 import { buildMarkdownExport, buildNotebookLMSource } from '../shared/exporter';
 import { normalizeForMatch } from '../shared/segmenter';
+import {
+  checkVocabularySaved,
+  importVocabularyItems,
+  listVocabularyItems,
+  removeVocabularyItem,
+  saveVocabularyItem,
+  searchVocabularyItems
+} from '../shared/vocabulary-db';
+import {
+  exportVocabularyToCsv,
+  exportVocabularyToJson,
+  parseAndValidateVocabularyImport
+} from '../shared/vocabulary-io';
 import {
   generateDefaultSessionTitle,
   getSessionArchive,
@@ -811,6 +825,16 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
 
+      case 'ANNOTATE_READING_TEXT': {
+        const texts = Array.isArray(message.texts)
+          ? message.texts.filter((item): item is string => typeof item === 'string').slice(0, 128)
+          : [];
+        const mode = message.mode === 'han_viet' ? 'han_viet' : 'pinyin';
+        const annotations = await annotateReadingTexts(texts, mode);
+        sendResponse({ ok: true, annotations });
+        break;
+      }
+
       case 'GET_ACTIVE_SITE_STATE': {
         const currentWindowTabs = await chrome.tabs.query({ active: true, currentWindow: true });
         const activeTab =
@@ -893,6 +917,107 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
       case 'CLEAR_PAGE_TRANSLATION_CACHE': {
         sendResponse(await clearPageTranslationCache());
+        break;
+      }
+
+      case 'VOCABULARY_LIST': {
+        const items = message.query?.trim()
+          ? await searchVocabularyItems(message.query)
+          : await listVocabularyItems();
+        sendResponse({ ok: true, items });
+        break;
+      }
+
+      case 'VOCABULARY_SAVE': {
+        const settings = await getSettings();
+        const captureSourceUrl = Boolean(settings.vocabCaptureSourceUrl);
+        const res = await saveVocabularyItem(message.item, { captureSourceUrl });
+        if (!res.duplicate) {
+          chrome.runtime.sendMessage({ type: 'VOCABULARY_UPDATED' }).catch(() => {});
+        }
+        sendResponse({
+          ok: true,
+          saved: true,
+          duplicate: res.duplicate,
+          item: res.item
+        });
+        break;
+      }
+
+      case 'VOCABULARY_CHECK': {
+        const res = await checkVocabularySaved({
+          word: message.word,
+          traditional: message.traditional,
+          simplified: message.simplified,
+          pinyin: message.pinyin,
+          meaning: message.meaning
+        });
+        sendResponse({ ok: true, saved: res.saved, ...(res.item ? { item: res.item } : {}) });
+        break;
+      }
+
+      case 'VOCABULARY_REMOVE': {
+        const removed = await removeVocabularyItem({
+          id: message.id,
+          dedupKey: message.dedupKey,
+          word: message.word,
+          traditional: message.traditional,
+          simplified: message.simplified,
+          pinyin: message.pinyin,
+          meaning: message.meaning
+        });
+        if (removed) {
+          chrome.runtime.sendMessage({ type: 'VOCABULARY_UPDATED' }).catch(() => {});
+        }
+        sendResponse({ ok: true, removed });
+        break;
+      }
+
+      case 'VOCABULARY_EXPORT': {
+        const items = await listVocabularyItems();
+        const format = message.format === 'csv' ? 'csv' : 'json';
+        const now = new Date();
+        const dateTag = now.toISOString().slice(0, 10);
+        const content =
+          format === 'csv' ? exportVocabularyToCsv(items) : exportVocabularyToJson(items, now);
+        sendResponse({
+          ok: true,
+          format,
+          content,
+          filename: `vocabulary-${dateTag}.${format}`,
+          itemCount: items.length
+        });
+        break;
+      }
+
+      case 'VOCABULARY_IMPORT': {
+        const format = message.format === 'csv' ? 'csv' : 'json';
+        const existing = await listVocabularyItems();
+        const preview = parseAndValidateVocabularyImport(message.content, format, existing);
+        if (preview.validItems.length === 0 && preview.errorCount > 0) {
+          sendResponse({
+            ok: false,
+            error: preview.errors[0]?.message || 'Malformed vocabulary import',
+            addedCount: 0,
+            duplicateCount: preview.duplicateCount,
+            errorCount: preview.errorCount,
+            errors: preview.errors
+          });
+          break;
+        }
+        const imported = await importVocabularyItems(preview.validItems);
+        const totalDuplicates = preview.duplicateCount + imported.duplicateCount;
+        if (imported.added.length > 0) {
+          chrome.runtime.sendMessage({ type: 'VOCABULARY_UPDATED' }).catch(() => {});
+        }
+        sendResponse({
+          ok: true,
+          addedCount: imported.added.length,
+          duplicateCount: totalDuplicates,
+          errorCount: preview.errorCount,
+          errors: preview.errors,
+          items: imported.added
+        });
         break;
       }
 

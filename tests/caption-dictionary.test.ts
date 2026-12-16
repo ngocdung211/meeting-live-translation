@@ -418,3 +418,55 @@ it('meets warm offline lookup p95 < 100 ms with zero additional network calls', 
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(p95).toBeLessThan(100);
 });
+
+it('attaches capped attested Tatoeba/editorial examples and COW sense-linked synonyms with provenance and omits missing data', async () => {
+  const { lookupCaptionDictionary, lookupDictionaryDetails } = await import(
+    '../src/background/caption-dictionary'
+  );
+  const fetchMock = vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz')));
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  // 學習 has both editorial example and up to 3 Tatoeba examples + COW synonyms
+  const xuexi = await lookupCaptionDictionary('學習');
+  expect(xuexi?.examples?.length).toBeGreaterThanOrEqual(2);
+  expect(xuexi?.examples?.some((ex) => ex.source === 'editorial')).toBe(true);
+  const xuexiTatoeba = xuexi?.examples?.filter((ex) => ex.source === 'tatoeba') ?? [];
+  expect(xuexiTatoeba.length).toBeGreaterThan(0);
+  expect(xuexiTatoeba.length).toBeLessThanOrEqual(3);
+  expect(xuexiTatoeba[0]).toMatchObject({
+    chinese: expect.stringMatching(/學習|学习/),
+    vietnamese: expect.any(String),
+    pinyin: expect.any(String),
+    source: 'tatoeba'
+  });
+  expect(xuexi?.synonyms?.length).toBeGreaterThan(0);
+  expect(xuexi?.synonyms?.[0]).toMatchObject({
+    source: 'cow',
+    synsetId: expect.stringMatching(/^cow-/),
+    words: expect.arrayContaining([
+      expect.objectContaining({
+        traditional: expect.any(String),
+        simplified: expect.any(String)
+      })
+    ])
+  });
+
+  // 銀行 has Tatoeba example(s) but NO COW synonyms (never fabricated)
+  const yinhang = await lookupCaptionDictionary('銀行');
+  expect(yinhang?.examples?.some((ex) => ex.source === 'tatoeba')).toBe(true);
+  expect(yinhang?.synonyms).toBeUndefined();
+
+  // 潛力 (Traditional) & 潜力 (Simplified) have COW synonyms in matching script, but NO examples
+  const qianliTrad = await lookupDictionaryDetails('潛力');
+  expect(qianliTrad.entry?.examples).toBeUndefined();
+  expect(qianliTrad.entry?.synonyms?.length).toBeGreaterThan(0);
+  const tradSynWords = qianliTrad.entry?.synonyms?.flatMap((g) => g.words.map((w) => w.word)) ?? [];
+  expect(tradSynWords).toContain('潛能');
+
+  const qianliSimp = await lookupDictionaryDetails('潜力');
+  const simpSynWords = qianliSimp.entry?.synonyms?.flatMap((g) => g.words.map((w) => w.word)) ?? [];
+  expect(simpSynWords).toContain('潜能');
+
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

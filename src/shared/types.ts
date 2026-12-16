@@ -6,6 +6,11 @@ export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
 export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
+
+export interface ReadingAnnotationToken {
+  text: string;
+  reading?: string;
+}
 export type SpeechLang = 'zh-TW' | 'zh-CN';
 export type SpeechLanguage = SpeechLang;
 
@@ -183,6 +188,7 @@ export interface ExtensionSettings {
   pageTranslationCacheEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
+  vocabCaptureSourceUrl: boolean;
 }
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
@@ -240,8 +246,42 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   webLearningEnabled: true,
   pageTranslationCacheEnabled: false,
   siteReadingModes: {},
-  siteBlacklist: []
+  siteBlacklist: [],
+  vocabCaptureSourceUrl: false
 };
+
+export interface VocabularyItem {
+  id: string;
+  dedupKey: string;
+  word: string;
+  traditional: string;
+  simplified: string;
+  pinyin: string;
+  hanViet: string;
+  meaning: string;
+  contextSentence: string;
+  sourceUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SaveVocabularyInput {
+  word: string;
+  traditional?: string;
+  simplified?: string;
+  pinyin?: string;
+  hanViet?: string;
+  meaning?: string;
+  contextSentence?: string;
+  sourceUrl?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface VocabularyImportError {
+  row: number;
+  message: string;
+}
 
 export interface ActiveSiteState {
   hostname: string | null;
@@ -518,4 +558,47 @@ export type RuntimeMessage =
     }
   | {
       type: 'CLEAR_PAGE_TRANSLATION_CACHE';
+    }
+  | {
+      type: 'ANNOTATE_READING_TEXT';
+      texts: string[];
+      mode: Exclude<ReadingMode, 'off'>;
+    }
+  | {
+      type: 'VOCABULARY_LIST';
+      query?: string;
+    }
+  | {
+      type: 'VOCABULARY_SAVE';
+      item: SaveVocabularyInput;
+    }
+  | {
+      type: 'VOCABULARY_CHECK';
+      word: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_REMOVE';
+      id?: string;
+      dedupKey?: string;
+      word?: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_EXPORT';
+      format: 'json' | 'csv';
+    }
+  | {
+      type: 'VOCABULARY_IMPORT';
+      format: 'json' | 'csv';
+      content: string;
+    }
+  | {
+      type: 'VOCABULARY_UPDATED';
     };

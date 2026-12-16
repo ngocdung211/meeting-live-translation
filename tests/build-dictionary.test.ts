@@ -234,3 +234,177 @@ it('merges CVDICT, CC-CEDICT, Wiktionary, and Unihan into NFC-normalized determi
     'how? (canonical)'
   ]);
 });
+
+it('ingests capped Tatoeba cmn-vie examples and filtered Chinese Open Wordnet synonyms into deterministic v3 JSON', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dict-build-v3-'));
+  tempDirs.push(dir);
+
+  const cedictPath = path.join(dir, 'cedict.gz');
+  const wiktPath = path.join(dir, 'viwiktionary.gz');
+  const cvdictPath = path.join(dir, 'CVDICT.u8');
+  const unihanPath = path.join(dir, 'Unihan.zip');
+  const cmnTsv = path.join(dir, 'cmn_sentences.tsv');
+  const vieTsv = path.join(dir, 'vie_sentences.tsv');
+  const linksTsv = path.join(dir, 'cmn-vie_links.tsv');
+  const cowXml = path.join(dir, 'cow-1.1.xml');
+  const outA = path.join(dir, 'out-v3-a.json.gz');
+  const outB = path.join(dir, 'out-v3-b.json.gz');
+
+  fs.writeFileSync(
+    cedictPath,
+    zlib.gzipSync(
+      [
+        '潛力 潜力 [qian2 li4] /potential; latent capacity/',
+        '潛能 潜能 [qian2 neng2] /latent capability; potential/',
+        '能力 能力 [neng2 li4] /capability; ability/',
+        '學習 学习 [xue2 xi2] /to learn; to study/',
+        '發 发 [fa1] /to send out; to emit/',
+        '髮 发 [fa4] /hair/',
+        '銀行 银行 [yin2 hang2] /bank/',
+        '行 行 [xing2] /to walk; to go/'
+      ].join('\n')
+    )
+  );
+  fs.writeFileSync(wiktPath, zlib.gzipSync(''));
+  fs.writeFileSync(
+    cvdictPath,
+    [
+      '潛力 潜力 [qian2 li4] /tiềm năng/',
+      '學習 学习 [xue2 xi2] /học tập/',
+      '銀行 银行 [yin2 hang2] /ngân hàng/'
+    ].join('\n')
+  );
+  fs.writeFileSync(
+    unihanPath,
+    createStoredZip({
+      'Unihan_Readings.txt': 'U+6F5B\tkMandarin\tqián\nU+6F5B\tkVietnamese\ttiềm'
+    })
+  );
+
+  // NFD Vietnamese in Tatoeba should normalize to NFC; 3 examples for 學習 should cap to 2
+  const nfdHoc = 'ho\u0323c'; // học in NFD
+  fs.writeFileSync(
+    cmnTsv,
+    [
+      '10\tcmn\t我每天學習。',
+      '11\tcmn\t大家一起学习中文。',
+      '12\tcmn\t学习很有趣，我喜欢学习。',
+      '13\tcmn\t我去银行。',
+      '14\tcmn\t這個詞不在詞典裡。'
+    ].join('\n')
+  );
+  fs.writeFileSync(
+    vieTsv,
+    [
+      `20\tvie\tTôi ${nfdHoc} mỗi ngày.`,
+      `21\tvie\tMọi người cùng ${nfdHoc} tiếng Trung.`,
+      `22\tvie\t${nfdHoc} rất thú vị.`,
+      '23\tvie\tTôi đi ngân hàng.',
+      '24\tvie\tKhông có trong từ điển.'
+    ].join('\n')
+  );
+  fs.writeFileSync(
+    linksTsv,
+    ['10\t20', '11\t21', '12\t22', '13\t23', '14\t24'].join('\n')
+  );
+
+  fs.writeFileSync(
+    cowXml,
+    `<?xml version="1.0" encoding="UTF-8"?>
+<LexicalResource>
+  <Lexicon id="cow" language="cmn-Hans" version="1.1">
+    <LexicalEntry id="w1">
+      <Lemma writtenForm="潜力" partOfSpeech="n"><Pronunciation>qian2 li4</Pronunciation></Lemma>
+      <Sense id="s1" synset="cow-1-n" />
+    </LexicalEntry>
+    <LexicalEntry id="w2">
+      <Lemma writtenForm="潜能" partOfSpeech="n"><Pronunciation>qian2 neng2</Pronunciation></Lemma>
+      <Sense id="s2" synset="cow-1-n" />
+    </LexicalEntry>
+    <LexicalEntry id="w3">
+      <Lemma writtenForm="不在词典" partOfSpeech="n"><Pronunciation>bu4 zai4</Pronunciation></Lemma>
+      <Sense id="s3" synset="cow-1-n" />
+    </LexicalEntry>
+    <LexicalEntry id="w4">
+      <Lemma writtenForm="能力" partOfSpeech="n"><Pronunciation>neng2 li4</Pronunciation></Lemma>
+      <Sense id="s4" synset="cow-1-n" confidenceScore="0.5" />
+    </LexicalEntry>
+    <LexicalEntry id="w5">
+      <Lemma writtenForm="发" partOfSpeech="v"><Pronunciation>fa1</Pronunciation></Lemma>
+      <Sense id="s5" synset="cow-2-v" />
+    </LexicalEntry>
+    <LexicalEntry id="w6">
+      <Lemma writtenForm="学习" partOfSpeech="v"><Pronunciation>xue2 xi2</Pronunciation></Lemma>
+      <Sense id="s6" synset="cow-2-v" />
+    </LexicalEntry>
+    <LexicalEntry id="w7">
+      <Lemma writtenForm="银行" partOfSpeech="n"><Pronunciation>yin2 hang2</Pronunciation></Lemma>
+      <Sense id="s7" synset="cow-singleton-n" />
+    </LexicalEntry>
+    <Synset id="cow-1-n" partOfSpeech="n">
+      <Definition>潜在的能力</Definition>
+    </Synset>
+    <Synset id="cow-2-v" partOfSpeech="v" />
+    <Synset id="cow-singleton-n" partOfSpeech="n" />
+  </Lexicon>
+</LexicalResource>`
+  );
+
+  const args = [
+    'scripts/build-dictionary.py',
+    cedictPath,
+    wiktPath,
+    cvdictPath,
+    unihanPath,
+    outA,
+    '--tatoeba-cmn',
+    cmnTsv,
+    '--tatoeba-vie',
+    vieTsv,
+    '--tatoeba-links',
+    linksTsv,
+    '--cow',
+    cowXml,
+    '--max-examples',
+    '2'
+  ];
+  execFileSync('python3', args, { encoding: 'utf8' });
+  execFileSync(
+    'python3',
+    args.map((a) => (a === outA ? outB : a)),
+    { encoding: 'utf8' }
+  );
+
+  const bytesA = fs.readFileSync(outA);
+  const bytesB = fs.readFileSync(outB);
+  expect(createHash('sha256').update(bytesA).digest('hex')).toBe(
+    createHash('sha256').update(bytesB).digest('hex')
+  );
+
+  const parsed = JSON.parse(zlib.gunzipSync(bytesA).toString('utf8'));
+  expect(parsed.v).toBe(3);
+
+  const rowIdxByTrad = new Map<string, number>();
+  parsed.entries.forEach((row: unknown[], idx: number) => {
+    rowIdxByTrad.set(row[0] as string, idx);
+  });
+
+  // 學習 capped at 2 examples (shortest first) and NFC normalized; 行 does NOT falsely match inside 銀行
+  const xuexiRefs: number[] = parsed.exampleRefs[String(rowIdxByTrad.get('學習'))];
+  expect(xuexiRefs).toHaveLength(2);
+  expect(xuexiRefs.map((i) => parsed.examples[i])).toEqual([
+    ['我每天學習。', 'Tôi học mỗi ngày.'],
+    ['大家一起学习中文。', 'Mọi người cùng học tiếng Trung.']
+  ]);
+  expect(parsed.exampleRefs[String(rowIdxByTrad.get('行'))]).toBeUndefined();
+  const yinhangRefs: number[] = parsed.exampleRefs[String(rowIdxByTrad.get('銀行'))];
+  expect(yinhangRefs.map((i) => parsed.examples[i])).toEqual([
+    ['我去银行。', 'Tôi đi ngân hàng.']
+  ]);
+
+  // COW synsets: filtered to dictionary headwords, low-confidence excluded, singleton synset excluded, fa1 attached to 發 not 髮
+  expect(parsed.synsets).toEqual([
+    ['cow-1-n', 'n', [rowIdxByTrad.get('潛力'), rowIdxByTrad.get('潛能')], '潜在的能力'],
+    ['cow-2-v', 'v', [rowIdxByTrad.get('學習'), rowIdxByTrad.get('發')]]
+  ]);
+});

@@ -3,6 +3,7 @@ export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
+export type SpeechLang = 'zh-TW' | 'zh-CN';
 
 export interface LanguageOption {
   code: string;
@@ -97,6 +98,9 @@ export interface ExtensionSettings {
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
   wordLookupMode: WordLookupMode;
+  speechLang?: SpeechLang;
+  speechVoiceURI?: string;
+  speechRate?: number;
   pinyinPosition: PinyinPosition;
   wordSpacing: boolean;
   wordGapPx: number; // Customizable inter-word spacing in pixels (0..28px)
@@ -150,6 +154,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showSentenceTranslation: true,
   showInlineGloss: true,
   wordLookupMode: 'click',
+  speechLang: 'zh-TW',
+  speechVoiceURI: '',
+  speechRate: 1.0,
   pinyinPosition: 'above',
   wordSpacing: true,
   wordGapPx: 11,
@@ -222,6 +229,13 @@ export interface PendingNotebookLMPayload {
   createdAt: number;
 }
 
+export interface PendingDictionaryDetails {
+  word: string;
+  pinyin?: string;
+  contextSentence?: string;
+  createdAt: number;
+}
+
 export type RuntimeMessage =
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
@@ -252,6 +266,16 @@ export type RuntimeMessage =
     }
   | {
       type: 'OPEN_SIDE_PANEL';
+    }
+  | {
+      type: 'OPEN_DICTIONARY_DETAILS';
+      word: string;
+      pinyin?: string;
+      contextSentence?: string;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_REQUESTED';
+      details: PendingDictionaryDetails;
     }
   | {
       type: 'GENERATE_SUMMARY';

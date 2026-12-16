@@ -2,6 +2,7 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   MeetingSession,
+  PendingDictionaryDetails,
   PendingNotebookLMPayload,
   SavedVocabItem,
   TranslationEngineMode
@@ -14,6 +15,7 @@ const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -395,4 +397,25 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
     return null;
   }
   return payload;
+}
+
+export async function setPendingDictionaryDetails(
+  details: PendingDictionaryDetails | null
+): Promise<void> {
+  if (!details) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
+    return;
+  }
+  await kvSet({ [DICTIONARY_DETAILS_KEY]: details });
+}
+
+export async function getPendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const data = await kvGet(DICTIONARY_DETAILS_KEY);
+  const details = data[DICTIONARY_DETAILS_KEY] as PendingDictionaryDetails | undefined;
+  if (!details) return null;
+  if (Date.now() - details.createdAt > 15 * 60 * 1000) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
+    return null;
+  }
+  return details;
 }

@@ -17,6 +17,7 @@ import {
   removeArchivedSession,
   renameStoredSession,
   saveStoredSession,
+  setPendingDictionaryDetails,
   setPendingNotebookLMPayload
 } from '../shared/storage';
 import {
@@ -24,6 +25,7 @@ import {
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
+  PendingDictionaryDetails,
   PendingNotebookLMPayload,
   RuntimeMessage,
   TranscriptSegment,
@@ -428,6 +430,28 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
             await chrome.sidePanel.open({ tabId: activeTab.id });
           }
         }
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'OPEN_DICTIONARY_DETAILS': {
+        const details: PendingDictionaryDetails = {
+          word: (message.word || '').trim(),
+          ...(message.pinyin ? { pinyin: message.pinyin } : {}),
+          ...(message.contextSentence ? { contextSentence: message.contextSentence } : {}),
+          createdAt: Date.now()
+        };
+        await setPendingDictionaryDetails(details);
+        const tabId = sender.tab?.id;
+        if (tabId) {
+          await chrome.sidePanel.open({ tabId }).catch(() => {});
+        } else {
+          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+          if (activeTab?.id) {
+            await chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {});
+          }
+        }
+        await chrome.runtime.sendMessage({ type: 'DICTIONARY_DETAILS_REQUESTED', details }).catch(() => {});
         sendResponse({ ok: true });
         break;
       }

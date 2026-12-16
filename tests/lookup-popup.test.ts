@@ -1,0 +1,635 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CaptionLookup, markLookupToken } from '../src/shared/caption-lookup';
+import { FloatingSubtitleOverlay } from '../src/content-meet/floating-overlay';
+import { DEFAULT_SETTINGS, type ExtensionSettings, type RuntimeMessage, type TranscriptSegment } from '../src/shared/types';
+import type { DictionaryEntry } from '../src/shared/dictionary-types';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  window.localStorage?.clear();
+  document.body.replaceChildren();
+  document.getElementById('mbt-overlay-host')?.remove();
+  Reflect.deleteProperty(window, 'speechSynthesis');
+});
+
+describe('Open Details in Side Panel contract', () => {
+  it('stores pending dictionary details, opens side panel, and notifies open panels on OPEN_DICTIONARY_DETAILS', async () => {
+    const storage: Record<string, unknown> = {};
+    const runtimeMessages: RuntimeMessage[] = [];
+    const openSidePanel = vi.fn(async () => {});
+    let listener!: (
+      message: RuntimeMessage,
+      sender: chrome.runtime.MessageSender,
+      reply: (result: unknown) => void
+    ) => void;
+
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) =>
+            Object.fromEntries([keys].flat().map((k) => [k, structuredClone(storage[k])])),
+          set: async (fields: Record<string, unknown>) => {
+            Object.assign(storage, structuredClone(fields));
+          },
+          remove: async (key: string) => {
+            delete storage[key];
+          }
+        },
+        onChanged: { addListener: () => {} }
+      },
+      sidePanel: {
+        setPanelBehavior: async () => {},
+        open: openSidePanel
+      },
+      tabs: { query: async () => [{ id: 77 }] },
+      runtime: {
+        onMessage: {
+          addListener: (fn: typeof listener) => {
+            listener = fn;
+          }
+        },
+        sendMessage: async (msg: RuntimeMessage) => {
+          runtimeMessages.push(msg);
+        }
+      }
+    });
+
+    await import('../src/background/index');
+    const response = await new Promise((resolve) =>
+      listener(
+        {
+          type: 'OPEN_DICTIONARY_DETAILS',
+          word: '潛力',
+          pinyin: 'qián lì',
+          contextSentence: '這是一個有潛力的市場。'
+        },
+        { tab: { id: 42 } as chrome.tabs.Tab },
+        resolve
+      )
+    );
+
+    expect(response).toEqual({ ok: true });
+    expect(openSidePanel).toHaveBeenCalledWith({ tabId: 42 });
+    expect(runtimeMessages).toContainEqual(
+      expect.objectContaining({
+        type: 'DICTIONARY_DETAILS_REQUESTED',
+        details: expect.objectContaining({
+          word: '潛力',
+          pinyin: 'qián lì',
+          contextSentence: '這是一個有潛力的市場。'
+        })
+      })
+    );
+
+    const { getPendingDictionaryDetails, setPendingDictionaryDetails } = await import('../src/shared/storage');
+    const pending = await getPendingDictionaryDetails();
+    expect(pending).toMatchObject({
+      word: '潛力',
+      pinyin: 'qián lì',
+      contextSentence: '這是一個有潛力的市場。'
+    });
+
+    await setPendingDictionaryDetails(null);
+    expect(await getPendingDictionaryDetails()).toBeNull();
+  });
+});
+
+describe('renderDictionaryEntry upgrades', () => {
+  it('displays both Traditional and Simplified variants and curated Hán Việt reading separately from meanings', async () => {
+    const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+    const panel = document.createElement('div');
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        readings: [
+          {
+            pinyin: 'qián lì',
+            source: 'cvdict',
+            senses: [{ meaning: 'tiềm năng; năng lực tiềm ẩn' }]
+          }
+        ],
+        hanViet: {
+          reading: 'tiềm lực',
+          source: 'curated',
+          label: 'Hán Việt',
+          isTranslation: false,
+          complete: true,
+          perChar: [
+            { character: '潛', readings: ['tiềm'], selected: 'tiềm' },
+            { character: '力', readings: ['lực'], selected: 'lực' }
+          ]
+        }
+      },
+      { before: '', after: '', pinyin: '' },
+      false,
+      vi.fn(async () => [])
+    );
+
+    const variants = panel.querySelector('.mbt-lookup-variants');
+    expect(variants?.textContent).toContain('Phồn thể');
+    expect(variants?.textContent).toContain('潛力');
+    expect(variants?.textContent).toContain('Giản thể');
+    expect(variants?.textContent).toContain('潜力');
+
+    const hv = panel.querySelector('.mbt-lookup-hanviet');
+    expect(hv?.textContent).toContain('Hán Việt');
+    expect(hv?.textContent).toContain('tiềm lực');
+    expect(hv?.textContent).not.toContain('ghép theo chữ');
+  });
+
+  it('explicitly labels character-derived Hán Việt and distinguishes it from Vietnamese translation', async () => {
+    const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+    const panel = document.createElement('div');
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '行走',
+        traditional: '行走',
+        simplified: '行走',
+        readings: [
+          {
+            pinyin: 'xíng zǒu',
+            source: 'cvdict',
+            senses: [{ meaning: 'đi lại, bước đi' }]
+          }
+        ],
+        hanViet: {
+          reading: 'hành tẩu',
+          source: 'character-derived',
+          label: 'Hán Việt (ghép theo chữ)',
+          isTranslation: false,
+          complete: true,
+          perChar: [
+            { character: '行', readings: ['hành'], selected: 'hành' },
+            { character: '走', readings: ['tẩu'], selected: 'tẩu' }
+          ]
+        }
+      },
+      { before: '', after: '', pinyin: '' },
+      true,
+      vi.fn(async () => [])
+    );
+
+    const hv = panel.querySelector('.mbt-lookup-hanviet');
+    expect(hv?.textContent).toContain('character-derived');
+    expect(hv?.textContent).toContain('hành tẩu');
+    expect(hv?.textContent).toMatch(/not a translation/i);
+    expect(panel.querySelector('.mbt-lookup-variants')?.textContent).toContain('行走');
+  });
+});
+
+function createLookupFixture(options?: {
+  settings?: Partial<ExtensionSettings>;
+  entry?: DictionaryEntry;
+  callbacks?: Record<string, unknown>;
+}) {
+  const list = document.createElement('div');
+  document.body.append(list);
+  const words = [
+    { word: '我們', pinyin: 'wǒ men' },
+    { word: '潛力', pinyin: 'qián lì' },
+    { word: '很大', pinyin: 'hěn dà' }
+  ];
+  const mode = options?.settings?.wordLookupMode ?? 'click';
+  const tokens = words.map(({ word, pinyin }) => {
+    const span = document.createElement('span');
+    markLookupToken(span, word, pinyin, mode);
+    span.textContent = word;
+    list.append(span);
+    return span;
+  });
+
+  const entry: DictionaryEntry = options?.entry ?? {
+    word: '潛力',
+    traditional: '潛力',
+    simplified: '潜力',
+    readings: [
+      {
+        pinyin: 'qián lì',
+        source: 'cvdict',
+        senses: [
+          { meaning: 'tiềm năng; năng lực tiềm ẩn' },
+          { meaning: 'sức mạnh chưa khai thác' },
+          { meaning: 'khả năng phát triển' }
+        ]
+      }
+    ],
+    hanViet: {
+      reading: 'tiềm lực',
+      source: 'curated',
+      label: 'Hán Việt',
+      isTranslation: false,
+      complete: true,
+      perChar: [
+        { character: '潛', readings: ['tiềm'], selected: 'tiềm' },
+        { character: '力', readings: ['lực'], selected: 'lực' }
+      ]
+    }
+  };
+
+  const lookup = vi.fn(async () => entry);
+  const controller = new CaptionLookup(
+    list,
+    document.body,
+    () => ({ ...DEFAULT_SETTINGS, ...options?.settings }),
+    lookup,
+    undefined,
+    options?.callbacks as never
+  );
+
+  return { list, tokens, lookup, controller, entry };
+}
+
+const flush = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+describe('Shared LookupPopup controls and interactions', () => {
+  it('renders variants, tone-marked Pinyin, Hán Việt, expandable senses, speaker, bookmark, pin, and Open Details buttons', async () => {
+    createLookupFixture();
+    const token = document.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!;
+    token.click();
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.querySelector('strong')?.textContent).toBe('潛力');
+    expect(popup.querySelector('.mbt-lookup-pinyin')?.textContent).toContain('qián lì');
+    expect(popup.querySelector('.mbt-lookup-variants')?.textContent).toContain('潜力');
+    expect(popup.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('tiềm lực');
+    expect(popup.querySelector('details summary')?.textContent).toBe('Xem thêm nghĩa');
+
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-speak')).not.toBeNull();
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')).not.toBeNull();
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-pin')?.getAttribute('aria-pressed')).toBe('false');
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-close')).not.toBeNull();
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')?.textContent).toContain('Side Panel');
+  });
+
+  it('dismisses unpinned popup on Escape or outside click, but keeps pinned popup open until unpinned or closed', async () => {
+    vi.useFakeTimers();
+    const { tokens } = createLookupFixture({ settings: { wordLookupMode: 'hover' } });
+
+    // Hover opens unpinned popup
+    tokens[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(320);
+    await flush();
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+
+    // Outside click closes unpinned popup
+    document.body.click();
+    expect(popup.hidden).toBe(true);
+
+    // Re-open via hover, enter popup, pin it, leave popup, press Escape & click outside -> stays open
+    tokens[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(320);
+    await flush();
+    expect(popup.hidden).toBe(false);
+
+    const pinBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-pin')!;
+    pinBtn.click();
+    expect(pinBtn.getAttribute('aria-pressed')).toBe('true');
+
+    tokens[1].dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(popup.hidden).toBe(false);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(popup.hidden).toBe(false);
+
+    document.body.click();
+    expect(popup.hidden).toBe(false);
+
+    // Unpinning restores Escape dismissal
+    pinBtn.click();
+    expect(pinBtn.getAttribute('aria-pressed')).toBe('false');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(popup.hidden).toBe(true);
+  });
+
+  it('plays speech via speaker button and shows a non-blocking warning when voice is unavailable', async () => {
+    const speakMock = vi.fn();
+    const cancelMock = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      voice: unknown = null;
+      onerror: unknown = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => [{ name: 'Samantha', lang: 'en-US', voiceURI: 'en-us' }],
+        cancel: cancelMock,
+        speak: speakMock
+      }
+    });
+
+    createLookupFixture({ settings: { uiLocale: 'en', speechLang: 'zh-TW', speechRate: 1.25 } });
+    document.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    popup.querySelector<HTMLButtonElement>('.mbt-lookup-speak')!.click();
+
+    expect(cancelMock).toHaveBeenCalled();
+    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock.mock.calls[0][0]).toMatchObject({ text: '潛力', lang: 'zh-TW', rate: 1.25 });
+    const notice = popup.querySelector<HTMLElement>('.mbt-lookup-notice')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toMatch(/zh-TW/i);
+    expect(popup.hidden).toBe(false);
+  });
+
+  it('invokes bookmark and Open Details callbacks, and falls back to OPEN_DICTIONARY_DETAILS message and placeholder notice', async () => {
+    const onBookmark = vi.fn(async () => true);
+    const onOpenDetails = vi.fn();
+    const { list } = createLookupFixture({
+      callbacks: { onBookmark, onOpenDetails }
+    });
+    list.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
+    await flush();
+
+    const popup = list.parentElement!.querySelector<HTMLElement>('.mbt-lookup')!;
+    const bookmarkBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!;
+    bookmarkBtn.click();
+    await flush();
+    expect(onBookmark).toHaveBeenCalledWith(
+      expect.objectContaining({
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        pinyin: 'qián lì',
+        hanViet: 'tiềm lực',
+        meaning: 'tiềm năng; năng lực tiềm ẩn'
+      })
+    );
+    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('true');
+
+    popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
+    expect(onOpenDetails).toHaveBeenCalledWith(
+      expect.objectContaining({
+        word: '潛力',
+        pinyin: 'qián lì'
+      })
+    );
+
+    // Without callbacks: sends OPEN_DICTIONARY_DETAILS and shows non-blocking bookmark placeholder
+    document.body.replaceChildren();
+    const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
+      if (msg.type === 'LOOKUP_WORD') {
+        return {
+          ok: true,
+          word: '潛力',
+          traditional: '潛力',
+          simplified: '潜力',
+          readings: [{ pinyin: 'qián lì', source: 'cvdict', senses: [{ meaning: 'tiềm năng' }] }]
+        };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+    const list2 = document.createElement('div');
+    document.body.append(list2);
+    const span2 = document.createElement('span');
+    markLookupToken(span2, '潛力', 'qián lì', 'click');
+    span2.textContent = '潛力';
+    list2.append(span2);
+    new CaptionLookup(list2, document.body, () => DEFAULT_SETTINGS);
+
+    span2.click();
+    await flush();
+    const popup2 = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    popup2.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!.click();
+    expect(popup2.querySelector<HTMLElement>('.mbt-lookup-notice')?.hidden).toBe(false);
+
+    popup2.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'OPEN_DICTIONARY_DETAILS',
+        word: '潛力',
+        pinyin: 'qián lì'
+      })
+    );
+  });
+
+  it('clamps popup position within viewport near edges, inside scrolled containers, and under visualViewport zoom', async () => {
+    const { list, tokens } = createLookupFixture();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 400 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 300 });
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        offsetLeft: 20,
+        offsetTop: 10,
+        width: 360,
+        height: 260,
+        scale: 1.5,
+        addEventListener: () => {},
+        removeEventListener: () => {}
+      }
+    });
+
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300, x: 0, y: 0, toJSON: () => ({})
+    });
+    vi.spyOn(tokens[1], 'getBoundingClientRect').mockReturnValue({
+      left: 350, top: 245, right: 390, bottom: 265, width: 40, height: 20, x: 350, y: 245, toJSON: () => ({})
+    });
+
+    tokens[1].click();
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    Object.defineProperty(popup, 'offsetWidth', { configurable: true, value: 240 });
+    Object.defineProperty(popup, 'offsetHeight', { configurable: true, value: 140 });
+    // Trigger reposition on scroll from an ancestor scrolled container
+    list.dispatchEvent(new Event('scroll', { bubbles: false }));
+
+    const left = parseFloat(popup.style.left);
+    const top = parseFloat(popup.style.top);
+    // Clamped inside visualViewport [offsetLeft+8 .. offsetLeft+width-240-8] = [28 .. 132]
+    expect(left).toBeGreaterThanOrEqual(28);
+    expect(left).toBeLessThanOrEqual(132);
+    // Placed above anchor (245 - 8 - 140 = 97) since bottom exceeds viewport
+    expect(top).toBeGreaterThanOrEqual(18);
+    expect(top + 140).toBeLessThanOrEqual(262);
+  });
+
+  it('ignores stale async responses if popup closes before lookup resolves', async () => {
+    const list = document.createElement('div');
+    document.body.append(list);
+    const span = document.createElement('span');
+    markLookupToken(span, '潛力', 'qián lì', 'click');
+    span.textContent = '潛力';
+    list.append(span);
+
+    let resolveLookup!: (entry: DictionaryEntry) => void;
+    const lookup = vi.fn(
+      () =>
+        new Promise<DictionaryEntry>((resolve) => {
+          resolveLookup = resolve;
+        })
+    );
+    const controller = new CaptionLookup(list, document.body, () => DEFAULT_SETTINGS, lookup);
+
+    span.click();
+    controller.close();
+    resolveLookup({
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      readings: [{ pinyin: 'qián lì', source: 'cvdict', senses: [{ meaning: 'stale meaning' }] }]
+    });
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(true);
+    expect(popup.textContent).not.toContain('stale meaning');
+  });
+
+  it('keeps unpinned hover popup open while pointer is inside popup and closes after pointer leaves', async () => {
+    vi.useFakeTimers();
+    const { tokens } = createLookupFixture({ settings: { wordLookupMode: 'hover' } });
+
+    tokens[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(320);
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+
+    tokens[1].dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    popup.dispatchEvent(new MouseEvent('mouseenter'));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(popup.hidden).toBe(false);
+
+    popup.dispatchEvent(new MouseEvent('mouseleave'));
+    await vi.advanceTimersByTimeAsync(260);
+    expect(popup.hidden).toBe(true);
+  });
+
+  it('speaks simplified form with zh-CN settings when configured', async () => {
+    const speakMock = vi.fn();
+    const cnVoice = { name: 'Tingting', lang: 'zh-CN', voiceURI: 'cn-tingting' };
+    class MockUtterance {
+      text: string;
+      lang = '';
+      rate = 1;
+      voice: unknown = null;
+      onerror: unknown = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    vi.stubGlobal('SpeechSynthesisUtterance', MockUtterance);
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        getVoices: () => [cnVoice],
+        cancel: vi.fn(),
+        speak: speakMock
+      }
+    });
+
+    createLookupFixture({
+      settings: { speechLang: 'zh-CN', speechVoiceURI: 'cn-tingting', speechRate: 0.9 }
+    });
+    document.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
+    await flush();
+
+    const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
+    popup.querySelector<HTMLButtonElement>('.mbt-lookup-speak')!.click();
+
+    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock.mock.calls[0][0]).toMatchObject({
+      text: '潜力',
+      lang: 'zh-CN',
+      rate: 0.9,
+      voice: cnVoice
+    });
+    expect(popup.querySelector<HTMLElement>('.mbt-lookup-notice')?.hidden).toBe(true);
+  });
+
+  it('renders upgraded LookupPopup in Meet/YouTube Shadow DOM without breaking live updates or keyboard accessibility', async () => {
+    const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
+      if (msg.type === 'LOOKUP_WORD_GLOSSES') {
+        return { ok: true, glosses: { '潛力|qián lì': 'tiềm năng' } };
+      }
+      if (msg.type === 'LOOKUP_WORD') {
+        return {
+          ok: true,
+          word: '潛力',
+          traditional: '潛力',
+          simplified: '潜力',
+          readings: [{ pinyin: 'qián lì', source: 'cvdict', senses: [{ meaning: 'tiềm năng' }] }],
+          hanViet: {
+            reading: 'tiềm lực',
+            source: 'curated',
+            label: 'Hán Việt',
+            isTranslation: false,
+            complete: true,
+            perChar: []
+          }
+        };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    const overlay = new FloatingSubtitleOverlay(DEFAULT_SETTINGS);
+    const liveSeg: TranscriptSegment = {
+      id: 'seg-1',
+      meetingCode: 'yt-abcdef12',
+      speaker: 'Host',
+      sourceText: '很有潛力',
+      translatedText: '',
+      timestamp: 1,
+      status: 'pending',
+      isFinal: false
+    };
+    overlay.setSegments([liveSeg]);
+    await flush();
+
+    const root = document.getElementById('mbt-overlay-host')!.shadowRoot!;
+    const token = root.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!;
+    token.focus();
+    token.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+
+    const popup = root.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('tiềm lực');
+    expect(popup.querySelector('.mbt-lookup-speak')).not.toBeNull();
+    expect(popup.querySelector('.mbt-lookup-bookmark')).not.toBeNull();
+    expect(popup.querySelector('.mbt-lookup-pin')).not.toBeNull();
+    expect(popup.querySelector('.mbt-lookup-details')).not.toBeNull();
+
+    // Live caption translation update keeps popup open
+    overlay.upsertSegment({ ...liveSeg, translatedText: 'Rất có tiềm năng', status: 'done', isFinal: true });
+    await flush();
+    expect(popup.hidden).toBe(false);
+
+    // Escape closes unpinned popup and restores focus to the caption token
+    popup.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(popup.hidden).toBe(true);
+    expect(root.activeElement).toBe(token);
+  });
+});
+
+

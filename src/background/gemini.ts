@@ -4,7 +4,7 @@ import {
   validatePageTranslationText,
   type PageTranslationResult
 } from '../shared/page-translation';
-import { saveSettings } from '../shared/storage';
+import { GEMINI_MODELS } from '../shared/types';
 import {
   ExtensionSettings,
   getLanguagePromptName,
@@ -20,7 +20,7 @@ export interface TranslationResult {
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const modelsWithoutThinkingConfig = new Set<string>();
 const modelsWithoutSystemInstruction = new Set<string>();
-const resolvedFallbackModels = new Map<string, string>();
+
 
 const MODEL_COOLDOWN_MS = 45_000;
 const AI_TIMEOUT_MS = 12_000;
@@ -73,82 +73,6 @@ function getRetryAfterMs(retryAfter: string | null, errorBody: string): number {
   // Google can send google.rpc.RetryInfo in the body without a Retry-After header.
   const detail = errorBody.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/)?.[1];
   return Math.max(seconds, dateDelay, detail ? Number(detail) * 1000 : 0);
-}
-
-/**
- * Queries the user's API key for all active text-generation Gemini AND Gemma models.
- */
-export async function fetchAvailableGeminiModels(apiKey: string): Promise<string[]> {
-  const res = await fetchWithTimeout(
-    `${GEMINI_BASE_URL}?pageSize=100`,
-    { headers: { 'x-goog-api-key': apiKey.trim() } },
-    AI_TIMEOUT_MS
-  );
-  if (!res.ok) return [];
-  const data = await res.json().catch(() => null);
-  if (!Array.isArray(data?.models)) return [];
-
-  const excludedKeywords = ['embedding', 'imagen', 'veo', 'aqa', 'tts', 'audio', 'vision', 'bisheng'];
-  const names: string[] = [];
-
-  for (const m of data.models) {
-    const rawName = typeof m?.name === 'string' ? m.name.replace(/^models\//, '') : '';
-    const methods: string[] = Array.isArray(m?.supportedGenerationMethods)
-      ? m.supportedGenerationMethods
-      : [];
-    if (!rawName.startsWith('gemini-') && !rawName.startsWith('gemma-')) continue;
-    if (!methods.includes('generateContent')) continue;
-    if (excludedKeywords.some((kw) => rawName.toLowerCase().includes(kw))) continue;
-    names.push(rawName);
-  }
-
-  // Sort Gemma 4 & newest Gemini 3.x models to the top
-  names.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  return Array.from(new Set(names));
-}
-
-function pickBestReplacementModel(
-  requestedModel: string,
-  errBody: string,
-  available: string[]
-): string | null {
-  const suggestedMatch = errBody.match(/use\s+models\/((?:gemini|gemma)-[a-z0-9.-]+)/i);
-  if (suggestedMatch?.[1]) {
-    return suggestedMatch[1];
-  }
-
-  if (available.length === 0) return null;
-
-  const reqLower = requestedModel.toLowerCase();
-
-  // Match closest variant on the account (e.g. gemma-4-31b-it <-> gemma-4-31b, gemini-3.1-flash-lite <-> gemini-3.1-flash-lite-preview)
-  if (reqLower.startsWith('gemma-4')) {
-    const g4 = available.find((m) => m.startsWith('gemma-4') && m.includes('31b')) ||
-               available.find((m) => m.startsWith('gemma-4'));
-    if (g4) return g4;
-  }
-  if (reqLower.startsWith('gemma')) {
-    const anyGemma = available.find((m) => m.startsWith('gemma-'));
-    if (anyGemma) return anyGemma;
-  }
-  if (reqLower.includes('3.1') && reqLower.includes('lite')) {
-    const f31 = available.find((m) => m.includes('3.1') && m.includes('lite'));
-    if (f31) return f31;
-  }
-
-  const wantsPro = reqLower.includes('pro');
-  const wantsLite = reqLower.includes('lite');
-
-  if (wantsLite) {
-    const lite = available.find((m) => m.includes('flash') && m.includes('lite'));
-    if (lite) return lite;
-  }
-  if (wantsPro) {
-    const pro = available.find((m) => m.includes('pro'));
-    if (pro) return pro;
-  }
-  const flash = available.find((m) => m.includes('flash') && !m.includes('lite'));
-  return flash || available[0] || null;
 }
 
 function detectSourceLangParam(text: string, preferred = 'zh-TW'): string {
@@ -326,14 +250,17 @@ interface GeminiGenerateOptions {
 
 /**
  * Calls Google Generative Language API supporting BOTH `gemma-*` and `gemini-*` models,
- * with automatic 404 model-ID resolution AND automatic 429/503 fallback to `fallbackModel`!
+ * with automatic 429/503 fallback to `fallbackModel`.
  */
 async function callGeminiGenerateContent(
   opts: GeminiGenerateOptions
 ): Promise<{ text: string; usedModel: string }> {
-  const primaryRequested = opts.model.replace(/^models\//, '').trim() || 'gemma-4-31b-it';
-  const rawSecondary = opts.fallbackModel?.replace(/^models\//, '').trim() || '';
-  const secondaryRequested = rawSecondary === 'none' ? '' : rawSecondary;
+  const primaryRequested = opts.model;
+  const secondaryRequested = opts.fallbackModel === 'none' ? '' : opts.fallbackModel ?? '';
+  if (!GEMINI_MODELS.includes(primaryRequested) ||
+      (secondaryRequested && !GEMINI_MODELS.includes(secondaryRequested))) {
+    throw new Error('Unsupported model. Choose Gemini Flash Lite or Gemma in Settings.');
+  }
 
   const key = opts.apiKey.trim();
   const candidates = [primaryRequested, secondaryRequested].filter((model, index) =>
@@ -364,7 +291,7 @@ async function executeSingleModelCall(
   requestedModel: string,
   opts: GeminiGenerateOptions
 ): Promise<{ text: string; usedModel: string }> {
-  let activeModel = resolvedFallbackModels.get(requestedModel) || requestedModel;
+  const activeModel = requestedModel;
   const { signal, cleanup } = createTimeoutController(AI_TIMEOUT_MS);
 
   try {
@@ -453,26 +380,7 @@ async function executeSingleModelCall(
     return res;
   };
 
-  let res = await sendWithModel(activeModel);
-
-  // Auto-resolve exact model name if 404 (e.g. gemma-4-31b-it vs gemma-4-31b or gemini-3.1-flash-lite-preview)
-  if (res.status === 404) {
-    const errBody = await res.text().catch(() => '');
-    const available = await fetchAvailableGeminiModels(opts.apiKey).catch(() => []);
-    const replacement = pickBestReplacementModel(activeModel, errBody, available);
-
-    if (replacement && replacement !== activeModel) {
-      resolvedFallbackModels.set(requestedModel, replacement);
-      activeModel = replacement;
-      if (available.length > 0) {
-        saveSettings({ availableModels: available }).catch(() => {});
-      }
-      res = await sendWithModel(activeModel);
-    } else {
-      throw new ModelHttpError(404, 0);
-    }
-  }
-
+  const res = await sendWithModel(activeModel);
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new ModelHttpError(res.status, getRetryAfterMs(res.headers.get('Retry-After'), errText));
@@ -656,43 +564,25 @@ export async function explainSegmentWithGemini(
   return text;
 }
 
-export async function testGeminiApiKey(
-  apiKey: string,
-  model = 'gemma-4-31b-it'
-): Promise<{
-  ok: boolean;
-  latencyMs: number;
-  sample: string;
-  usedModel: string;
-  availableModels: string[];
-}> {
-  const availableModels = await fetchAvailableGeminiModels(apiKey).catch(() => []);
-  const t0 = Date.now();
-  const { text, usedModel } = await callGeminiGenerateContent({
-    apiKey,
-    model,
-    userPrompt: 'Translate briefly into Vietnamese (output translation only): 會議現在開始。',
-    disableThinkingForSpeed: true,
-    temperature: 0.1
-  });
-
-  if (availableModels.length > 0) {
-    const merged = Array.from(
-      new Set(['gemma-4-31b-it', 'gemini-3.1-flash-lite', ...availableModels])
-    );
-    await saveSettings({
-      availableModels: merged,
-      liveModel: usedModel
-    });
+export async function testGeminiApiKey(apiKey: string, model = 'gemma-4-31b-it') {
+  if (!GEMINI_MODELS.includes(model)) {
+    throw new Error('Unsupported model. Choose Gemini Flash Lite or Gemma in Settings.');
   }
-
-  return {
-    ok: true,
-    latencyMs: Date.now() - t0,
-    sample: text,
-    usedModel,
-    availableModels
-  };
+  const start = Date.now();
+  try {
+    // A manual check targets exactly one key and model, independent of translation cooldowns.
+    await executeSingleModelCall(model, {
+      apiKey, model, userPrompt: 'Reply OK.', disableThinkingForSpeed: true, temperature: 0.1
+    });
+    return { ok: true, latencyMs: Date.now() - start, usedModel: model };
+  } catch (error) {
+    if (!(error instanceof ModelHttpError)) throw new Error('Check connectivity and retry.');
+    const hint = [401, 403].includes(error.status) ? 'Check the key and its permissions.'
+      : error.status === 429 ? 'Quota exhausted. Retry later.'
+      : error.status === 503 ? 'Model overloaded. Retry later.'
+      : 'Check model access and retry.';
+    throw new Error(`HTTP ${error.status}: ${hint}`);
+  }
 }
 
 export interface PageTranslationGeminiOptions {
@@ -771,7 +661,8 @@ export async function translatePageTextViaGemini(
   const sourceLanguage = opts.sourceLanguage || settings.sourceLang || 'zh-TW';
   const targetLanguage = opts.targetLanguage || 'vi';
   const targetLangName = getLanguagePromptName(targetLanguage);
-  const modelId = (settings.liveModel || 'gemma-4-31b-it').replace(/^models\//, '').trim();
+  const modelId = settings.liveModel || 'gemma-4-31b-it';
+  if (!GEMINI_MODELS.includes(modelId)) throw new Error('Unsupported model. Check Settings.');
   const isGemma = modelId.toLowerCase().startsWith('gemma-') || modelsWithoutSystemInstruction.has(modelId);
 
   const systemInstruction = [

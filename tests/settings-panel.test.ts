@@ -260,7 +260,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     expect(cacheStatusEl.textContent).toContain('3');
 
     apiKeyInp.value = 'AIzaTestKey123';
-    apiKeyInp.dispatchEvent(new Event('change', { bubbles: true }));
+    document.getElementById('btn-save-key')!.click();
     liveModelSel.value = 'gemini-3.1-flash-lite';
     liveModelSel.dispatchEvent(new Event('change', { bubbles: true }));
     pageModeSel.value = 'local_only';
@@ -447,4 +447,72 @@ it('persists independent reading filters and sizes', async () => {
   expect(env.store.mbt_settings_v1).toMatchObject({
     readingAppearance: { filterPinyin: true, filterHanViet: false, pinyinSize: 100, hanVietSize: 135 }
   });
+});
+it('migrates a masked key once and keeps it saved after a failed test', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness({
+    initialSettings: { geminiApiKey: 'sentinel', groqApiKey: 'groq-secret', uiLocale: 'en' },
+    onRuntimeMessage: msg => msg.type === 'TEST_GEMINI_KEY'
+      ? { ok: false, error: 'HTTP 503', latencyMs: 25 } : undefined
+  });
+  const open = async () => {
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  await open();
+  expect(document.querySelector<HTMLInputElement>('#inp-api-key')!.value).toBe('');
+  expect(document.querySelector<HTMLInputElement>('#inp-groq-api-key')!.value).toBe('');
+  document.querySelector<HTMLButtonElement>('#key-list button')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelector('#key-list')!.textContent).toMatch(/Saved.*503/);
+  expect(JSON.stringify(env.sendMessage.mock.calls)).not.toContain('sentinel');
+  vi.resetModules();
+  await open();
+  expect(document.querySelectorAll('#key-list > div')).toHaveLength(1);
+  expect(document.querySelector('#key-list')!.textContent).toContain('Saved');
+  expect(document.body.innerHTML).not.toContain('sentinel');
+});
+
+it('rejects unsupported models before testing and never discovers replacements', async () => {
+  const { testGeminiApiKey } = await import('../src/background/gemini');
+  const request = vi.fn(async () => new Response('sentinel', { status: 503 }));
+  vi.stubGlobal('fetch', request);
+  await expect(testGeminiApiKey('sentinel', 'other')).rejects.toThrow(/Unsupported/);
+  expect(request).not.toHaveBeenCalled();
+  await expect(testGeminiApiKey('sentinel')).rejects.toThrow(/503.*retry/i);
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('persists named key order and tests only enabled credentials on Test All', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness({ initialSettings: { geminiApiKey: 'first' } });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+  const click = async (label: string) => {
+    const buttons = document.querySelectorAll<HTMLButtonElement>('#key-list button');
+    Array.from(buttons).find(btn => btn.textContent === label && !btn.disabled)!.click();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+  document.querySelector<HTMLInputElement>('#inp-api-key')!.value = 'second';
+  document.getElementById('btn-save-key')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  await click('↑');
+  const name = document.querySelector<HTMLInputElement>('#key-list input')!;
+  name.value = 'Work';
+  name.dispatchEvent(new Event('change'));
+  await vi.advanceTimersByTimeAsync(0);
+  await click('Disable');
+  expect(env.store.mbt_settings_v1).toMatchObject({
+    geminiApiKey: 'first',
+    geminiKeys: [{ name: 'Work', enabled: false, apiKey: 'second' }, { apiKey: 'first' }]
+  });
+  document.getElementById('btn-test-key')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.sendMessage.mock.calls.filter(([msg]) => msg.type === 'TEST_GEMINI_KEY'))
+    .toEqual([[expect.objectContaining({ keyId: 'legacy' })]]);
+  await click('Remove');
+  await click('Remove');
+  expect(env.store.mbt_settings_v1).toMatchObject({ geminiApiKey: '', geminiKeys: [] });
 });

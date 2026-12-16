@@ -117,7 +117,7 @@ describe('Gemini Remote Fallback for Page Translation', () => {
     // 403 error
     const fetch403 = vi.fn(async () => new Response('Forbidden', { status: 403 }));
     vi.stubGlobal('fetch', fetch403);
-    const r403 = await translatePageTextViaGemini('你好', settings, { requestId: 'e-403' });
+    const r403 = await translatePageTextViaGemini('你好', makeSettings({ geminiApiKey: 'key-403' }), { requestId: 'e-403' });
     expect(fetch403).toHaveBeenCalledTimes(1);
     expect(r403).toMatchObject({ ok: false, code: 'AUTH_ERROR' });
 
@@ -130,7 +130,7 @@ describe('Gemini Remote Fallback for Page Translation', () => {
         })
     );
     vi.stubGlobal('fetch', fetch429);
-    const r429 = await translatePageTextViaGemini('你好', settings, { requestId: 'e-429' });
+    const r429 = await translatePageTextViaGemini('你好', makeSettings({ geminiApiKey: 'key-429' }), { requestId: 'e-429' });
     expect(fetch429).toHaveBeenCalledTimes(1);
     expect(r429).toMatchObject({ ok: false, code: 'RATE_LIMITED', retryAfterMs: 12000 });
 
@@ -143,7 +143,7 @@ describe('Gemini Remote Fallback for Page Translation', () => {
         )
     );
     vi.stubGlobal('fetch', fetchQuota);
-    const rQuota = await translatePageTextViaGemini('你好', settings, { requestId: 'e-quota' });
+    const rQuota = await translatePageTextViaGemini('你好', makeSettings({ geminiApiKey: 'key-quota' }), { requestId: 'e-quota' });
     expect(fetchQuota).toHaveBeenCalledTimes(1);
     expect(rQuota).toMatchObject({ ok: false, code: 'QUOTA_EXCEEDED' });
 
@@ -158,7 +158,7 @@ describe('Gemini Remote Fallback for Page Translation', () => {
         })
     );
     vi.stubGlobal('fetch', fetchTimeout);
-    const timeoutPromise = translatePageTextViaGemini('你好', settings, {
+    const timeoutPromise = translatePageTextViaGemini('你好', makeSettings({ geminiApiKey: 'key-timeout' }), {
       requestId: 'e-timeout',
       timeoutMs: 100
     });
@@ -167,4 +167,63 @@ describe('Gemini Remote Fallback for Page Translation', () => {
     expect(fetchTimeout).toHaveBeenCalledTimes(1);
     expect(rTimeout).toMatchObject({ ok: false, code: 'TIMEOUT' });
   });
+});
+
+it('rotates in order, changes model on overload and restores quota after Retry-After', async () => {
+  vi.useFakeTimers();
+  const settings = makeSettings({
+    geminiKeys: ['off', 'first', 'second'].map(id => ({ id, name: id, apiKey: id, enabled: id !== 'off' }))
+  });
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    calls.push(new Headers(init.headers).get('x-goog-api-key') + (url.includes('gemma') ? '-gemma' : '-flash'));
+    if (calls.length === 1) return new Response('', { status: 429, headers: { 'Retry-After': '90' } });
+    if (calls.length === 2) return new Response('', { status: 503 });
+    return Response.json({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+  });
+  const run = () => translatePageTextViaGemini('你好', settings, { requestId: 'rotate' });
+  expect(await run()).toMatchObject({ ok: true, model: settings.fallbackLiveModel });
+  await vi.advanceTimersByTimeAsync(50000);
+  await run();
+  await vi.advanceTimersByTimeAsync(40000);
+  await run();
+  expect(calls).toEqual(['first-flash', 'second-flash', 'second-gemma', 'second-flash', 'first-flash']);
+});
+
+it('reports opaque auth failures, excludes the whole key, and stops on cancellation', async () => {
+  const sendMessage = vi.fn(async () => {});
+  vi.stubGlobal('chrome', { runtime: { sendMessage } });
+  const settings = makeSettings({
+    geminiKeys: ['bad', 'valid'].map(id => ({ id, name: id, apiKey: 'private-' + id, enabled: true }))
+  });
+  const controller = new AbortController();
+  const request = vi.fn().mockResolvedValueOnce(new Response('', { status: 403 }))
+    .mockImplementation(() => {
+      controller.abort();
+      return new Response('', { status: 503 });
+    });
+  vi.stubGlobal('fetch', request);
+  expect(await translatePageTextViaGemini('你好', settings, { requestId: 'auth', signal: controller.signal }))
+    .toMatchObject({ code: 'CANCELLED' });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ keyId: 'bad', status: 403 }));
+  expect(JSON.stringify(sendMessage.mock.calls)).not.toContain('private-');
+});
+
+it('bounds shared quota exhaustion and skips both cooling keys on the next page request', async () => {
+  vi.useFakeTimers();
+  const settings = makeSettings({
+    geminiKeys: ['project-a', 'project-b'].map(id => ({ id, name: id, apiKey: id, enabled: true }))
+  });
+  const request = vi.fn(async () => Response.json(
+    { error: { details: [{ retryDelay: '8s' }] } }, { status: 429 }
+  ));
+  vi.stubGlobal('fetch', request);
+  const run = () => translatePageTextViaGemini('你好', settings, { requestId: 'quota' });
+  expect(await run()).toMatchObject({ code: 'RATE_LIMITED', retryAfterMs: 8000 });
+  expect(await run()).toMatchObject({ code: 'RATE_LIMITED' });
+  expect(request).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(8000);
+  await run();
+  expect(request).toHaveBeenCalledTimes(4);
 });

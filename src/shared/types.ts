@@ -420,6 +420,7 @@ export interface PendingNotebookLMPayload {
 }
 
 export type RuntimeMessage =
+  | { type: 'AI_KEY_STATUS'; keyId: string; model: string; status: number; until?: number }
   | { type: 'UPDATE_CONTENT_SETTINGS'; patch: import('./content-settings').ContentPatch }
   | { type: 'CLEAR_NOTEBOOK_PAYLOAD' }
   | { type: 'GET_CAPTION_SETTINGS' }

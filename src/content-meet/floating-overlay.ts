@@ -443,7 +443,14 @@ export class FloatingSubtitleOverlay {
     this.hostEl.addEventListener('dblclick', (e) => e.stopPropagation());
     this.shadow = this.hostEl.attachShadow({ mode: 'open' });
     this.buildDOM();
-    this.captionLookup = new CaptionLookup(this.scrollEl, this.shadow, () => this.settings);
+    this.captionLookup = new CaptionLookup(
+      this.scrollEl,
+      this.shadow,
+      () => this.settings,
+      undefined,
+      undefined,
+      { getSourceUrl: () => window.location.href }
+    );
     this.syncHostMount();
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
     document.addEventListener('webkitfullscreenchange', this.handleFullscreenChange);
@@ -1127,7 +1134,14 @@ export class FloatingSubtitleOverlay {
     this.pipScrollEl = scroll;
     this.pipJumpBtnEl = pipJump;
 
-    const lookup = new CaptionLookup(scroll, pipWin.document.body, () => this.settings);
+    const lookup = new CaptionLookup(
+      scroll,
+      pipWin.document.body,
+      () => this.settings,
+      undefined,
+      undefined,
+      { getSourceUrl: () => window.location.href }
+    );
     this.pipCaptionLookup = lookup;
     pipWin.addEventListener('pagehide', () => {
       if (this.pipCaptionLookup !== lookup) return;
@@ -1468,6 +1482,7 @@ export class FloatingSubtitleOverlay {
     const item = document.createElement('div');
     item.className = 'mbt-item';
     item.dataset.segId = seg.id;
+    item.dataset.sourceText = seg.sourceText;
 
     const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
     item.dataset.srcSig = `${spkSig}||${seg.sourceText}`;
@@ -1523,6 +1538,7 @@ export class FloatingSubtitleOverlay {
       // Only touch source/Pinyin DOM if sourceText actually changed!
       if (existing.dataset.srcSig !== nextSrcSig) {
         existing.dataset.srcSig = nextSrcSig;
+        existing.dataset.sourceText = seg.sourceText;
         const spkEl = existing.querySelector<HTMLElement>('.mbt-speaker');
         if (spkEl) {
           spkEl.textContent = spkSig;

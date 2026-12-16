@@ -367,6 +367,30 @@
             <input type="checkbox" id="chk-web-selection-lookup" checked />
           </label>
 
+          <label class="row-item" for="cardWidth">
+            <span class="row-label" data-i18n="cardWidth">Chiều rộng thẻ (px)</span>
+            <input type="number" id="cardWidth" min="280" max="720" value="390" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardIconSize">
+            <span class="row-label" data-i18n="cardIconSize">Biểu tượng chọn (px)</span>
+            <input type="number" id="cardIconSize" min="24" max="56" value="34" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardChineseSize">
+            <span class="row-label" data-i18n="cardChineseSize">Chữ Hán (px)</span>
+            <input type="number" id="cardChineseSize" min="14" max="36" value="18" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardVietnameseSize">
+            <span class="row-label" data-i18n="cardVietnameseSize">Tiếng Việt (px)</span>
+            <input type="number" id="cardVietnameseSize" min="12" max="28" value="14" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardTheme">
+            <span class="row-label" data-i18n="cardTheme">Giao diện thẻ</span>
+            <select id="cardTheme">
+              <option value="system" data-i18n="cardSystem">Hệ thống</option>
+              <option value="light" data-i18n="cardLight">Sáng</option>
+              <option value="dark" data-i18n="cardDark">Tối</option>
+            </select>
+          </label>
           <label class="row-item clickable" for="chk-settings-vocab-capture-url">
             <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
             <input type="checkbox" id="chk-settings-vocab-capture-url" />

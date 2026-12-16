@@ -1380,6 +1380,15 @@ async function initSidePanel(): Promise<void> {
   });
 
   chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+    if (msg.type === 'AI_KEY_STATUS') {
+      for (const [id, state] of keyActivity) {
+        if (!state.until) keyActivity.delete(id);
+      }
+      keyActivity.set(msg.keyId, msg);
+      updateKeyActivity();
+      if (msg.until) setTimeout(updateKeyActivity, Math.max(0, msg.until - Date.now()));
+      return;
+    }
     if (msg.type === 'SIDEPANEL_LOCAL_TRANSLATE' && translateController) {
       translateController
         .handleBackgroundLocalTranslate(
@@ -3630,6 +3639,23 @@ if (typeof chrome !== 'undefined' && chrome.storage?.local) {
   initSidePanel().catch((err) => console.error('SidePanel init error:', err));
 }
 
+const keyActivity = new Map<string, Extract<RuntimeMessage, { type: 'AI_KEY_STATUS' }>>();
+
+function updateKeyActivity() {
+  document.querySelectorAll<HTMLElement>('#key-list [data-key-id]').forEach(label => {
+    const state = keyActivity.get(label.dataset.keyId!);
+    if (!state || (state.until && state.until <= Date.now())) {
+      label.textContent = ' · Standby';
+      return;
+    }
+    const status = state.status === 0 ? 'Active' : state.status === 200 ? 'Last used'
+      : [401, 403].includes(state.status) ? 'Check key and permissions'
+      : state.status === 429 ? 'Quota cooldown' : state.status === 503 ? 'Overloaded'
+      : 'Request interrupted';
+    label.textContent = ' · ' + status + ' · ' + state.model;
+  });
+}
+
 const keyResults = new Map<string, string>();
 
 async function persistKeys(keys: GeminiKey[]): Promise<boolean> {
@@ -3676,6 +3702,11 @@ function renderKeys(current: ExtensionSettings): void {
       persistKeys(keys.map(item => item.id === key.id ? { ...item, ...fields } : item));
     name.onchange = () => update({ name: name.value.trim() || key.name });
     row.append(name, ' •••• Saved · ', key.enabled ? keyResults.get(key.id) ?? 'Untested' : 'Disabled');
+    if (key.enabled) {
+      const activity = document.createElement('span');
+      activity.dataset.keyId = key.id;
+      row.append(activity);
+    }
     const controls = document.createElement('div');
     function button(label: string, action: () => void, disabled = false) {
       const element = document.createElement('button');
@@ -3700,4 +3731,5 @@ function renderKeys(current: ExtensionSettings): void {
     row.append(controls);
     list.append(row);
   });
+  updateKeyActivity();
 }

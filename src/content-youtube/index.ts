@@ -1,6 +1,6 @@
 import { EmittedSegment, RollingCaptionProcessor } from '../shared/segmenter';
-import { getSettings, onSettingsChanged, saveSettings } from '../shared/storage';
-import { ExtensionSettings, RuntimeMessage } from '../shared/types';
+import { type CaptionSettings, getSettings, onSettingsChanged, saveSettings } from '../shared/content-settings';
+import { RuntimeMessage } from '../shared/types';
 import { FloatingSubtitleOverlay } from '../content-meet/floating-overlay';
 import {
   applyYouTubeNativeCaptionVisibility,
@@ -14,7 +14,7 @@ import {
   YouTubeCaptionStream
 } from './dom-detector';
 
-let currentSettings: ExtensionSettings;
+let currentSettings: CaptionSettings;
 let overlay: FloatingSubtitleOverlay | null = null;
 const processor = new RollingCaptionProcessor('yt-video');
 const captionStream = new YouTubeCaptionStream();
@@ -37,7 +37,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-function shouldHideNativeCaptions(s: ExtensionSettings, activeVideoCode: string): boolean {
+function shouldHideNativeCaptions(s: CaptionSettings, activeVideoCode: string): boolean {
   return Boolean(activeVideoCode && s.hideNativeCaptions && s.showFloatingBox);
 }
 

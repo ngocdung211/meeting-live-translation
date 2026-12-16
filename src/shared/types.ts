@@ -382,6 +382,12 @@ export interface PendingNotebookLMPayload {
 }
 
 export type RuntimeMessage =
+  | { type: 'UPDATE_CONTENT_SETTINGS'; patch: import('./content-settings').ContentPatch }
+  | { type: 'CLEAR_NOTEBOOK_PAYLOAD' }
+  | { type: 'GET_CAPTION_SETTINGS' }
+  | { type: 'CAPTION_SETTINGS_UPDATED'; settings: import('./content-settings').CaptionSettings }
+  | { type: 'GET_NOTEBOOK_STATE' }
+  | { type: 'NOTEBOOK_PAYLOAD_UPDATED' }
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
       segment: Omit<TranscriptSegment, 'translatedText' | 'pinyin' | 'status' | 'engine'>;

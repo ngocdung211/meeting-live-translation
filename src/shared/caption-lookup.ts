@@ -1,4 +1,5 @@
-import type { ExtensionSettings, WordLookupMode } from './types';
+import type { CaptionSettings } from './content-settings';
+import type { WordLookupMode } from './types';
 import type { CaptionMeaning } from './dictionary-types';
 import {
   LookupPopup,
@@ -142,7 +143,7 @@ export class CaptionLookup {
   constructor(
     private readonly captions: HTMLElement,
     mount: HTMLElement | ShadowRoot,
-    private readonly settings: () => ExtensionSettings,
+    private readonly settings: () => CaptionSettings,
     lookup?: (word: string, candidates?: string[]) => Promise<CaptionMeaning>,
     translateSenses?: (word: string, pinyin: string) => Promise<string[]>,
     callbacks?: LookupPopupCallbacks

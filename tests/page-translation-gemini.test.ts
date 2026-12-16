@@ -104,10 +104,13 @@ describe('Gemini Remote Fallback for Page Translation', () => {
     const settings = makeSettings({ geminiApiKey: secretKey });
 
     // 401 auth error -> 1 fetch only, no fallback model retry
-    const fetch401 = vi.fn(async () => new Response('Invalid key ' + secretKey, { status: 401 }));
+    const fetch401 = vi.fn(async (_url: string, _init?: RequestInit) => new Response('Invalid key ' + secretKey, { status: 401 }));
     vi.stubGlobal('fetch', fetch401);
     const r401 = await translatePageTextViaGemini('你好', settings, { requestId: 'e-401' });
     expect(fetch401).toHaveBeenCalledTimes(1);
+    const [url, init] = fetch401.mock.calls[0];
+    expect(String(url)).not.toContain(secretKey);
+    expect(new Headers(init?.headers).get('x-goog-api-key')).toBe(secretKey);
     expect(r401).toMatchObject({ ok: false, code: 'AUTH_ERROR' });
     expect(JSON.stringify(r401)).not.toContain(secretKey);
 

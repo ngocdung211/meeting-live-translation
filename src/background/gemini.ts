@@ -80,8 +80,8 @@ function getRetryAfterMs(retryAfter: string | null, errorBody: string): number {
  */
 export async function fetchAvailableGeminiModels(apiKey: string): Promise<string[]> {
   const res = await fetchWithTimeout(
-    `${GEMINI_BASE_URL}?key=${encodeURIComponent(apiKey.trim())}&pageSize=100`,
-    {},
+    `${GEMINI_BASE_URL}?pageSize=100`,
+    { headers: { 'x-goog-api-key': apiKey.trim() } },
     AI_TIMEOUT_MS
   );
   if (!res.ok) return [];
@@ -344,7 +344,9 @@ async function callGeminiGenerateContent(
     try {
       return await executeSingleModelCall(model, opts);
     } catch (error) {
-      lastError = error;
+      lastError = error instanceof ModelHttpError
+        ? error
+        : new Error(redactApiKey(error instanceof Error ? error.message : String(error), key));
       if (error instanceof ModelHttpError && [429, 503, 401, 403].includes(error.status)) {
         const delay = error.status === 401 || error.status === 403 ? 5 * 60_000 : MODEL_COOLDOWN_MS;
         const cooldownKey = JSON.stringify([key, model]);
@@ -370,7 +372,7 @@ async function executeSingleModelCall(
   const sendWithModel = async (modelId: string): Promise<Response> => {
     const url = `${GEMINI_BASE_URL}/${encodeURIComponent(
       modelId
-    )}:generateContent?key=${encodeURIComponent(opts.apiKey.trim())}`;
+    )}:generateContent`;
 
     const isGemma = modelId.toLowerCase().startsWith('gemma-');
     const allowSysInstruction = !isGemma && !modelsWithoutSystemInstruction.has(modelId);
@@ -419,7 +421,7 @@ async function executeSingleModelCall(
     let res = await fetch(url, {
       method: 'POST',
       signal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey.trim() },
       body: JSON.stringify(buildBody(useThinkingZero, allowSysInstruction))
     });
 
@@ -434,7 +436,7 @@ async function executeSingleModelCall(
         res = await fetch(url, {
           method: 'POST',
           signal,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey.trim() },
           body: JSON.stringify(buildBody(false, false))
         });
       } else if (useThinkingZero) {
@@ -442,7 +444,7 @@ async function executeSingleModelCall(
         res = await fetch(url, {
           method: 'POST',
           signal,
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opts.apiKey.trim() },
           body: JSON.stringify(buildBody(false, allowSysInstruction))
         });
       }
@@ -467,7 +469,7 @@ async function executeSingleModelCall(
       }
       res = await sendWithModel(activeModel);
     } else {
-      throw new Error(`Gemini/Gemma API (404): ${errBody.slice(0, 220)}`);
+      throw new ModelHttpError(404, 0);
     }
   }
 
@@ -816,11 +818,11 @@ export async function translatePageTextViaGemini(
   }
 
   try {
-    const url = `${GEMINI_BASE_URL}/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const url = `${GEMINI_BASE_URL}/${encodeURIComponent(modelId)}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
       signal: timeoutController.signal,
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body)
     });
 

@@ -300,10 +300,11 @@
               <button id="btn-toggle-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
                 Hiện
               </button>
-              <button id="btn-test-key" type="button" class="btn btn-sm" data-i18n="btnTestKey">
-                Test
-              </button>
             </div>
+            <button id="btn-save-key" type="button" class="btn btn-sm">Add key</button>
+            <button id="btn-test-key" type="button" class="btn btn-sm">Test All</button>
+            <div id="model-warning" role="alert"></div>
+            <div id="key-list" aria-live="polite"></div>
             <div id="key-test-result" class="inline-status"></div>
           </div>
         </section>
@@ -472,6 +473,7 @@
                 Test
               </button>
             </div>
+            <button id="remove-groq" type="button" class="btn btn-sm">Remove Groq key</button>
             <div id="groq-key-test-result" class="inline-status"></div>
             <p class="model-hint" data-i18n="groqKeyHint">
               Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.

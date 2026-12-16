@@ -1,3 +1,4 @@
+import { GEMINI_MODELS, type GeminiKey } from '../shared/types';
 import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
 import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
@@ -2413,33 +2414,32 @@ function setupSettingsActions(): void {
     toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
   });
 
-  testKeyBtn.addEventListener('click', async () => {
-    const isEn = settings?.uiLocale === 'en';
-    const key = apiKeyInp.value.trim();
-    if (!key) {
-      testResultEl.textContent = isEn ? 'Please enter an API Key first' : 'Hãy nhập API Key trước';
+  document.getElementById('btn-save-key')!.onclick = async () => {
+    const apiKey = apiKeyInp.value.trim();
+    const keys = settings?.geminiKeys ?? [];
+    if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
+      testResultEl.textContent = 'Enter a new API key.';
       return;
     }
-    await saveSettings({ geminiApiKey: key });
+    if (await persistKeys([...keys, {
+      id: crypto.randomUUID(), name: `Key ${keys.length + 1}`, apiKey, enabled: true
+    }])) {
+      apiKeyInp.value = '';
+      apiKeyInp.type = 'password';
+      toggleKeyBtn.textContent = t('btnShowKey');
+    }
+  };
+
+  testKeyBtn.onclick = async () => {
     testKeyBtn.disabled = true;
-    testResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
     try {
-      const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
-      const res = await chrome.runtime.sendMessage({
-        type: 'TEST_GEMINI_KEY',
-        apiKey: key,
-        model
-      });
-      if (!res?.ok) throw new Error(res?.error || 'Invalid key');
-      testResultEl.textContent = `OK [${res.usedModel}] (${res.latencyMs}ms)`;
-      const refreshed = await getSettings();
-      populateSettingsForm(refreshed);
-    } catch (err) {
-      testResultEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+      for (const key of settings?.geminiKeys ?? []) {
+        if (key.enabled) await checkKey(key.id);
+      }
     } finally {
       testKeyBtn.disabled = false;
     }
-  });
+  };
 
   toggleGroqKeyBtn.addEventListener('click', () => {
     const isPwd = groqKeyInp.type === 'password';
@@ -2449,21 +2449,21 @@ function setupSettingsActions(): void {
 
   testGroqKeyBtn.addEventListener('click', async () => {
     const isEn = settings?.uiLocale === 'en';
-    const key = groqKeyInp.value.trim();
+    const key = groqKeyInp.value.trim() || settings?.groqApiKey;
     if (!key) {
       groqTestResultEl.textContent = isEn
         ? 'Please enter a Groq API Key first'
         : 'Hãy nhập Groq API Key trước';
       return;
     }
-    await saveSettings({ groqApiKey: key });
+
     testGroqKeyBtn.disabled = true;
     groqTestResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
     try {
       const res = await testGroqApiKey(key);
-      groqTestResultEl.textContent = res.ok ? res.message : `Error: ${res.message}`;
+      groqTestResultEl.textContent = res.ok ? 'OK' : 'Check Groq key and connectivity.';
     } catch (err) {
-      groqTestResultEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+      groqTestResultEl.textContent = 'Check Groq storage and connectivity.';
     } finally {
       testGroqKeyBtn.disabled = false;
     }
@@ -2521,12 +2521,11 @@ function setupSettingsActions(): void {
       ?.classList.toggle('hidden', !isChineseOrAuto || !showInlineGloss);
 
     const next: Partial<ExtensionSettings> = {
-      geminiApiKey: apiKeyInp.value.trim(),
-      groqApiKey: groqKeyInp.value.trim(),
+
       sourceLang: srcLang,
       targetLang: (document.getElementById('sel-target-lang') as HTMLSelectElement).value,
-      liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value,
-      fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value,
+      liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value || settings!.liveModel,
+      fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value || settings!.fallbackLiveModel,
       meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,
       hideNativeCaptions: (document.getElementById('chk-hide-native') as HTMLInputElement).checked,
       showFloatingBox: (document.getElementById('chk-show-floating') as HTMLInputElement).checked,
@@ -2589,11 +2588,26 @@ function setupSettingsActions(): void {
     saveSettings(next).catch(() => {});
   };
 
+  document.getElementById('remove-groq')!.onclick = () => {
+    groqKeyInp.value = '';
+    groqKeyInp.dispatchEvent(new Event('change'));
+  };
+  groqKeyInp.onchange = async () => {
+    try {
+      const groqApiKey = groqKeyInp.value.trim();
+      await saveSettings({ groqApiKey });
+      groqKeyInp.value = '';
+      groqKeyInp.type = 'password';
+      toggleGroqKeyBtn.textContent = t('btnShowKey');
+      groqTestResultEl.textContent = groqApiKey ? 'Saved' : 'Removed';
+    } catch {
+      groqTestResultEl.textContent = 'Storage error. Retry saving.';
+    }
+  };
+
   const controlIds = [
     'sel-source-lang',
     'sel-target-lang',
-    'inp-api-key',
-    'inp-groq-api-key',
     'sel-live-model',
     'sel-fallback-model',
     'inp-meeting-context',
@@ -2965,11 +2979,7 @@ function syncModelSelectOptions(
   selectedValue: string,
   extraBottomOption?: { value: string; label: string }
 ): void {
-  const baseModels = models.filter((m) => m !== 'none' && !m.startsWith('gemini-3.8'));
-  const merged = Array.from(
-    new Set([selectedValue !== 'none' ? selectedValue : '', ...baseModels].filter(Boolean))
-  );
-  if (merged.length === 0) return;
+  const merged = models;
   selectEl.innerHTML = '';
   for (const m of merged) {
     const opt = document.createElement('option');
@@ -2987,16 +2997,11 @@ function syncModelSelectOptions(
 }
 
 function populateSettingsForm(s: ExtensionSettings): void {
-  const defaultPool = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
-  const modelPool =
-    s.availableModels && s.availableModels.length > 0
-      ? Array.from(
-          new Set([
-            ...defaultPool,
-            ...s.availableModels.filter((m) => !m.startsWith('gemini-3.8'))
-          ])
-        )
-      : defaultPool;
+  const modelPool = GEMINI_MODELS;
+  document.getElementById('model-warning')!.textContent =
+    !modelPool.includes(s.liveModel) ||
+    (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
+      ? 'Unsupported saved model. Choose Gemini Flash Lite or Gemma before use.' : '';
 
   syncModelSelectOptions(
     document.getElementById('sel-live-model') as HTMLSelectElement,
@@ -3022,7 +3027,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
   rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
-  (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
+  renderKeys(s);
   const pageModeSel = document.getElementById(
     'sel-page-translation-mode'
   ) as HTMLSelectElement | null;
@@ -3058,7 +3063,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   const speechRateLbl = document.getElementById('lbl-speech-rate');
   if (speechRateRng) speechRateRng.value = String(speechRate);
   if (speechRateLbl) speechRateLbl.textContent = formatSpeechRateLabel(speechRate);
-  (document.getElementById('inp-groq-api-key') as HTMLInputElement).value = s.groqApiKey || '';
+  (document.getElementById('inp-groq-api-key') as HTMLInputElement).placeholder = s.groqApiKey ? 'Saved ••••' : 'Groq API key';
   (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
     s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
   geminiGroupEl.classList.remove('hidden');
@@ -3557,4 +3562,76 @@ function escapeHtml(s: string): string {
 
 if (typeof chrome !== 'undefined' && chrome.storage?.local) {
   initSidePanel().catch((err) => console.error('SidePanel init error:', err));
+}
+
+const keyResults = new Map<string, string>();
+
+async function persistKeys(keys: GeminiKey[]): Promise<boolean> {
+  const status = document.getElementById('key-test-result')!;
+  try {
+    settings = await saveSettings({ geminiKeys: keys });
+    renderKeys(settings);
+    status.textContent = 'Saved';
+    return true;
+  } catch {
+    status.textContent = 'Storage error. Changes were not saved. Retry.';
+    if (settings) renderKeys(settings);
+    return false;
+  }
+}
+
+async function checkKey(keyId: string): Promise<void> {
+  if (!settings?.geminiKeys?.some(key => key.id === keyId && key.enabled)) return;
+  if (keyResults.get(keyId) === 'Testing…') return;
+  const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
+  if (!GEMINI_MODELS.includes(model)) return;
+  keyResults.set(keyId, 'Testing…');
+  renderKeys(settings);
+  try {
+    const result = await chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', keyId, model });
+    const outcome = result.ok ? 'OK' : result.error;
+    keyResults.set(keyId, `${model} · ${result.latencyMs} ms · ${outcome}`);
+  } catch {
+    keyResults.set(keyId, 'Connection failed. Retry.');
+  }
+  renderKeys(settings);
+}
+
+function renderKeys(current: ExtensionSettings): void {
+  const list = document.getElementById('key-list')!;
+  list.replaceChildren();
+  const keys = current.geminiKeys ?? [];
+  keys.forEach((key, index) => {
+    const row = document.createElement('div');
+    const name = document.createElement('input');
+    name.setAttribute('aria-label', 'Key name');
+    name.value = key.name;
+    const update = (fields: Partial<GeminiKey>) =>
+      persistKeys(keys.map(item => item.id === key.id ? { ...item, ...fields } : item));
+    name.onchange = () => update({ name: name.value.trim() || key.name });
+    row.append(name, ' •••• Saved · ', key.enabled ? keyResults.get(key.id) ?? 'Untested' : 'Disabled');
+    const controls = document.createElement('div');
+    function button(label: string, action: () => void, disabled = false) {
+      const element = document.createElement('button');
+      element.className = 'btn btn-sm';
+      element.type = 'button';
+      element.textContent = label;
+      element.disabled = disabled;
+      element.onclick = action;
+      controls.append(element);
+    }
+    const move = (offset: number) => {
+      const reordered = [...keys];
+      reordered.splice(index, 1);
+      reordered.splice(index + offset, 0, key);
+      void persistKeys(reordered);
+    };
+    button('Test', () => checkKey(key.id), !key.enabled);
+    button('↑', () => move(-1), !index);
+    button('↓', () => move(1), index === keys.length - 1);
+    button(key.enabled ? 'Disable' : 'Enable', () => update({ enabled: !key.enabled }));
+    button('Remove', () => persistKeys(keys.filter(item => item.id !== key.id)));
+    row.append(controls);
+    list.append(row);
+  });
 }

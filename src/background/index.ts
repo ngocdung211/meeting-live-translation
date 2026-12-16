@@ -680,8 +680,23 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'TEST_GEMINI_KEY': {
-        const res = await testGeminiApiKey(message.apiKey, message.model);
-        sendResponse(res);
+        if (!sender.url?.startsWith(chrome.runtime.getURL(''))) {
+          return sendResponse({ ok: false });
+        }
+        const key = (await getSettings()).geminiKeys?.find(
+          item => item.id === message.keyId && item.enabled
+        );
+        if (!key) return sendResponse({ ok: false, error: 'Enable a saved key.', latencyMs: 0 });
+        const started = Date.now();
+        try {
+          sendResponse(await testGeminiApiKey(key.apiKey, message.model));
+        } catch (error) {
+          sendResponse({
+            ok: false,
+            error: error instanceof Error ? error.message : 'Check connectivity.',
+            latencyMs: Date.now() - started
+          });
+        }
         break;
       }
 

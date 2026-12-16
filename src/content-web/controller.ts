@@ -49,7 +49,9 @@ const TRIGGER_STYLES = `
     align-items: center;
     justify-content: center;
     gap: 4px;
-    padding: 4px 9px;
+    padding: 4px;
+    width: 34px;
+    height: 34px;
     border-radius: 999px;
     border: 1px solid #0284c7;
     background: #0f172a;
@@ -415,6 +417,8 @@ export class WebLearningController {
       return;
     }
     this.cancelSentenceHover();
+    this.translationCard?.applyAppearance();
+    if (this.pendingSelection) this.showSelectionTrigger(getSelectionRect(this.pendingSelection.range));
     void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
       this.win.clearTimeout(this.hoverTimer);
@@ -454,7 +458,10 @@ export class WebLearningController {
     trigger.type = 'button';
     trigger.className = 'mbt-selection-trigger';
     trigger.hidden = true;
-    trigger.textContent = '查';
+    trigger.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"
+      fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 5h13M8.5 2v3M12 5Q11 13 3 17M5 9q2 4 6 6M12 22l5-13 5 13M14 18h6"/>
+    </svg>`;
 
     // Preserve native page text selection when pressing the floating selection trigger.
     const preserveSelection = (event: Event) => {
@@ -892,6 +899,8 @@ export class WebLearningController {
     this.selectionTrigger.setAttribute('aria-label', label);
     this.selectionTrigger.title = label;
     this.selectionTrigger.hidden = false;
+    const size = this.getSettings().cardIconSize ?? 34;
+    this.selectionTrigger.style.width = this.selectionTrigger.style.height = `${size}px`;
     this.positionSelectionTrigger(rect);
   }
 

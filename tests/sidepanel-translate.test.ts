@@ -237,6 +237,59 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     expect(spReply).toBeDefined();
   });
 
+  it('aborts in-flight SIDEPANEL_LOCAL_TRANSLATE requests via AbortController when CANCEL_PAGE_TRANSLATION arrives', async () => {
+    vi.useFakeTimers();
+    const env = setupSidePanelHarness();
+
+    let capturedSignal: AbortSignal | undefined;
+    const translator: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async (opts) => {
+        capturedSignal = opts.signal;
+        return {
+          translate: vi.fn(
+            () =>
+              new Promise<string>((_resolve, reject) => {
+                opts.signal?.addEventListener('abort', () => {
+                  reject(new DOMException('Aborted', 'AbortError'));
+                });
+              })
+          ),
+          destroy: vi.fn()
+        };
+      })
+    };
+    vi.stubGlobal('Translator', translator);
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const pendingPromise = env.deliverRuntimeMessage({
+      type: 'SIDEPANEL_LOCAL_TRANSLATE',
+      requestId: 'bg-cancel-1',
+      text: '正在翻譯的句子'
+    }) as Promise<{ ok: boolean; code?: string; requestId?: string }>;
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(capturedSignal).toBeDefined();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    await env.deliverRuntimeMessage({
+      type: 'CANCEL_PAGE_TRANSLATION',
+      requestId: 'bg-cancel-1'
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(capturedSignal?.aborted).toBe(true);
+    const result = await pendingPromise;
+    expect(result).toMatchObject({
+      ok: false,
+      requestId: 'bg-cancel-1',
+      code: 'CANCELLED'
+    });
+  });
+
   it('shows user-gesture download button + progress when downloadable, and offers explicit Gemini Remote Fallback when unavailable', async () => {
     vi.useFakeTimers();
     const env = setupSidePanelHarness({

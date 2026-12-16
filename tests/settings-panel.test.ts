@@ -340,4 +340,95 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     expect((env.store.mbt_settings_v1 as { siteBlacklist?: string[] }).siteBlacklist).toEqual([]);
     expect(listEl.querySelectorAll('.blacklist-remove-btn')).toHaveLength(0);
   });
+
+  it('provides per-site Reading Mode defaults management in Settings (view, update, reset/remove, and sync with Current Site bar)', async () => {
+    vi.useFakeTimers();
+    const env = setupSettingsHarness({
+      initialSettings: {
+        siteReadingModes: {
+          'zh.wikipedia.org': 'pinyin',
+          'news.pts.org.tw': 'han_viet'
+        }
+      },
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'GET_ACTIVE_SITE_STATE') {
+          return {
+            ok: true,
+            hostname: 'zh.wikipedia.org',
+            url: 'https://zh.wikipedia.org/wiki/台灣',
+            supported: true,
+            readingMode: 'pinyin',
+            blacklisted: false
+          };
+        }
+        if (msg.type === 'SET_SITE_READING_MODE') {
+          return {
+            ok: true,
+            hostname: msg.hostname,
+            readingMode: msg.mode,
+            blacklisted: false
+          };
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const listEl = document.getElementById('site-reading-modes-list')!;
+    const resetAllBtn = document.getElementById('btn-reset-all-reading-modes') as HTMLButtonElement;
+    const wikiModeBtnPinyin = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="pinyin"]')!;
+    const wikiModeBtnHanViet = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="han_viet"]')!;
+    const wikiModeBtnOff = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="off"]')!;
+
+    // Initial saved entries render in Settings list
+    expect(listEl.textContent).toContain('zh.wikipedia.org');
+    expect(listEl.textContent).toContain('news.pts.org.tw');
+    expect(resetAllBtn.classList.contains('hidden')).toBe(false);
+    expect(wikiModeBtnPinyin.getAttribute('aria-pressed')).toBe('true');
+
+    // Update zh.wikipedia.org mode from pinyin -> han_viet in Settings -> persists and syncs Current Site bar
+    const wikiSelect = Array.from(
+      listEl.querySelectorAll<HTMLSelectElement>('.site-reading-select')
+    ).find((sel) => sel.dataset.host === 'zh.wikipedia.org')!;
+    expect(wikiSelect.value).toBe('pinyin');
+    wikiSelect.value = 'han_viet';
+    wikiSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect((env.store.mbt_settings_v1 as { siteReadingModes?: Record<string, string> }).siteReadingModes).toEqual({
+      'zh.wikipedia.org': 'han_viet',
+      'news.pts.org.tw': 'han_viet'
+    });
+    expect(wikiModeBtnHanViet.getAttribute('aria-pressed')).toBe('true');
+    expect(wikiModeBtnPinyin.getAttribute('aria-pressed')).toBe('false');
+
+    // Reset zh.wikipedia.org entry -> removes it from siteReadingModes and resets Current Site bar to Off
+    const wikiResetBtn = Array.from(
+      listEl.querySelectorAll<HTMLButtonElement>('.site-reading-reset-btn')
+    ).find((btn) => btn.dataset.host === 'zh.wikipedia.org')!;
+    wikiResetBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect((env.store.mbt_settings_v1 as { siteReadingModes?: Record<string, string> }).siteReadingModes).toEqual({
+      'news.pts.org.tw': 'han_viet'
+    });
+    expect(listEl.textContent).not.toContain('zh.wikipedia.org');
+    expect(wikiModeBtnOff.getAttribute('aria-pressed')).toBe('true');
+
+    // Changing Reading Mode in Current Site bar syncs into Settings list
+    wikiModeBtnPinyin.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listEl.textContent).toContain('zh.wikipedia.org');
+
+    // Reset all removes all remaining entries
+    resetAllBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((env.store.mbt_settings_v1 as { siteReadingModes?: Record<string, string> }).siteReadingModes).toEqual({});
+    expect(listEl.querySelectorAll('.site-reading-item')).toHaveLength(0);
+    expect(resetAllBtn.classList.contains('hidden')).toBe(true);
+    expect(wikiModeBtnOff.getAttribute('aria-pressed')).toBe('true');
+  });
 });

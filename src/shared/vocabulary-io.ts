@@ -108,6 +108,13 @@ export function neutralizeCsvFormulaCell(raw: string): string {
   return FORMULA_TRIGGER_RE.test(raw) ? `'${raw}` : raw;
 }
 
+export function unneutralizeCsvFormulaCell(raw: string): string {
+  if (raw.startsWith("'") && FORMULA_TRIGGER_RE.test(raw.slice(1))) {
+    return raw.slice(1);
+  }
+  return raw;
+}
+
 export function formatCsvCell(raw: string): string {
   const neutralized = neutralizeCsvFormulaCell(raw);
   if (
@@ -446,7 +453,7 @@ export function parseAndValidateVocabularyImport(
       }
       const obj: Record<string, string> = {};
       headers.forEach((header, colIdx) => {
-        if (header) obj[header] = cells[colIdx];
+        if (header) obj[header] = unneutralizeCsvFormulaCell(cells[colIdx]);
       });
       candidateRecords.push({ row: rowNum, record: obj });
     }

@@ -384,4 +384,74 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
 
     ctrl.destroy();
   });
+
+  it('keeps a pinned TranslationCard open when performing Alt+Hover LookupPopup, while closing unpinned TranslationCard (US17)', async () => {
+    const passage = document.createElement('p');
+    passage.textContent = '台灣的半導體產業發展非常迅速。';
+    const wordEl = document.createElement('p');
+    wordEl.textContent = '潛力';
+    document.body.append(passage, wordEl);
+
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(wordEl);
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: wordEl.firstChild as Text, offset: 0 })
+    });
+
+    const adapter: WebLearningAdapter = {
+      lookupSpan: vi.fn(async () => makeSpanMatch('潛力', makeEntry('潛力', 'qián lì', 'tiềm năng'))),
+      lookupWordOffline: vi.fn(async () => null),
+      translatePageText: vi.fn(async (req): Promise<PageTranslationResult> => ({
+        ok: true,
+        requestId: req.requestId,
+        sourceText: req.text,
+        translatedText: 'Ngành bán dẫn Đài Loan phát triển rất nhanh.',
+        provider: 'local_translator',
+        providerLabel: 'Local Translator',
+        sourceLanguage: 'zh-Hant',
+        targetLanguage: 'vi'
+      }))
+    };
+
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/pinned',
+      getSettings: () => DEFAULT_SETTINGS,
+      adapter,
+      hoverDelayMs: 0,
+      selectionDelayMs: 0
+    });
+
+    selectTextNode(passage.firstChild as Text, 0, passage.textContent.length);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await flush();
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!.click();
+    await flush();
+
+    const card = shadow.querySelector<HTMLElement>('.mbt-tr-card')!;
+    const popup = shadow.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(card.hidden).toBe(false);
+
+    // Pin the TranslationCard, then Alt+Hover over '潛力'
+    card.querySelector<HTMLButtonElement>('.mbt-tr-pin')!.click();
+    expect(card.querySelector('.mbt-tr-pin')?.getAttribute('aria-pressed')).toBe('true');
+
+    wordEl.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, clientX: 10, clientY: 10 }));
+    await flush();
+
+    expect(popup.hidden).toBe(false);
+    expect(card.hidden).toBe(false);
+
+    // Unpin the card, close hover popup, then Alt+Hover again -> unpinned card closes
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }));
+    card.querySelector<HTMLButtonElement>('.mbt-tr-pin')!.click();
+    wordEl.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, clientX: 10, clientY: 10 }));
+    await flush();
+
+    expect(popup.hidden).toBe(false);
+    expect(card.hidden).toBe(true);
+
+    ctrl.destroy();
+  });
 });

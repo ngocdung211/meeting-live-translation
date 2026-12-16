@@ -1,3 +1,4 @@
+import { requestToPromise, waitTransaction } from './idb';
 import type { PageTranslationProvider } from './page-translation';
 
 const CACHE_DB_NAME = 'mbt_translation_cache_v1';
@@ -70,21 +71,6 @@ function openTranslationCacheDb(): Promise<IDBDatabase | null> {
   });
 }
 
-function wrapRequest<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
-  });
-}
-
-function waitTransaction(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
-  });
-}
-
 export async function getCachedPageTranslation(
   lookup: TranslationCacheLookup,
   opts: TranslationCacheOptions = {}
@@ -97,7 +83,7 @@ export async function getCachedPageTranslation(
     const tx = db.transaction(CACHE_STORE_NAME, 'readonly');
     const store = tx.objectStore(CACHE_STORE_NAME);
     const key = buildCacheKey(lookup);
-    const record = (await wrapRequest(store.get(key))) as CachedPageTranslation | undefined;
+    const record = (await requestToPromise(store.get(key))) as CachedPageTranslation | undefined;
     await waitTransaction(tx);
     return record ?? null;
   } catch {
@@ -124,9 +110,9 @@ export async function setCachedPageTranslation(
       key: buildCacheKey(entry),
       updatedAt: opts.now ?? Date.now()
     };
-    await wrapRequest(store.put(record));
+    await requestToPromise(store.put(record));
 
-    const total = await wrapRequest(store.count());
+    const total = await requestToPromise(store.count());
     if (total > maxEntries) {
       let toDelete = total - maxEntries;
       const index = store.index('updatedAt');
@@ -160,7 +146,7 @@ export async function clearTranslationCache(): Promise<void> {
 
   try {
     const tx = db.transaction(CACHE_STORE_NAME, 'readwrite');
-    await wrapRequest(tx.objectStore(CACHE_STORE_NAME).clear());
+    await requestToPromise(tx.objectStore(CACHE_STORE_NAME).clear());
     await waitTransaction(tx);
   } catch {
     // Ignore cleanup errors
@@ -175,7 +161,7 @@ export async function getTranslationCacheCount(): Promise<number> {
 
   try {
     const tx = db.transaction(CACHE_STORE_NAME, 'readonly');
-    const count = await wrapRequest(tx.objectStore(CACHE_STORE_NAME).count());
+    const count = await requestToPromise(tx.objectStore(CACHE_STORE_NAME).count());
     await waitTransaction(tx);
     return count;
   } catch {

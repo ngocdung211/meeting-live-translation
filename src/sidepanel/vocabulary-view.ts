@@ -1,4 +1,4 @@
-import { speakChineseText } from '../shared/speech';
+import { speakWithNotice } from '../shared/speech';
 import { formatLocalDateYYYYMMDD } from '../shared/storage';
 import type { ExtensionSettings, VocabularyItem } from '../shared/types';
 import { sanitizeVocabularySourceUrl } from '../shared/vocabulary';
@@ -38,14 +38,7 @@ export function speakVocabularyWord(
     settings.speechLang === 'zh-CN'
       ? item.simplified || item.word
       : item.traditional || item.word;
-  const res = speakChineseText(text, settings, {
-    onErrorWarning: (warning) => showVocabularyNotice(noticeEl, warning, 'warn')
-  });
-  if (res.warning) {
-    showVocabularyNotice(noticeEl, res.warning, 'warn');
-  } else {
-    showVocabularyNotice(noticeEl, '');
-  }
+  speakWithNotice(text, settings, (msg) => showVocabularyNotice(noticeEl, msg, 'warn'));
 }
 
 export function renderVocabularyList(
@@ -67,11 +60,11 @@ export function renderVocabularyList(
     const p = doc.createElement('p');
     if (query.trim() && totalCount > 0) {
       p.textContent = en
-        ? `No saved words match "${query.trim()}".`
+        ? `No Vocabulary Items match "${query.trim()}".`
         : `Không tìm thấy từ vựng khớp "${query.trim()}".`;
     } else {
       p.textContent = en
-        ? 'No saved vocabulary yet. Click the ☆ button in any Lookup Popup (on webpages or live captions) to save words here.'
+        ? 'No saved vocabulary yet. Click the ☆ button in any Lookup Popup (on webpages or live captions) to save Vocabulary Items here.'
         : 'Chưa có từ vựng nào được lưu. Bấm nút ☆ trong cửa sổ tra từ (trên trang web hoặc phụ đề) để lưu từ vào đây.';
     }
     empty.appendChild(p);

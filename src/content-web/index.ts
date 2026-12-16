@@ -1,31 +1,42 @@
 import { isSupportedWebUrl } from '../shared/site-blacklist';
-import { getSettings, onSettingsChanged } from '../shared/storage';
 import {
-  DEFAULT_SETTINGS,
+  DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS,
   normalizeSiteHostname,
-  type ExtensionSettings,
-  type RuntimeMessage
+  pickWebLearningPublicSettings,
+  type RuntimeMessage,
+  type WebLearningPublicSettings
 } from '../shared/types';
 import { WebLearningController } from './controller';
 
-let currentSettings: ExtensionSettings = DEFAULT_SETTINGS;
+let currentSettings: WebLearningPublicSettings = pickWebLearningPublicSettings(
+  DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS
+);
 let controller: WebLearningController | null = null;
-let unsubscribeSettings: (() => void) | null = null;
 let runtimeMessageListener: ((message: RuntimeMessage) => void) | null = null;
+
+export function getWebLearningSettings(): WebLearningPublicSettings {
+  return {
+    ...currentSettings,
+    siteReadingModes: { ...currentSettings.siteReadingModes },
+    siteBlacklist: [...currentSettings.siteBlacklist]
+  };
+}
 
 function applySiteStateUpdate(message: RuntimeMessage): void {
   if (message?.type !== 'SITE_STATE_UPDATED') return;
   const currentHost = normalizeSiteHostname(window.location.href);
-  if (!currentHost || currentHost !== message.hostname) return;
+  if (!currentHost) return;
+  const matchesExact = currentHost === message.hostname;
+  const matchesSubdomain = currentHost.endsWith(`.${message.hostname}`);
+  if (!matchesExact && !matchesSubdomain) return;
 
+  const targetHost = message.hostname;
   const nextBlacklist = message.blacklisted
-    ? Array.from(new Set([...(currentSettings.siteBlacklist || []), currentHost]))
-    : (currentSettings.siteBlacklist || []).filter(
-        (entry) => normalizeSiteHostname(entry) !== currentHost
-      );
+    ? Array.from(new Set([...currentSettings.siteBlacklist, targetHost]))
+    : currentSettings.siteBlacklist.filter((entry) => normalizeSiteHostname(entry) !== targetHost);
 
-  const nextModes = { ...(currentSettings.siteReadingModes || {}) };
-  if (!message.blacklisted) {
+  const nextModes = { ...currentSettings.siteReadingModes };
+  if (matchesExact && !message.blacklisted) {
     if (message.readingMode === 'off') {
       delete nextModes[currentHost];
     } else {
@@ -41,24 +52,41 @@ function applySiteStateUpdate(message: RuntimeMessage): void {
   controller?.updateSettings(currentSettings);
 }
 
+function applyPublicSettingsUpdate(message: RuntimeMessage): void {
+  if (message?.type !== 'WEB_LEARNING_SETTINGS_UPDATED') return;
+  currentSettings = pickWebLearningPublicSettings(message.settings);
+  controller?.updateSettings(currentSettings);
+}
+
+async function fetchPublicSettings(): Promise<WebLearningPublicSettings> {
+  if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+    const res = await chrome.runtime
+      .sendMessage({ type: 'GET_WEB_LEARNING_SETTINGS' })
+      .catch(() => null);
+    if (res?.ok && res.settings) {
+      return pickWebLearningPublicSettings(res.settings);
+    }
+  }
+  return pickWebLearningPublicSettings(DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS);
+}
+
 export async function initWebLearning(): Promise<WebLearningController | null> {
   if (!isSupportedWebUrl(window.location.href)) return null;
-  currentSettings = await getSettings();
+  currentSettings = await fetchPublicSettings();
   controller?.destroy();
   controller = new WebLearningController({
     getSettings: () => currentSettings
   });
 
-  unsubscribeSettings?.();
-  unsubscribeSettings = onSettingsChanged((nextSettings) => {
-    currentSettings = nextSettings;
-    controller?.updateSettings(nextSettings);
-  });
-
-  if (runtimeMessageListener && typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.removeListener) {
+  if (
+    runtimeMessageListener &&
+    typeof chrome !== 'undefined' &&
+    chrome.runtime?.onMessage?.removeListener
+  ) {
     chrome.runtime.onMessage.removeListener(runtimeMessageListener);
   }
   runtimeMessageListener = (message: RuntimeMessage) => {
+    applyPublicSettingsUpdate(message);
     applySiteStateUpdate(message);
   };
   if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
@@ -69,9 +97,11 @@ export async function initWebLearning(): Promise<WebLearningController | null> {
 }
 
 export function destroyWebLearning(): void {
-  unsubscribeSettings?.();
-  unsubscribeSettings = null;
-  if (runtimeMessageListener && typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.removeListener) {
+  if (
+    runtimeMessageListener &&
+    typeof chrome !== 'undefined' &&
+    chrome.runtime?.onMessage?.removeListener
+  ) {
     chrome.runtime.onMessage.removeListener(runtimeMessageListener);
   }
   runtimeMessageListener = null;
@@ -79,7 +109,7 @@ export function destroyWebLearning(): void {
   controller = null;
 }
 
-if (typeof chrome !== 'undefined' && Boolean(chrome.storage?.local)) {
+if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
   initWebLearning().catch((err) => {
     console.error('[Meeting Live Translation] Web learning init error:', err);
   });

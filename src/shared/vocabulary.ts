@@ -1,5 +1,8 @@
 import * as OpenCCT2CN from 'opencc-js/t2cn';
+import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import type { SaveVocabularyInput, VocabularyItem } from './types';
+
+export { sanitizeVocabularySourceUrl };
 
 const toSimplified: (text: string) => string = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
 
@@ -37,22 +40,6 @@ export function buildVocabularyDedupKey(
   const normReading = normalizeVocabularyText(input.pinyin || '');
   const normSense = normalizeVocabularyText(input.meaning || '');
   return `${normWord}\u0000${normReading}\u0000${normSense}`;
-}
-
-export function sanitizeVocabularySourceUrl(raw?: string): string | undefined {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return undefined;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return undefined;
-    }
-    parsed.username = '';
-    parsed.password = '';
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
 }
 
 export function normalizeForToneInsensitiveSearch(text: string): string {

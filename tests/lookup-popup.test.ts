@@ -325,7 +325,7 @@ const flush = async () => {
 };
 
 describe('Shared LookupPopup controls and interactions', () => {
-  it('renders variants, tone-marked Pinyin, Hán Việt, expandable senses, speaker, bookmark, pin, and Open Details buttons', async () => {
+  it('renders variants, tone-marked Pinyin, Hán Việt, expandable senses, speaker, save vocabulary, pin, and Open Details buttons', async () => {
     createLookupFixture();
     const token = document.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!;
     token.click();
@@ -340,7 +340,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.querySelector('details summary')?.textContent).toBe('Xem thêm nghĩa');
 
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-speak')).not.toBeNull();
-    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')).not.toBeNull();
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')).not.toBeNull();
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-pin')?.getAttribute('aria-pressed')).toBe('false');
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-close')).not.toBeNull();
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')?.textContent).toContain('Side Panel');
@@ -427,20 +427,23 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.hidden).toBe(false);
   });
 
-  it('invokes bookmark and Open Details callbacks, and falls back to OPEN_DICTIONARY_DETAILS message and placeholder notice', async () => {
-    const onBookmark = vi.fn(async () => true);
+  it('invokes save vocabulary and Open Details callbacks, and falls back to OPEN_DICTIONARY_DETAILS and VOCABULARY_SAVE messages', async () => {
+    const onSaveVocabulary = vi.fn(async () => true);
     const onOpenDetails = vi.fn();
     const { list } = createLookupFixture({
-      callbacks: { onBookmark, onOpenDetails }
+      callbacks: { onSaveVocabulary, onOpenDetails }
     });
     list.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
     await flush();
 
     const popup = list.parentElement!.querySelector<HTMLElement>('.mbt-lookup')!;
-    const bookmarkBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!;
-    bookmarkBtn.click();
+    const saveBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')!;
+    const saveEvents: unknown[] = [];
+    popup.addEventListener('mbt:lookup-save-vocab', (ev) => saveEvents.push((ev as CustomEvent).detail));
+    saveBtn.click();
     await flush();
-    expect(onBookmark).toHaveBeenCalledWith(
+    expect(saveEvents).toHaveLength(1);
+    expect(onSaveVocabulary).toHaveBeenCalledWith(
       expect.objectContaining({
         word: '潛力',
         traditional: '潛力',
@@ -450,7 +453,7 @@ describe('Shared LookupPopup controls and interactions', () => {
         meaning: 'tiềm năng; năng lực tiềm ẩn'
       })
     );
-    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(saveBtn.getAttribute('aria-pressed')).toBe('true');
 
     popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
     expect(onOpenDetails).toHaveBeenCalledWith(
@@ -460,7 +463,7 @@ describe('Shared LookupPopup controls and interactions', () => {
       })
     );
 
-    // Without callbacks: sends OPEN_DICTIONARY_DETAILS and shows non-blocking bookmark placeholder
+    // Without callbacks: sends OPEN_DICTIONARY_DETAILS and VOCABULARY_SAVE messages
     document.body.replaceChildren();
     const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
       if (msg.type === 'LOOKUP_WORD') {
@@ -486,7 +489,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     span2.click();
     await flush();
     const popup2 = document.querySelector<HTMLElement>('.mbt-lookup')!;
-    popup2.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!.click();
+    popup2.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')!.click();
     await flush();
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -697,7 +700,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.hidden).toBe(false);
     expect(popup.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('tiềm lực');
     expect(popup.querySelector('.mbt-lookup-speak')).not.toBeNull();
-    expect(popup.querySelector('.mbt-lookup-bookmark')).not.toBeNull();
+    expect(popup.querySelector('.mbt-lookup-save-vocab')).not.toBeNull();
     expect(popup.querySelector('.mbt-lookup-pin')).not.toBeNull();
     expect(popup.querySelector('.mbt-lookup-details')).not.toBeNull();
 
@@ -712,7 +715,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(root.activeElement).toBe(token);
   });
 
-  it('bookmarks from LookupPopup on webpages and Caption Surfaces with variants, Hán Việt, punctuated context, and opt-in sourceUrl', async () => {
+  it('saves Vocabulary Items from LookupPopup on webpages and Caption Surfaces with variants, Hán Việt, punctuated context, and opt-in sourceUrl', async () => {
     const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
       if (msg.type === 'LOOKUP_WORD_GLOSSES') {
         return { ok: true, glosses: { '潛力|qián lì': 'tiềm năng' } };
@@ -769,8 +772,8 @@ describe('Shared LookupPopup controls and interactions', () => {
     await flush();
 
     const popup = root.querySelector<HTMLElement>('.mbt-lookup')!;
-    const bookmarkBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!;
-    bookmarkBtn.click();
+    const saveBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')!;
+    saveBtn.click();
     await flush();
 
     expect(sendMessage).toHaveBeenCalledWith({
@@ -785,11 +788,11 @@ describe('Shared LookupPopup controls and interactions', () => {
         contextSentence: '這個市場很有潛力！'
       }
     });
-    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(bookmarkBtn.textContent).toBe('★');
+    expect(saveBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(saveBtn.textContent).toBe('★');
 
-    // Clicking again unbookmarks by saved id
-    bookmarkBtn.click();
+    // Clicking again removes Vocabulary Item by saved id
+    saveBtn.click();
     await flush();
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -798,7 +801,7 @@ describe('Shared LookupPopup controls and interactions', () => {
         word: '潛力'
       })
     );
-    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(saveBtn.getAttribute('aria-pressed')).toBe('false');
     overlay.dispose();
 
     // 2. Webpage LookupPopup with opt-in vocabCaptureSourceUrl=true
@@ -831,7 +834,7 @@ describe('Shared LookupPopup controls and interactions', () => {
       async () => []
     );
     await flush();
-    webPopup.bookmarkButton.click();
+    webPopup.saveVocabButton.click();
     await flush();
 
     expect(sendMessage).toHaveBeenCalledWith({

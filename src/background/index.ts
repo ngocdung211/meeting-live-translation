@@ -23,11 +23,13 @@ import {
   exportVocabularyToJson,
   parseAndValidateVocabularyImport
 } from '../shared/vocabulary-io';
+import { isSupportedWebUrl } from '../shared/site-blacklist';
 import {
   generateDefaultSessionTitle,
   getSessionArchive,
   getSettings,
   getStoredSession,
+  onSettingsChanged,
   onTranslationModeChanged,
   removeArchivedSession,
   renameStoredSession,
@@ -47,6 +49,7 @@ import {
   normalizeSiteHostname,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
+  pickWebLearningPublicSettings,
   ReadingMode,
   RuntimeMessage,
   TranscriptSegment,
@@ -69,6 +72,7 @@ import {
   getPageTranslationCacheStats,
   openTranslateInSidePanel
 } from './page-translator-coordinator';
+import { openSidePanelForTab, openSidePanelWithPending } from './side-panel';
 
 // Open Side Panel automatically when user clicks the extension icon in Chrome toolbar
 chrome.sidePanel
@@ -223,7 +227,26 @@ async function notifySiteStateUpdated(
     const tabs = await chrome.tabs.query({});
     for (const tab of tabs) {
       if (!tab.id || !tab.url) continue;
-      if (normalizeSiteHostname(tab.url) === hostname) {
+      const tabHost = normalizeSiteHostname(tab.url);
+      if (tabHost && (tabHost === hostname || tabHost.endsWith(`.${hostname}`))) {
+        chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+}
+
+async function notifyWebLearningSettingsUpdated(settings: ExtensionSettings): Promise<void> {
+  const msg: RuntimeMessage = {
+    type: 'WEB_LEARNING_SETTINGS_UPDATED',
+    settings: pickWebLearningPublicSettings(settings)
+  };
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.id || !tab.url) continue;
+      if (isSupportedWebUrl(tab.url)) {
         chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
       }
     }
@@ -400,6 +423,10 @@ onTranslationModeChanged((mode) => {
   retryUntranslatedSegments().catch(console.warn);
 });
 
+onSettingsChanged((nextSettings) => {
+  notifyWebLearningSettingsUpdated(nextSettings).catch(() => {});
+});
+
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
   if (
     message.type.startsWith('OFFSCREEN_') ||
@@ -484,30 +511,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'OPEN_SIDE_PANEL': {
-        const tabId = sender.tab?.id;
-        if (tabId) {
-          await chrome.sidePanel.open({ tabId });
-        } else {
-          const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-          if (activeTab?.id) {
-            await chrome.sidePanel.open({ tabId: activeTab.id });
-          }
-        }
+        await openSidePanelForTab(sender.tab?.id);
         sendResponse({ ok: true });
         break;
       }
 
       case 'OPEN_DICTIONARY_DETAILS': {
-        // Call sidePanel.open immediately while user gesture is active when invoked from a tab.
-        const openPanelPromise = sender.tab?.id
-          ? chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {})
-          : chrome.tabs
-              .query({ active: true, currentWindow: true })
-              .then(([activeTab]) =>
-                activeTab?.id ? chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {}) : undefined
-              )
-              .catch(() => {});
-
         const details: PendingDictionaryDetails = {
           word: (message.word || '').trim(),
           ...(message.entry ? { entry: message.entry } : {}),
@@ -515,11 +524,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           ...(message.contextSentence ? { contextSentence: message.contextSentence } : {}),
           createdAt: Date.now()
         };
-        await setPendingDictionaryDetails(details);
-        await openPanelPromise;
-        await chrome.runtime
-          .sendMessage({ type: 'DICTIONARY_DETAILS_REQUESTED', details })
-          .catch(() => {});
+        await openSidePanelWithPending({
+          senderTabId: sender.tab?.id,
+          payload: details,
+          persistPending: setPendingDictionaryDetails,
+          message: { type: 'DICTIONARY_DETAILS_REQUESTED', details }
+        });
         sendResponse({ ok: true });
         break;
       }
@@ -832,6 +842,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         const mode = message.mode === 'han_viet' ? 'han_viet' : 'pinyin';
         const annotations = await annotateReadingTexts(texts, mode);
         sendResponse({ ok: true, annotations });
+        break;
+      }
+
+      case 'GET_WEB_LEARNING_SETTINGS': {
+        const settings = await getSettings();
+        sendResponse({ ok: true, settings: pickWebLearningPublicSettings(settings) });
         break;
       }
 

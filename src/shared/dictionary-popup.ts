@@ -4,8 +4,9 @@ import type {
   DictionaryReading,
   DictionarySense
 } from './dictionary-types';
-import { speakChineseText, type SpeechPlaybackResult } from './speech';
-import type { ExtensionSettings } from './types';
+import { sanitizeVocabularySourceUrl } from './site-blacklist';
+import { speakChineseText, type SpeechPlaybackResult, type SpeechSettings } from './speech';
+import type { WebLearningPublicSettings } from './types';
 
 const SYNSET_POS_LABELS: Record<string, { vi: string; en: string }> = {
   n: { vi: 'Danh từ', en: 'Noun' },
@@ -51,7 +52,7 @@ export interface ViewportBounds {
   maxBottom: number;
 }
 
-export interface LookupBookmarkPayload {
+export interface LookupVocabularyPayload {
   word: string;
   traditional?: string;
   simplified?: string;
@@ -72,24 +73,10 @@ export interface LookupDetailsPayload {
 
 export interface LookupPopupCallbacks {
   onOpenDetails?: (details: LookupDetailsPayload) => void | Promise<void>;
-  onBookmark?: (item: LookupBookmarkPayload) => boolean | void | Promise<boolean | void>;
-  isBookmarked?: (word: string, pinyin?: string) => boolean | Promise<boolean>;
-  speak?: (text: string, settings: ExtensionSettings) => SpeechPlaybackResult;
+  onSaveVocabulary?: (item: LookupVocabularyPayload) => boolean | void | Promise<boolean | void>;
+  isVocabularySaved?: (word: string, pinyin?: string) => boolean | Promise<boolean>;
+  speak?: (text: string, settings: SpeechSettings) => SpeechPlaybackResult;
   getSourceUrl?: () => string | undefined;
-}
-
-function sanitizeHttpSourceUrl(raw?: string): string | undefined {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return undefined;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
-    parsed.username = '';
-    parsed.password = '';
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
 }
 
 export function snapshotRect(rect: DOMRect | RectSnapshot): RectSnapshot {
@@ -559,7 +546,7 @@ export class LookupPopup {
   readonly optionsContainer: HTMLElement;
   readonly closeButton: HTMLButtonElement;
   readonly speakButton: HTMLButtonElement;
-  readonly bookmarkButton: HTMLButtonElement;
+  readonly saveVocabButton: HTMLButtonElement;
   readonly pinButton: HTMLButtonElement;
   readonly detailsButton: HTMLButtonElement;
 
@@ -588,7 +575,7 @@ export class LookupPopup {
 
   constructor(
     mount: HTMLElement | ShadowRoot,
-    private readonly getSettings: () => ExtensionSettings,
+    private readonly getSettings: () => WebLearningPublicSettings,
     private readonly callbacks: LookupPopupCallbacks = {},
     private readonly hooks: LookupPopupHooks = {}
   ) {
@@ -614,12 +601,12 @@ export class LookupPopup {
     this.speakButton.textContent = '🔊';
     this.speakButton.addEventListener('click', () => this.handleSpeak());
 
-    this.bookmarkButton = this.doc.createElement('button');
-    this.bookmarkButton.type = 'button';
-    this.bookmarkButton.className = 'mbt-lookup-bookmark';
-    this.bookmarkButton.textContent = '☆';
-    this.bookmarkButton.setAttribute('aria-pressed', 'false');
-    this.bookmarkButton.addEventListener('click', () => void this.handleBookmark());
+    this.saveVocabButton = this.doc.createElement('button');
+    this.saveVocabButton.type = 'button';
+    this.saveVocabButton.className = 'mbt-lookup-save-vocab';
+    this.saveVocabButton.textContent = '☆';
+    this.saveVocabButton.setAttribute('aria-pressed', 'false');
+    this.saveVocabButton.addEventListener('click', () => void this.handleSaveVocabulary());
 
     this.pinButton = this.doc.createElement('button');
     this.pinButton.type = 'button';
@@ -634,7 +621,7 @@ export class LookupPopup {
     this.closeButton.textContent = '×';
     this.closeButton.addEventListener('click', () => this.close(true));
 
-    toolbar.append(this.speakButton, this.bookmarkButton, this.pinButton, this.closeButton);
+    toolbar.append(this.speakButton, this.saveVocabButton, this.pinButton, this.closeButton);
     header.append(this.headword, toolbar);
 
     this.pinyinEl = this.doc.createElement('div');
@@ -771,9 +758,9 @@ export class LookupPopup {
     this.speakButton.setAttribute('aria-label', speakLabel);
     this.speakButton.title = speakLabel;
 
-    const bookmarkLabel = en ? 'Save word' : 'Lưu từ vựng';
-    this.bookmarkButton.setAttribute('aria-label', bookmarkLabel);
-    this.bookmarkButton.title = bookmarkLabel;
+    const saveLabel = en ? 'Save to Vocabulary' : 'Lưu vào từ vựng';
+    this.saveVocabButton.setAttribute('aria-label', saveLabel);
+    this.saveVocabButton.title = saveLabel;
 
     this.setPinned(this.pinnedState);
 
@@ -784,19 +771,19 @@ export class LookupPopup {
     this.detailsButton.textContent = en ? 'Open Details in Side Panel' : 'Mở chi tiết trong Side Panel';
   }
 
-  private setBookmarkedState(saved: boolean): void {
+  private setVocabularySavedState(saved: boolean): void {
     const en = this.getSettings().uiLocale === 'en';
     const label = saved
       ? en
         ? 'Remove from Vocabulary'
         : 'Bỏ khỏi sổ từ vựng'
       : en
-        ? 'Save word'
-        : 'Lưu từ vựng';
-    this.bookmarkButton.setAttribute('aria-pressed', String(saved));
-    this.bookmarkButton.textContent = saved ? '★' : '☆';
-    this.bookmarkButton.setAttribute('aria-label', label);
-    this.bookmarkButton.title = label;
+        ? 'Save to Vocabulary'
+        : 'Lưu vào từ vựng';
+    this.saveVocabButton.setAttribute('aria-pressed', String(saved));
+    this.saveVocabButton.textContent = saved ? '★' : '☆';
+    this.saveVocabButton.setAttribute('aria-label', label);
+    this.saveVocabButton.title = label;
   }
 
   openShell(rect: RectSnapshot, pinned = false): void {
@@ -804,7 +791,7 @@ export class LookupPopup {
     this.lastRect = snapshotRect(rect);
     this.savedItemId = undefined;
     this.setPinned(pinned);
-    this.setBookmarkedState(false);
+    this.setVocabularySavedState(false);
     this.clearNotice();
     this.syncLabels();
     this.optionsContainer.replaceChildren();
@@ -825,7 +812,7 @@ export class LookupPopup {
   showLoading(en: boolean): void {
     this.clearNotice();
     this.savedItemId = undefined;
-    this.setBookmarkedState(false);
+    this.setVocabularySavedState(false);
     this.resultEl.textContent = en ? 'Looking up…' : 'Đang tra nghĩa…';
     this.reposition();
   }
@@ -849,7 +836,7 @@ export class LookupPopup {
     this.currentMeaningText = firstMeaning;
 
     renderDictionaryEntry(this.resultEl, entry, context, en, translate);
-    void this.syncBookmarkState();
+    void this.syncVocabularySavedState();
     this.reposition();
   }
 
@@ -878,7 +865,7 @@ export class LookupPopup {
       }
       this.resultEl.append(list);
     }
-    void this.syncBookmarkState();
+    void this.syncVocabularySavedState();
     this.reposition();
   }
 
@@ -889,16 +876,16 @@ export class LookupPopup {
     this.reposition();
   }
 
-  private async syncBookmarkState(): Promise<void> {
+  private async syncVocabularySavedState(): Promise<void> {
     if (!this.currentWord) return;
     const wordSnapshot = this.currentWord;
     const pinyinSnapshot = this.currentPinyin;
     const meaningSnapshot = this.currentMeaningText;
     try {
-      if (this.callbacks.isBookmarked) {
-        const saved = await this.callbacks.isBookmarked(wordSnapshot, pinyinSnapshot);
+      if (this.callbacks.isVocabularySaved) {
+        const saved = await this.callbacks.isVocabularySaved(wordSnapshot, pinyinSnapshot);
         if (this.openState && this.currentWord === wordSnapshot) {
-          this.setBookmarkedState(Boolean(saved));
+          this.setVocabularySavedState(Boolean(saved));
         }
         return;
       }
@@ -916,15 +903,15 @@ export class LookupPopup {
         if (this.openState && this.currentWord === wordSnapshot && res?.ok) {
           const item = res.item as { id?: string } | undefined;
           this.savedItemId = res.saved ? item?.id : undefined;
-          this.setBookmarkedState(Boolean(res.saved));
+          this.setVocabularySavedState(Boolean(res.saved));
         }
       }
     } catch {
-      // Ignore bookmark lookup errors so popup remains responsive
+      // Ignore Vocabulary Item check errors so popup remains responsive
     }
   }
 
-  private getSpeechText(settings: ExtensionSettings): string {
+  private getSpeechText(settings: SpeechSettings): string {
     if (this.currentEntry) {
       return settings.speechLang === 'zh-CN'
         ? this.currentEntry.simplified || this.currentWord
@@ -954,15 +941,15 @@ export class LookupPopup {
     }
   }
 
-  private async handleBookmark(): Promise<void> {
+  private async handleSaveVocabulary(): Promise<void> {
     const settings = this.getSettings();
     const en = settings.uiLocale === 'en';
     const captureSourceUrl = Boolean(settings.vocabCaptureSourceUrl);
     const sourceUrl = captureSourceUrl
-      ? sanitizeHttpSourceUrl(this.callbacks.getSourceUrl?.() ?? this.win.location?.href)
+      ? sanitizeVocabularySourceUrl(this.callbacks.getSourceUrl?.() ?? this.win.location?.href)
       : undefined;
 
-    const payload: LookupBookmarkPayload = {
+    const payload: LookupVocabularyPayload = {
       word: this.currentWord,
       ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
       ...(this.currentEntry?.simplified ? { simplified: this.currentEntry.simplified } : {}),
@@ -977,32 +964,32 @@ export class LookupPopup {
     const EventCtor =
       (this.win as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent ?? CustomEvent;
     this.element.dispatchEvent(
-      new EventCtor('mbt:lookup-bookmark', {
+      new EventCtor('mbt:lookup-save-vocab', {
         detail: payload,
         bubbles: true,
         composed: true
       })
     );
 
-    if (this.callbacks.onBookmark) {
+    if (this.callbacks.onSaveVocabulary) {
       try {
-        const result = await this.callbacks.onBookmark(payload);
+        const result = await this.callbacks.onSaveVocabulary(payload);
         const nextSaved =
           typeof result === 'boolean'
             ? result
-            : this.bookmarkButton.getAttribute('aria-pressed') !== 'true';
-        this.setBookmarkedState(nextSaved);
+            : this.saveVocabButton.getAttribute('aria-pressed') !== 'true';
+        this.setVocabularySavedState(nextSaved);
         this.clearNotice();
       } catch {
         this.setNotice(
-          en ? 'Could not save word right now.' : 'Không thể lưu từ vựng lúc này.'
+          en ? 'Could not save Vocabulary Item right now.' : 'Không thể lưu từ vựng lúc này.'
         );
       }
       return;
     }
 
     if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
-      const currentlySaved = this.bookmarkButton.getAttribute('aria-pressed') === 'true';
+      const currentlySaved = this.saveVocabButton.getAttribute('aria-pressed') === 'true';
       try {
         if (currentlySaved) {
           const res = await chrome.runtime.sendMessage({
@@ -1016,7 +1003,7 @@ export class LookupPopup {
           });
           if (!res?.ok) throw new Error('Remove failed');
           this.savedItemId = undefined;
-          this.setBookmarkedState(false);
+          this.setVocabularySavedState(false);
           this.clearNotice();
         } else {
           const res = await chrome.runtime.sendMessage({
@@ -1035,12 +1022,12 @@ export class LookupPopup {
           if (!res?.ok) throw new Error('Save failed');
           const savedItem = res.item as { id?: string } | undefined;
           this.savedItemId = savedItem?.id;
-          this.setBookmarkedState(true);
+          this.setVocabularySavedState(true);
           this.clearNotice();
         }
       } catch {
         this.setNotice(
-          en ? 'Could not save word right now.' : 'Không thể lưu từ vựng lúc này.'
+          en ? 'Could not save Vocabulary Item right now.' : 'Không thể lưu từ vựng lúc này.'
         );
       }
       return;

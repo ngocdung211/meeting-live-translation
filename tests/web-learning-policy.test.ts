@@ -34,6 +34,7 @@ describe('Web Learning site policy & Site Blacklist', () => {
   it('normalizes hostnames and matches exact or subdomain entries without false suffixes', () => {
     expect(normalizeBlacklistHostname('HTTPS://ZH.WIKIPEDIA.ORG:443/wiki/Test')).toBe('zh.wikipedia.org');
     expect(normalizeBlacklistHostname('  example.com.  ')).toBe('example.com');
+    expect(normalizeBlacklistHostname('chrome://extensions')).toBe('');
     expect(normalizeBlacklistHostname('')).toBe('');
 
     const list = ['example.com', 'https://news.ycombinator.com/item?id=1'];

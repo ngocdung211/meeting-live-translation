@@ -50,6 +50,18 @@ describe('Site hostname normalization, Reading Mode & Site Blacklist storage', (
     expect(normalizeSiteHostname('')).toBeNull();
   });
 
+  it('matches both exact hostnames and subdomains in isHostBlacklisted and getReadingModeForHost', () => {
+    const settings = {
+      siteBlacklist: ['wikipedia.org', 'https://news.pts.org.tw:8080/article/1'],
+      siteReadingModes: { 'zh.wikipedia.org': 'pinyin' as const }
+    };
+    expect(isHostBlacklisted(settings, 'wikipedia.org')).toBe(true);
+    expect(isHostBlacklisted(settings, 'zh.wikipedia.org')).toBe(true);
+    expect(isHostBlacklisted(settings, 'news.pts.org.tw')).toBe(true);
+    expect(isHostBlacklisted(settings, 'evil-wikipedia.org')).toBe(false);
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('off');
+  });
+
   it('persists per-site Reading Mode and Site Blacklist and disables Reading Mode when blacklisted', async () => {
     stubChromeStorage();
 
@@ -80,11 +92,17 @@ describe('Site hostname normalization, Reading Mode & Site Blacklist storage', (
 });
 
 describe('Background Current Site handlers', () => {
-  async function startBackgroundWorker(tabs: Array<{ id: number; url: string; active?: boolean }>) {
+  async function startBackgroundWorker(
+    tabs: Array<{ id: number; url: string; active?: boolean }>,
+    initialStore: Record<string, unknown> = {}
+  ) {
     vi.resetModules();
-    const store: Record<string, unknown> = { mbt_gemma4_clean_v10: true };
+    const store: Record<string, unknown> = { mbt_gemma4_clean_v10: true, ...initialStore };
     const tabMessages: Array<{ tabId: number; message: unknown }> = [];
     const runtimeMessages: unknown[] = [];
+    const storageChangeListeners: Array<
+      (changes: Record<string, chrome.storage.StorageChange>, area: string) => void
+    > = [];
     let onMessage!: (message: unknown, sender: object, reply: (res: unknown) => void) => void;
 
     vi.stubGlobal('chrome', {
@@ -99,7 +117,9 @@ describe('Background Current Site handlers', () => {
             delete store[key];
           }
         },
-        onChanged: { addListener: () => {} }
+        onChanged: {
+          addListener: (cb: (typeof storageChangeListeners)[number]) => storageChangeListeners.push(cb)
+        }
       },
       sidePanel: {
         setPanelBehavior: async () => {},
@@ -131,8 +151,66 @@ describe('Background Current Site handlers', () => {
       new Promise<Record<string, unknown>>((resolve) =>
         onMessage(message, sender, (res) => resolve(res as Record<string, unknown>))
       );
-    return { send, store, tabMessages, runtimeMessages };
+    return { send, store, tabMessages, runtimeMessages, storageChangeListeners };
   }
+
+  it('serves sanitized WebLearningPublicSettings via GET_WEB_LEARNING_SETTINGS and broadcasts updates without API keys', async () => {
+    const tabs = [
+      { id: 10, url: 'https://zh.wikipedia.org/wiki/台灣', active: true },
+      { id: 11, url: 'chrome://extensions', active: false }
+    ];
+    const worker = await startBackgroundWorker(tabs, {
+      mbt_settings_v1: {
+        uiLocale: 'en',
+        geminiApiKey: 'AIzaSecretTopSecret',
+        groqApiKey: 'gsk_SecretTopSecret',
+        webLearningEnabled: true,
+        webHoverLookupEnabled: false,
+        siteBlacklist: ['example.com']
+      }
+    });
+
+    const res = await worker.send({ type: 'GET_WEB_LEARNING_SETTINGS' });
+    expect(res.ok).toBe(true);
+    expect(res.settings).toMatchObject({
+      uiLocale: 'en',
+      webLearningEnabled: true,
+      webHoverLookupEnabled: false,
+      siteBlacklist: ['example.com']
+    });
+    expect(res.settings).not.toHaveProperty('geminiApiKey');
+    expect(res.settings).not.toHaveProperty('groqApiKey');
+    expect(JSON.stringify(res)).not.toContain('AIzaSecretTopSecret');
+    expect(JSON.stringify(res)).not.toContain('gsk_SecretTopSecret');
+
+    worker.tabMessages.length = 0;
+    const updatedSettings = {
+      ...(worker.store.mbt_settings_v1 as Record<string, unknown>),
+      webHoverLookupEnabled: true,
+      geminiApiKey: 'AIzaUpdatedSecret',
+      groqApiKey: 'gsk_UpdatedSecret'
+    };
+    worker.store.mbt_settings_v1 = updatedSettings;
+    worker.storageChangeListeners.forEach((cb) =>
+      cb({ mbt_settings_v1: { newValue: updatedSettings } }, 'local')
+    );
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(worker.tabMessages).toEqual([
+      {
+        tabId: 10,
+        message: {
+          type: 'WEB_LEARNING_SETTINGS_UPDATED',
+          settings: expect.objectContaining({
+            uiLocale: 'en',
+            webHoverLookupEnabled: true
+          })
+        }
+      }
+    ]);
+    expect(JSON.stringify(worker.tabMessages)).not.toContain('AIzaUpdatedSecret');
+    expect(JSON.stringify(worker.tabMessages)).not.toContain('gsk_UpdatedSecret');
+  });
 
   it('reports active tab site state and broadcasts Reading Mode and Blacklist updates', async () => {
     const tabs = [

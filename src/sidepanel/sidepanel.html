@@ -355,9 +355,29 @@
           </label>
 
           <label class="row-item clickable" for="chk-settings-vocab-capture-url">
-            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi đánh dấu (tắt mặc định)</span>
+            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
             <input type="checkbox" id="chk-settings-vocab-capture-url" />
           </label>
+        </section>
+      </div>
+
+      <!-- Group 1c1: Per-Site Reading Mode Defaults Management -->
+      <div id="site-reading-modes-group" class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secSiteReadingModes">CHẾ ĐỘ ĐỌC MẶC ĐỊNH THEO TRANG</span>
+          <button
+            id="btn-reset-all-reading-modes"
+            type="button"
+            class="btn btn-xs hidden"
+            data-i18n="btnResetAllReadingModes"
+          >
+            Đặt lại tất cả
+          </button>
+        </div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <div id="site-reading-modes-list" class="site-reading-list"></div>
+          </div>
         </section>
       </div>
 
@@ -1019,7 +1039,7 @@
         <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
           <input type="checkbox" id="chk-vocab-capture-url" />
           <span data-i18n="lblVocabCaptureUrl">
-            Lưu URL trang nguồn khi đánh dấu (tắt mặc định)
+            Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
           </span>
         </label>
       </div>

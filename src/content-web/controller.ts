@@ -22,10 +22,10 @@ import { shouldEnableWebLearning } from '../shared/site-blacklist';
 import {
   getReadingModeForHost,
   normalizeSiteHostname,
-  type ExtensionSettings,
   type PageTranslationMode,
   type ReadingAnnotationToken,
-  type ReadingMode
+  type ReadingMode,
+  type WebLearningPublicSettings
 } from '../shared/types';
 import {
   extractContextSentence,
@@ -95,7 +95,7 @@ export interface WebLearningControllerOptions {
   doc?: Document;
   win?: Window;
   url?: string;
-  getSettings: () => ExtensionSettings;
+  getSettings: () => WebLearningPublicSettings;
   adapter?: WebLearningAdapter;
   popupCallbacks?: LookupPopupCallbacks;
   hoverDelayMs?: number;
@@ -192,6 +192,57 @@ function extractSelectionContext(range: Range, selectedText: string): string {
     return extractContextSentence(containerText, range.startOffset) || selectedText.slice(0, 140);
   }
   return selectedText.slice(0, 140);
+}
+
+interface SurroundingContext {
+  before: string;
+  after: string;
+}
+
+function extractSurroundingContext(
+  text: string,
+  start: number,
+  end: number,
+  radius = 16
+): SurroundingContext {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  return {
+    before: text.slice(Math.max(0, safeStart - radius), safeStart),
+    after: text.slice(safeEnd, Math.min(text.length, safeEnd + radius))
+  };
+}
+
+function resolveSelectionSurrounding(
+  selection: PendingSelection,
+  match: DictionarySpanMatch
+): SurroundingContext {
+  const containerText = selection.range.startContainer?.textContent;
+  if (
+    typeof containerText === 'string' &&
+    selection.range.startContainer === selection.range.endContainer &&
+    selection.range.startContainer.nodeType === Node.TEXT_NODE &&
+    selection.range.toString() === selection.text
+  ) {
+    return extractSurroundingContext(
+      containerText,
+      selection.range.startOffset + match.start,
+      selection.range.startOffset + match.end
+    );
+  }
+  const fromSelection = extractSurroundingContext(selection.text, match.start, match.end);
+  if (fromSelection.before || fromSelection.after) {
+    return fromSelection;
+  }
+  const idx = selection.contextSentence.indexOf(match.matchedWord);
+  if (idx >= 0) {
+    return extractSurroundingContext(
+      selection.contextSentence,
+      idx,
+      idx + match.matchedWord.length
+    );
+  }
+  return { before: '', after: '' };
 }
 
 export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
@@ -293,7 +344,7 @@ export class WebLearningController {
   private readonly doc: Document;
   private readonly win: Window;
   private readonly url: string;
-  private readonly getSettings: () => ExtensionSettings;
+  private readonly getSettings: () => WebLearningPublicSettings;
   private readonly adapter: WebLearningAdapter;
   private readonly popupCallbacks: LookupPopupCallbacks;
   private readonly hoverDelayMs: number;
@@ -349,7 +400,7 @@ export class WebLearningController {
     return this.readingMode?.getMode() ?? 'off';
   }
 
-  updateSettings(nextSettings: ExtensionSettings): void {
+  updateSettings(nextSettings: WebLearningPublicSettings): void {
     if (this.destroyed) return;
     const shouldBeActive = shouldEnableWebLearning(nextSettings, this.url);
     if (!shouldBeActive) {
@@ -380,7 +431,7 @@ export class WebLearningController {
     this.deactivate();
   }
 
-  private activate(initialSettings?: ExtensionSettings): void {
+  private activate(initialSettings?: WebLearningPublicSettings): void {
     if (this.active || this.destroyed) return;
     this.active = true;
 
@@ -537,7 +588,7 @@ export class WebLearningController {
     this.lastSelectionSnapshot = null;
   }
 
-  private syncReadingMode(settings: ExtensionSettings): Promise<void> {
+  private syncReadingMode(settings: WebLearningPublicSettings): Promise<void> {
     if (!this.readingMode) return Promise.resolve();
     const hostname = normalizeSiteHostname(this.url);
     const nextMode = shouldEnableWebLearning(settings, this.url)
@@ -804,7 +855,9 @@ export class WebLearningController {
 
   private async performHoverLookup(hit: CaretHitResult): Promise<void> {
     if (!this.popup) return;
-    this.translationCard?.close();
+    if (this.translationCard && !this.translationCard.isPinned()) {
+      this.translationCard.close();
+    }
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
@@ -834,7 +887,8 @@ export class WebLearningController {
         }
       }
 
-      this.renderSpanMatch(match, hit.contextSentence, reqId, popupReqId);
+      const surrounding = extractSurroundingContext(hit.text, match.start, match.end);
+      this.renderSpanMatch(match, hit.contextSentence, surrounding, reqId, popupReqId);
     } catch {
       if (this.isStale(reqId, popupReqId)) return;
       this.popup.showError(en);
@@ -870,7 +924,8 @@ export class WebLearningController {
         return;
       }
 
-      this.renderSpanMatch(match, selection.contextSentence, reqId, popupReqId);
+      const surrounding = resolveSelectionSurrounding(selection, match);
+      this.renderSpanMatch(match, selection.contextSentence, surrounding, reqId, popupReqId);
     } catch {
       if (this.isStale(reqId, popupReqId)) return;
       this.popup.showError(en);
@@ -890,6 +945,7 @@ export class WebLearningController {
   private renderSpanMatch(
     match: DictionarySpanMatch,
     contextSentence: string,
+    surrounding: SurroundingContext,
     reqId: number,
     popupReqId: number
   ): void {
@@ -904,9 +960,10 @@ export class WebLearningController {
     this.renderAlternativeChips(
       [match.matchedWord, ...match.alternatives.slice(0, 4)],
       match.matchedWord,
-      contextSentence
+      contextSentence,
+      surrounding
     );
-    this.showResolvedEntry(entry, contextSentence);
+    this.showResolvedEntry(entry, contextSentence, surrounding);
 
     if (this.isStale(reqId, popupReqId)) return;
     this.popup.reposition();
@@ -915,7 +972,8 @@ export class WebLearningController {
   private renderAlternativeChips(
     words: string[],
     activeWord: string,
-    contextSentence: string
+    contextSentence: string,
+    surrounding: SurroundingContext
   ): void {
     if (!this.popup) return;
     const uniqueWords = Array.from(new Set(words.filter(Boolean)));
@@ -929,7 +987,7 @@ export class WebLearningController {
       button.setAttribute('aria-pressed', String(word === activeWord));
       button.addEventListener('click', () => {
         if (button.getAttribute('aria-pressed') === 'true') return;
-        void this.selectAlternativeWord(word, uniqueWords, contextSentence);
+        void this.selectAlternativeWord(word, uniqueWords, contextSentence, surrounding);
       });
       this.popup.optionsContainer.append(button);
     }
@@ -938,14 +996,15 @@ export class WebLearningController {
   private async selectAlternativeWord(
     word: string,
     allWords: string[],
-    contextSentence: string
+    contextSentence: string,
+    surrounding: SurroundingContext
   ): Promise<void> {
     if (!this.popup) return;
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
 
-    this.renderAlternativeChips(allWords, word, contextSentence);
+    this.renderAlternativeChips(allWords, word, contextSentence, surrounding);
     this.popup.setHeadword(word, '', contextSentence);
     this.popup.showLoading(en);
 
@@ -959,21 +1018,25 @@ export class WebLearningController {
         this.popup.showError(en);
         return;
       }
-      this.showResolvedEntry(entry, contextSentence);
+      this.showResolvedEntry(entry, contextSentence, surrounding);
     } catch {
       if (this.isStale(reqId, popupReqId)) return;
       this.popup.showError(en);
     }
   }
 
-  private showResolvedEntry(entry: DictionaryEntry, contextSentence: string): void {
+  private showResolvedEntry(
+    entry: DictionaryEntry,
+    contextSentence: string,
+    surrounding: SurroundingContext = { before: '', after: '' }
+  ): void {
     if (!this.popup) return;
     const en = this.getSettings().uiLocale === 'en';
     const primaryPinyin = entry.readings[0]?.pinyin ?? '';
     this.popup.setHeadword(entry.word, primaryPinyin, contextSentence);
     this.popup.showDictionaryEntry(
       entry,
-      { before: '', after: '', pinyin: primaryPinyin },
+      { before: surrounding.before, after: surrounding.after, pinyin: primaryPinyin },
       en,
       (pinyin) =>
         this.adapter.translateSenses

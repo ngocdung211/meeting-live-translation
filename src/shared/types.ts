@@ -270,6 +270,15 @@ export type RuntimeMessage =
       candidates?: string[];
       targetLang?: string;
     }
+  | {
+      type: 'LOOKUP_SPAN';
+      text: string;
+      anchorOffset: number;
+    }
+  | {
+      type: 'LOOKUP_CHARACTER';
+      char: string;
+    }
   | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
   | {
       type: 'LOOKUP_WORD_GLOSSES';

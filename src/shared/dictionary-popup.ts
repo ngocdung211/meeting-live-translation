@@ -155,6 +155,10 @@ export function renderDictionaryEntry(
   const sources = document.createElement('footer');
   sources.append(en ? 'Sources · ' : 'Nguồn · ');
   appendSource(sources, 'CC-CEDICT', 'https://www.mdbg.net/chinese/dictionary?wdqb=' + encodeURIComponent(entry.word));
+  if (entry.readings.some((reading) => reading.source === 'cvdict' || reading.senses.some((s) => s.source === 'cvdict'))) {
+    sources.append(' · ');
+    appendSource(sources, 'CVDICT', 'https://github.com/ph0ngp/CVDICT');
+  }
   if (entry.readings.some((reading) => reading.source === 'wiktionary')) {
     sources.append(' · ');
     appendSource(sources, 'Wiktionary', 'https://vi.wiktionary.org/wiki/' + encodeURIComponent(entry.traditional));

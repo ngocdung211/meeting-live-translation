@@ -108,6 +108,7 @@ describe('Background Current Site handlers', () => {
     vi.stubGlobal('chrome', {
       storage: {
         local: {
+          setAccessLevel: vi.fn(async () => {}),
           get: async (keys: string | string[]) =>
             Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
           set: async (fields: Record<string, unknown>) => {
@@ -153,6 +154,42 @@ describe('Background Current Site handlers', () => {
       );
     return { send, store, tabMessages, runtimeMessages, storageChangeListeners };
   }
+
+  it('isolates credentials across content startup and live updates', async () => {
+    const tabs = ['meet.google.com', 'www.youtube.com', 'notebooklm.google.com', 'example.org']
+      .map((host, id) => ({ id: id + 1, url: 'https://' + host + '/' }));
+    const settings = { geminiApiKey: 'SECRET', groqApiKey: 'SECRET', futureKey: 'SECRET', overlayHeight: 300 };
+    const worker = await startBackgroundWorker(tabs, { mbt_settings_v1: settings });
+    expect(chrome.storage.local.setAccessLevel).toHaveBeenCalledWith({ accessLevel: 'TRUSTED_CONTEXTS' });
+    for (const tab of tabs.slice(0, 2)) {
+      const response = await worker.send({ type: 'GET_CAPTION_SETTINGS' }, tab);
+      expect(response.settings).toMatchObject({ overlayHeight: 300 });
+      expect(JSON.stringify(response)).not.toContain('SECRET');
+    }
+    const notebook = await worker.send({ type: 'GET_NOTEBOOK_STATE' }, tabs[2]);
+    expect(notebook.ok).toBe(true);
+    expect(JSON.stringify(notebook)).not.toContain('SECRET');
+    worker.storageChangeListeners.forEach(cb => cb({ mbt_settings_v1: { newValue: settings } }, 'local'));
+    await vi.waitFor(() => expect(worker.tabMessages.filter(t =>
+      (t.message as any).type === 'CAPTION_SETTINGS_UPDATED')).toHaveLength(2));
+    expect(JSON.stringify([worker.tabMessages, worker.runtimeMessages])).not.toContain('SECRET');
+  });
+
+  it('limits overlay and notebook writes by sender and field', async () => {
+    const worker = await startBackgroundWorker([], { mbt_settings_v1: { geminiApiKey: 'SECRET' } });
+    const overlay = { type: 'UPDATE_CONTENT_SETTINGS', patch: { overlayWidth: 450, geminiApiKey: 'bad' } };
+    expect((await worker.send(overlay, { url: 'https://example.org/' })).ok).toBe(false);
+    expect((await worker.send(overlay, { url: 'https://meet.google.com/' })).ok).toBe(true);
+    const notebook = { type: 'UPDATE_CONTENT_SETTINGS', patch: {
+      exportIncludeTranslation: false, overlayWidth: 10,
+      savedNotebooks: [{ id: 'abc', title: 'Course', url: 'https://notebooklm.google.com/notebook/abc' }]
+    } };
+    expect((await worker.send(notebook, { url: 'https://notebooklm.google.com/' })).ok).toBe(true);
+    expect(worker.store.mbt_settings_v1).toMatchObject({
+      overlayWidth: 450, geminiApiKey: 'SECRET', exportIncludeTranslation: false,
+      savedNotebooks: notebook.patch.savedNotebooks
+    });
+  });
 
   it('serves sanitized WebLearningPublicSettings via GET_WEB_LEARNING_SETTINGS and broadcasts updates without API keys', async () => {
     const tabs = [

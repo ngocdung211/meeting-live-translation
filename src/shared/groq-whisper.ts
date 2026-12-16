@@ -197,8 +197,7 @@ export async function transcribeWithGroqWhisper(
           : 'Groq rate limit exceeded (HTTP 429)'
       );
     }
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Groq HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+    throw new Error(`Groq HTTP ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -264,7 +263,7 @@ export async function testGroqApiKey(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : String(err)
+      message: (err instanceof Error ? err.message : String(err)).split(cleanKey).join('[REDACTED]')
     };
   } finally {
     clearTimeout(timer);

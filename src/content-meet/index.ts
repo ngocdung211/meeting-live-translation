@@ -1,6 +1,6 @@
 import { EmittedSegment, RollingCaptionProcessor } from '../shared/segmenter';
-import { getSettings, onSettingsChanged } from '../shared/storage';
-import { ExtensionSettings, RuntimeMessage } from '../shared/types';
+import { type CaptionSettings, getSettings, onSettingsChanged, saveSettings } from '../shared/content-settings';
+import { RuntimeMessage } from '../shared/types';
 import {
   applyNativeCaptionVisibility,
   detectMeetingCode,
@@ -12,7 +12,7 @@ import {
 } from './dom-detector';
 import { FloatingSubtitleOverlay } from './floating-overlay';
 
-let currentSettings: ExtensionSettings;
+let currentSettings: CaptionSettings;
 let overlay: FloatingSubtitleOverlay | null = null;
 let processor: RollingCaptionProcessor;
 let customPickedRoot: HTMLElement | null = null;
@@ -31,7 +31,7 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-function shouldHideMeetNativeCaptions(s: ExtensionSettings): boolean {
+function shouldHideMeetNativeCaptions(s: CaptionSettings): boolean {
   // Never leave Meet native captions hidden when the user hides the floating subtitle box!
   return Boolean(s.hideNativeCaptions && s.showFloatingBox);
 }
@@ -156,9 +156,7 @@ async function initMeetExtension(): Promise<void> {
         activeCaptionContainer,
         shouldHideMeetNativeCaptions(currentSettings)
       );
-      import('../shared/storage').then(({ saveSettings }) => {
-        saveSettings({ showFloatingBox: nextShow }).catch(() => {});
-      });
+      saveSettings({ showFloatingBox: nextShow }).catch(() => {});
     } else if (e.code === 'KeyW') {
       if (!overlay?.isPictureInPictureSupported()) {
         // Do not hijack browser key when PiP is unavailable, and notify user clearly

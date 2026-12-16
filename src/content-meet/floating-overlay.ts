@@ -5,11 +5,10 @@ import {
 } from '../shared/chinese-nlp';
 import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
 import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
-import { saveSettings } from '../shared/storage';
+import { type CaptionSettings, saveSettings } from '../shared/content-settings';
 import {
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_OVERLAY_WIDTH,
-  ExtensionSettings,
   TranscriptSegment
 } from '../shared/types';
 
@@ -382,7 +381,7 @@ export class FloatingSubtitleOverlay {
   private pipCaptionLookup: CaptionLookup | null = null;
   private readonly inlineGloss = new InlineGlossClient();
 
-  private settings: ExtensionSettings;
+  private settings: CaptionSettings;
   private callbacks: OverlayCallbacks;
   private segments: TranscriptSegment[] = [];
   private autoScroll = true;
@@ -416,7 +415,7 @@ export class FloatingSubtitleOverlay {
     });
   };
 
-  constructor(initialSettings: ExtensionSettings, callbacks: OverlayCallbacks = {}) {
+  constructor(initialSettings: CaptionSettings, callbacks: OverlayCallbacks = {}) {
     this.settings = initialSettings;
     this.callbacks = callbacks;
 
@@ -554,7 +553,7 @@ export class FloatingSubtitleOverlay {
     }
   }
 
-  private computeVisualSettingsKey(s: ExtensionSettings): string {
+  private computeVisualSettingsKey(s: CaptionSettings): string {
     return [
       s.sourceLang,
       s.targetLang,
@@ -1244,7 +1243,7 @@ export class FloatingSubtitleOverlay {
     }
   }
 
-  public applySettings(settings: ExtensionSettings): void {
+  public applySettings(settings: CaptionSettings): void {
     const prevVisualKey = this.visualSettingsKey;
     const nextVisualKey = this.computeVisualSettingsKey(settings);
     this.settings = settings;

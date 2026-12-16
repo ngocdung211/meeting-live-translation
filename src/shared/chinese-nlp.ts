@@ -1,7 +1,7 @@
+import type { CaptionSettings } from './content-settings';
 import * as OpenCCT2CN from 'opencc-js/t2cn';
 import { pinyin } from 'pinyin-pro';
 import { HSK_WORDS_BY_LEVEL } from './hsk-data';
-import { ExtensionSettings } from './types';
 
 export interface AnalyzedToken {
   surface: string;
@@ -235,7 +235,7 @@ export function analyzeChineseSentence(text: string): AnalyzedToken[] {
  */
 export function evaluateTokenVisualStyle(
   token: AnalyzedToken,
-  settings: ExtensionSettings,
+  settings: CaptionSettings,
   knownWords: Set<string>,
   savedWords: Set<string>
 ): TokenVisualStyle {

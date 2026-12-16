@@ -147,6 +147,22 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     }
   });
 
+  for (const url of [
+    'https://meet.google.com/abc-defg-hij',
+    'https://www.youtube.com/watch?v=ABCdef12345'
+  ]) {
+    test(`activates the caption overlay on ${new URL(url).host}`, async () => {
+      const page = await context.newPage();
+      await page.route(url, route => route.fulfill({
+        contentType: 'text/html',
+        body: '<main id="movie_player"></main>'
+      }));
+      await page.goto(url);
+      await expect(page.locator('#mbt-overlay-host')).toBeAttached();
+      await page.close();
+    });
+  }
+
   test('card wraps offline readings with words and retains contextual pronunciation', async () => {
     const page = await context.newPage();
     await page.setViewportSize({width: 290, height: 600});

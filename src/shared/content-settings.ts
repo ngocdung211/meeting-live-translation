@@ -31,6 +31,7 @@ export function onSettingsChanged(callback: (settings: CaptionSettings) => void)
 }
 
 export type ContentPatch = Partial<Pick<ExtensionSettings,
+  'cardPinyin' | 'cardHanViet' | 'cardCharacters' |
   'showFloatingBox' | 'overlayWidth' | 'overlayHeight' | 'overlayLeft' | 'overlayTop' |
   'savedNotebooks' | 'exportIncludePinyin' | 'exportIncludeTranslation'
 >>;

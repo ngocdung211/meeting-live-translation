@@ -1,3 +1,5 @@
+import { saveSettings } from '../shared/content-settings';
+import type { AnnotateReadingFn } from './reading-mode';
 import { speakChineseText } from '../shared/speech';
 import {
   clampPopupPosition,
@@ -85,11 +87,30 @@ export const TRANSLATION_CARD_STYLES = `
     border: 1px solid #e2e8f0;
     color: #475569;
     font-size: 12.5px;
-    max-height: 96px;
+    max-height: max(96px, 3em);
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .mbt-tr-unit {
+    cursor: pointer;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    vertical-align: middle;
+    max-width: 100%;
+    text-align: center;
+    margin-inline: 2px;
+  }
+  .mbt-tr-unit::before, .mbt-tr-unit::after {
+    font-size: .62em;
+    line-height: 1.2;
+    user-select: none;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .mbt-tr-unit[data-pinyin]::before { content: attr(data-pinyin); }
+  .mbt-tr-unit[data-han-viet]::after { content: attr(data-han-viet); }
   .mbt-tr-loading {
     margin-top: 8px;
     color: #475569;
@@ -180,7 +201,11 @@ export const TRANSLATION_CARD_STYLES = `
   }
 `;
 
+const readingKeys = ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const;
+
 export interface TranslationCardHooks {
+  annotate?: AnnotateReadingFn;
+  onWordLookup?: (word: string, sentence: string, rect: RectSnapshot) => void;
   isEventInsideTarget?: (event: Event) => boolean;
   getAnchorRect?: () => RectSnapshot | null;
   onClosed?: () => void;
@@ -207,6 +232,9 @@ export class TranslationCard {
   private readonly providerEl: HTMLElement;
   private readonly pinButton: HTMLButtonElement;
   private readonly closeButton: HTMLButtonElement;
+  private readonly readingButtons = new Map<typeof readingKeys[number], HTMLButtonElement>();
+  private lookupTimer = 0;
+  private annotationId = 0;
   private readonly sourceEl: HTMLElement;
   private readonly loadingEl: HTMLElement;
   private readonly outputEl: HTMLElement;
@@ -355,7 +383,12 @@ export class TranslationCard {
     this.speakButton.className = 'mbt-tr-speak';
     const speak = () => speakChineseText(this.currentSourceText, this.getSettings(), {win: this.win});
     this.speakButton.addEventListener('click', speak);
-    this.sourceEl.addEventListener('dblclick', speak);
+    this.sourceEl.addEventListener('dblclick', event => {
+      this.win.clearTimeout(this.lookupTimer);
+      const unit = (event.target as Element).closest('.mbt-tr-unit');
+      if (unit) speakChineseText(unit.textContent!, this.getSettings(), {win: this.win});
+      else speak();
+    });
     this.saveButton = this.doc.createElement('button');
     this.saveButton.type = 'button';
     this.saveButton.className = 'mbt-tr-save';
@@ -367,8 +400,21 @@ export class TranslationCard {
     this.win.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change',
       () => this.applyAppearance(), {signal: this.listeners.signal});
 
+    const controls = this.doc.createElement('div');
+    for (const key of readingKeys) {
+      const button = this.doc.createElement('button');
+      button.type = 'button';
+      if (key === 'cardCharacters') button.className = 'mbt-tr-characters';
+      button.addEventListener('click', () => {
+        void saveSettings({[key]: button.getAttribute('aria-pressed') !== 'true'});
+      });
+      this.readingButtons.set(key, button);
+      controls.append(button);
+    }
+    controls.hidden = !hooks.annotate;
     this.element.append(
       header,
+      controls,
       this.sourceEl,
       this.loadingEl,
       this.outputEl,
@@ -429,12 +475,66 @@ export class TranslationCard {
 
   applyAppearance(): void {
     const settings = this.getSettings();
+    if (this.openState && this.hooks.annotate) {
+      const labels = ['Pinyin', 'Hán Việt', settings.uiLocale === 'en' ? 'Characters' : 'Từng chữ'];
+      readingKeys.forEach((key, index) => {
+        const button = this.readingButtons.get(key)!;
+        button.textContent = labels[index];
+        button.setAttribute('aria-pressed', String(settings[key] ?? (key !== 'cardCharacters')));
+      });
+      void this.renderReadings(this.hooks.annotate, settings);
+    }
     const systemDark = this.win.matchMedia?.('(prefers-color-scheme: dark)').matches;
     this.element.dataset.theme = settings.cardTheme && settings.cardTheme !== 'system'
       ? settings.cardTheme : systemDark ? 'dark' : 'light';
     this.element.style.setProperty('--card-width', `${settings.cardWidth ?? 390}px`);
     this.sourceEl.style.fontSize = `${settings.cardChineseSize ?? 18}px`;
     this.outputEl.style.fontSize = `${settings.cardVietnameseSize ?? 14}px`;
+  }
+
+  private async renderReadings(annotate: AnnotateReadingFn, settings: WebLearningPublicSettings): Promise<void> {
+    const id = ++this.annotationId;
+    const text = this.currentSourceText;
+    try {
+      const [tokens] = await annotate([text], settings.cardCharacters ? 'both_char' : 'both');
+      if (id !== this.annotationId || !this.openState || tokens?.map(t => t.text).join('') !== text) return;
+      // Generated readings leave the original sentence intact for selection and copying.
+      this.sourceEl.replaceChildren(...tokens.map(token => {
+        if (!/\p{Script=Han}/u.test(token.text)) return token.text;
+        const unit = this.doc.createElement('span');
+        unit.className = 'mbt-tr-unit';
+        unit.textContent = token.text;
+        unit.tabIndex = 0;
+        unit.setAttribute('role', 'button');
+        const lookup = () => {
+          if (!unit.isConnected || !this.openState) return;
+          this.hooks.onWordLookup?.(token.text, text, snapshotRect(unit.getBoundingClientRect()));
+        };
+        unit.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          lookup();
+        });
+        unit.addEventListener('click', event => {
+          this.win.clearTimeout(this.lookupTimer);
+          // Give double-click speech and drag selections precedence over lookup.
+          const selection = this.doc.getSelection();
+          if (event.detail > 1 || (selection && !selection.isCollapsed &&
+              (this.sourceEl.contains(selection.anchorNode) || selection.containsNode(unit, true)))) return;
+          this.lookupTimer = this.win.setTimeout(lookup, 350);
+        });
+        if (settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
+        if (settings.cardHanViet !== false && token.hanViet) {
+          unit.dataset.hanViet = token.hanViet;
+          if (token.hanVietSource === 'character-derived') {
+            unit.title = settings.uiLocale === 'en' ? 'Character-derived Hán Việt' : 'Hán Việt ghép từ từng chữ';
+          }
+        }
+        return unit;
+      }));
+    } catch {
+      // Keep the source readable when the offline dictionary is unavailable.
+    }
   }
 
   private async saveVocabulary(): Promise<void> {
@@ -612,6 +712,7 @@ export class TranslationCard {
   close(): void {
     if (!this.openState) return;
     this.cancelInFlight();
+    this.win.clearTimeout(this.lookupTimer);
     this.openState = false;
     this.setPinned(false);
     this.currentSourceText = '';
@@ -622,7 +723,7 @@ export class TranslationCard {
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && this.openState && !this.pinnedState) {
+    if (!event.cancelBubble && event.key === 'Escape' && this.openState && !this.pinnedState) {
       event.stopPropagation();
       this.close();
     }

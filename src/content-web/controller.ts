@@ -527,11 +527,24 @@ export class WebLearningController {
       isEventInsideTarget: (event) => {
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         return Boolean(
+          (this.popup && path.includes(this.popup.element)) ||
           (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
             (this.switchToTranslateBtn && path.includes(this.switchToTranslateBtn))
         );
       },
       getAnchorRect: () => this.resolveAnchorRect(),
+      annotate: this.adapter.annotateReading,
+      onWordLookup: (word, sentence, rect) => {
+        if (!this.popup) return;
+        this.activeSpanRange = null;
+        this.lastAnchorRect = rect;
+        this.openedBy = 'selection';
+        if (this.switchToTranslateBtn) this.switchToTranslateBtn.hidden = true;
+        // Both surfaces use the maximum z-index. Paint the nested lookup last.
+        shadow.append(this.popup.element);
+        this.popup.openShell(rect, false);
+        void this.selectAlternativeWord(word, [word], sentence, { before: '', after: '' });
+      },
       onSwitchToLookup: () => {
         const snapshot = this.lastSelectionSnapshot;
         if (snapshot) {
@@ -613,13 +626,25 @@ export class WebLearningController {
     this.lastSelectionSnapshot = null;
   }
 
-  private syncReadingMode(settings: WebLearningPublicSettings): Promise<void> {
+  private readingRevision = 0;
+
+  private async syncReadingMode(settings: WebLearningPublicSettings): Promise<void> {
     if (!this.readingMode) return Promise.resolve();
     const hostname = normalizeSiteHostname(this.url);
     const nextMode = shouldEnableWebLearning(settings, this.url)
       ? getReadingModeForHost(settings, hostname)
       : 'off';
-    return this.readingMode.setMode(nextMode);
+    const revision = ++this.readingRevision;
+    const reader = this.readingMode;
+    const prefs = settings.readingAppearance;
+    let known: string[] = [];
+    if (nextMode !== 'off' && (prefs?.filterPinyin || prefs?.filterHanViet || prefs?.highlightOpacity)
+      && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      const response = await chrome.runtime.sendMessage({ type: 'KNOWN_WORDS_LIST' }).catch(() => null);
+      if (revision !== this.readingRevision || reader !== this.readingMode) return;
+      if (response?.ok && Array.isArray(response.words)) known = response.words;
+    }
+    return reader.setMode(nextMode, prefs, known);
   }
 
   private clearHighlight(): void {

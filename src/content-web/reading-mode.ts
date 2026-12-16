@@ -1,4 +1,6 @@
-import type { ReadingAnnotationToken, ReadingMode } from '../shared/types';
+import { lookupWordDifficulty, toSimplifiedKey } from '../shared/chinese-nlp';
+import { normalizeReadingAppearance } from '../shared/types';
+import type { ReadingAppearance, ReadingAnnotationToken, ReadingMode } from '../shared/types';
 import { isExcludedWebTarget } from './exclusions';
 
 export const READING_MODE_STYLE_ID = 'mbt-reading-mode-styles';
@@ -205,6 +207,8 @@ export class ReadingModeAnnotator {
   private readonly mutationDelayMs: number;
 
   private mode: ReadingMode = 'off';
+  private appearance = normalizeReadingAppearance();
+  private known = new Set<string>();
   private destroyed = false;
   private activeRunId = 0;
 
@@ -240,9 +244,13 @@ export class ReadingModeAnnotator {
     return this.mode;
   }
 
-  async setMode(nextMode: ReadingMode): Promise<void> {
+  async setMode(nextMode: ReadingMode, appearance: ReadingAppearance = {}, known: string[] = []): Promise<void> {
     if (this.destroyed) return;
-    if (nextMode === this.mode) return;
+    const normalized = normalizeReadingAppearance(appearance);
+    if (nextMode === this.mode && JSON.stringify(this.appearance) === JSON.stringify(normalized)
+      && this.known.size === known.length && known.every(word => this.known.has(word))) return;
+    this.appearance = normalized;
+    this.known = new Set(known);
 
     this.activeRunId += 1;
     this.clearTimersAndQueue();
@@ -564,7 +572,14 @@ export class ReadingModeAnnotator {
       const end = start + token.text.length;
       cursor = end;
 
-      if (!token.reading && !token.hanViet) {
+      const prefs = this.appearance;
+      const key = toSimplifiedKey(token.text);
+      const familiar = this.known.has(key) || lookupWordDifficulty(key).level <= (prefs.hsk ?? 0);
+      const onlyHanViet = this.mode.startsWith('han_viet');
+      const pinyin = onlyHanViet || (familiar && prefs.filterPinyin) ? undefined : token.reading;
+      const hanViet = familiar && prefs.filterHanViet ? undefined
+        : onlyHanViet ? token.reading : token.hanViet;
+      if (!pinyin && !hanViet) {
         const plain = this.doc.createTextNode(token.text);
         this.annotatedSet.add(plain);
         rawNodes.push(plain);
@@ -577,18 +592,23 @@ export class ReadingModeAnnotator {
       ruby.setAttribute(READING_RUBY_ATTR, '1');
       const baseText = this.doc.createTextNode(token.text);
       ruby.append(baseText);
-      const onlyHanViet = this.mode.startsWith('han_viet');
-      const pinyin = onlyHanViet ? undefined : token.reading;
-      const hanViet = onlyHanViet ? token.reading : token.hanViet;
+      if (!familiar && prefs.highlightOpacity) {
+        const alpha = Math.round(prefs.highlightOpacity * 255 / 100).toString(16).padStart(2, '0');
+        ruby.style.backgroundColor = prefs.highlightColor + alpha;
+      }
       if (pinyin) {
         const above = this.doc.createElement('rt');
         above.dataset.reading = 'pinyin';
+        above.style.fontSize = Number((0.62 * prefs.pinyinSize / 100).toFixed(4)) + 'em';
+        if (prefs.pinyinColor) above.style.color = prefs.pinyinColor;
         above.textContent = pinyin;
         ruby.append(above);
       }
       if (hanViet) {
         const below = this.doc.createElement('rt');
         below.dataset.reading = 'han-viet';
+        below.style.fontSize = Number((0.62 * prefs.hanVietSize / 100).toFixed(4)) + 'em';
+        if (prefs.hanVietColor) below.style.color = prefs.hanVietColor;
         below.textContent = hanViet;
         if (token.hanVietSource) {
           below.dataset.source = token.hanVietSource;

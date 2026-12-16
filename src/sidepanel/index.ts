@@ -29,6 +29,7 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   getReadingModeForHost,
+  normalizeReadingAppearance,
   ACTIVE_READING_MODES,
   isActiveReadingMode,
   isHostBlacklisted,
@@ -297,6 +298,10 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Thử lại',
     btnExplain: 'Giải thích',
     secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
+    hidepinyin: 'Ẩn Pinyin cho từ đã biết',
+    hidehanViet: 'Ẩn Hán Việt cho từ đã biết',
+    readingHighlight: 'Tô màu từ khó',
+    readingOpacity: 'Độ đậm (%)',
     secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
     cardWidth: 'Chiều rộng thẻ (px)',
     cardIconSize: 'Biểu tượng chọn (px)',
@@ -499,6 +504,10 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Retry',
     btnExplain: 'Explain',
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
+    hidepinyin: 'Hide familiar Pinyin',
+    hidehanViet: 'Hide familiar Hán Việt',
+    readingHighlight: 'Highlight difficult words',
+    readingOpacity: 'Highlight opacity (%)',
     secWebReading: 'WEB READING & LOOKUP',
     cardWidth: 'Card width (px)',
     cardIconSize: 'Selection icon (px)',
@@ -2609,6 +2618,19 @@ function setupSettingsActions(): void {
     saveSettings(next).catch(() => {});
   };
 
+  document.getElementById('reading-appearance')?.addEventListener('change', event => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.readingPref) return;
+    const value = input.type === 'checkbox' ? input.checked
+      : input.type === 'number' ? input.valueAsNumber : input.value;
+    const readingAppearance = normalizeReadingAppearance({
+      ...settings.readingAppearance, [input.dataset.readingPref]: value
+    });
+    settings = { ...settings, readingAppearance };
+    renderReadingAppearance(settings);
+    saveSettings({ readingAppearance }).catch(console.warn);
+  });
+
   document.getElementById('remove-groq')!.onclick = () => {
     groqKeyInp.value = '';
     groqKeyInp.dispatchEvent(new Event('change'));
@@ -2743,6 +2765,15 @@ function setupSettingsActions(): void {
       })
       .catch(() => {});
   });
+}
+
+function renderReadingAppearance(s: ExtensionSettings): void {
+  const prefs = normalizeReadingAppearance(s.readingAppearance);
+  for (const input of document.querySelectorAll<HTMLInputElement>('[data-reading-pref]')) {
+    const value = prefs[input.dataset.readingPref as keyof typeof prefs];
+    if (typeof value === 'boolean') input.checked = value;
+    else input.value = String(value);
+  }
 }
 
 function renderSiteReadingModes(s: ExtensionSettings): void {
@@ -3072,6 +3103,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   const webLearningChk = document.getElementById(
     'chk-web-learning-enabled'
   ) as HTMLInputElement | null;
+  renderReadingAppearance(s);
   if (webLearningChk) webLearningChk.checked = s.webLearningEnabled !== false;
   const sentenceShortcut = document.querySelector<HTMLSelectElement>('#sentence-shortcut');
   if (sentenceShortcut) sentenceShortcut.value = s.sentenceShortcut ?? 'alt_shift';

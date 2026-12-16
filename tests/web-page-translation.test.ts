@@ -70,12 +70,14 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
       lookupSpan: vi.fn(async () => makeSpanMatch('台灣', makeEntry('台灣', 'tái wān', 'Đài Loan'))),
       lookupWordOffline: vi.fn(async () => null),
       translatePageText,
+      annotateReading: async () => [[{text: '台灣', reading: 'tái wān'}, {text: p.textContent!.slice(2)}]],
       copyText
     };
 
+    const settings = {...DEFAULT_SETTINGS};
     const ctrl = new WebLearningController({
       url: 'https://example.org/news',
-      getSettings: () => DEFAULT_SETTINGS,
+      getSettings: () => settings,
       adapter,
       selectionDelayMs: 0
     });
@@ -106,6 +108,13 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     expect(card.querySelector('.mbt-tr-output')?.textContent).toBe(
       'Ngành bán dẫn Đài Loan phát triển rất nhanh.'
     );
+
+    expect(card.querySelector('[data-pinyin]')?.textContent).toBe('台灣');
+    settings.cardPinyin = false;
+    ctrl.updateSettings(settings);
+    await flush();
+    expect(card.querySelector('[data-pinyin]')).toBeNull();
+    expect(translatePageText).toHaveBeenCalledTimes(1);
 
     // Copy control works
     card.querySelector<HTMLButtonElement>('.mbt-tr-copy')!.click();

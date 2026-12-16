@@ -525,3 +525,35 @@ it('persists named key order and tests only enabled credentials on Test All', as
   await click('Remove');
   expect(env.store.mbt_settings_v1).toMatchObject({ geminiApiKey: '', geminiKeys: [] });
 });
+
+it('finds keyboard preferences by unaccented Vietnamese and restores collapsed groups', async () => {
+  vi.useFakeTimers();
+  setupSettingsHarness();
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+  const search = document.querySelector<HTMLInputElement>('#settings-search')!;
+  const group = document.querySelector<HTMLDetailsElement>('#sentence-shortcut')!.closest('details')!;
+  group.open = false;
+  search.value = 'phim tat';
+  search.dispatchEvent(new Event('input'));
+  expect(group.open).toBe(true);
+  expect(document.querySelectorAll('#tab-settings > details:not([hidden])')).toHaveLength(1);
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+  expect(group.open).toBe(false);
+});
+
+it('resets card dimensions without resetting reading filters, credentials or privacy', async () => {
+  vi.useFakeTimers();
+  const protectedSettings = {
+    groqApiKey: 'private', readingAppearance: { hsk: 4 }, pageTranslationMode: 'local_only'
+  };
+  const env = setupSettingsHarness({ initialSettings: { ...protectedSettings, cardWidth: 600 } });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+  document.getElementById('reset-card')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ ...protectedSettings, cardWidth: 390 });
+});

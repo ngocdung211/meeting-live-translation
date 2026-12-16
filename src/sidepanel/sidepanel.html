@@ -242,22 +242,45 @@
 
     <!-- TAB 2: CLEAN BASIC SETTINGS + COLLAPSIBLE ADVANCED -->
     <main id="tab-settings" class="tab-panel">
-      <!-- Preview + Dark/Light Presets -->
-      <div class="group">
-        <div class="group-header">
-          <span class="group-title" data-i18n="secPreview">XEM TRƯỚC</span>
-          <div class="preset-group">
-            <button id="btn-preset-dark" type="button" class="chip-btn" data-i18n="presetDark">
-              Tối
-            </button>
-            <button id="btn-preset-light" type="button" class="chip-btn" data-i18n="presetLight">
-              Sáng
-            </button>
+      <input type="search" id="settings-search" />
+      <p hidden role="status" id="settings-empty" data-i18n="settingsEmpty"></p>
+      <details open>
+        <summary data-i18n="generalGroup"></summary>
+      <!-- Group 1d: Chinese Speech Settings -->
+      <div id="speech-settings-group" class="group">
+        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
+        <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
+            <select id="sel-speech-lang" class="row-select">
+              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
+              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
+            </select>
           </div>
-        </div>
-        <div id="live-preview-box" class="live-preview-box"></div>
-      </div>
 
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
+            <select id="sel-speech-voice" class="row-select">
+              <option value="">Tự động theo hệ thống</option>
+            </select>
+          </div>
+
+          <div class="slider-block">
+            <div class="row-item no-border">
+              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
+              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
+            </div>
+            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
+          </div>
+
+          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
+            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
+          </p>
+        </section>
+      </div>
+      </details>
+      <details open>
+        <summary data-i18n="translationGroup"></summary>
       <!-- Group 1: Languages & Engine -->
       <div class="group">
         <div class="group-title" data-i18n="secLang">NGÔN NGỮ & DỊCH</div>
@@ -325,59 +348,12 @@
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
           </div>
-          <label class="row-item clickable">
-            <span data-i18n="pageOnlineConsent"></span>
-            <input type="checkbox" id="page-online-consent" />
-          </label>
-          <label class="row-item clickable">
-            <span id="local-only-site-label"></span>
-            <input type="checkbox" id="local-only-site" />
-          </label>
-          <label class="row-item clickable" for="chk-page-translation-cache">
-            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
-            <input type="checkbox" id="chk-page-translation-cache" />
-          </label>
-          <div class="row-item">
-            <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>
-            <button id="btn-clear-translation-cache" type="button" class="btn btn-sm" data-i18n="btnClearTranslationCache">
-              Xoá đệm
-            </button>
-          </div>
-          <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
-          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
-            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
-          </p>
         </section>
       </div>
-
-      <!-- Group 1c: Web Reading & Lookup Controls -->
-      <div id="web-reading-settings-group" class="group">
-        <div class="group-title" data-i18n="secWebReading">ĐỌC & TRA TỪ TRÊN TRANG WEB</div>
+      </details>
+      <details open>
+        <summary data-i18n="appearanceGroup"></summary>
         <section class="card">
-          <label class="row-item clickable" for="chk-web-learning-enabled">
-            <span class="row-label" data-i18n="lblWebLearningEnabled">Bật chế độ học & đọc trên web (Reading Mode)</span>
-            <input type="checkbox" id="chk-web-learning-enabled" checked />
-          </label>
-
-          <label class="row-item clickable" for="chk-web-hover-lookup">
-            <span class="row-label" data-i18n="lblWebHoverLookup">Tra từ khi giữ Alt/Option + di chuột</span>
-            <input type="checkbox" id="chk-web-hover-lookup" checked />
-          </label>
-
-          <label class="row-item" for="sentence-shortcut">
-            <span class="row-label" data-i18n="lblSentenceShortcut">Dịch câu khi di chuột</span>
-            <select id="sentence-shortcut">
-              <option value="alt_shift">Alt/Option + Shift</option>
-              <option value="ctrl_shift">Ctrl + Shift</option>
-              <option value="off" data-i18n="lblSentenceOff">Tắt</option>
-            </select>
-          </label>
-
-          <label class="row-item clickable" for="chk-web-selection-lookup">
-            <span class="row-label" data-i18n="lblWebSelectionLookup">Hiện nút tra từ / dịch khi bôi đen văn bản</span>
-            <input type="checkbox" id="chk-web-selection-lookup" checked />
-          </label>
-
           <label class="row-item" for="cardWidth">
             <span class="row-label" data-i18n="cardWidth">Chiều rộng thẻ (px)</span>
             <input type="number" id="cardWidth" min="280" max="720" value="390" style="width: 5em" />
@@ -402,14 +378,15 @@
               <option value="dark" data-i18n="cardDark">Tối</option>
             </select>
           </label>
-          <label class="row-item clickable" for="chk-settings-vocab-capture-url">
-            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
-            <input type="checkbox" id="chk-settings-vocab-capture-url" />
-          </label>
         </section>
-      </div>
-
+        <button type="button" class="btn btn-secondary" id="reset-card" data-i18n="resetCard"></button>
       <section class="group" id="reading-appearance">
+        <div id="appearance-preview" lang="zh">
+          <span>xué xí</span>
+          <strong>學習</strong>
+          <span lang="vi">học tập</span>
+          <span lang="vi">Việc học</span>
+        </div>
         <label class="setting-row">HSK (0–6)
           <input type="number" data-reading-pref="hsk" min="0" max="6" />
         </label>
@@ -453,8 +430,32 @@
         <label class="setting-row">Pinyin (%) <input type="number" data-reading-pref="captionPinyinSize" min="50" max="150" /></label>
         <label class="setting-row">Hán Việt <input type="checkbox" data-reading-pref="captionHanViet" /></label>
         <label class="setting-row">Hán Việt (%) <input type="number" data-reading-pref="captionHanVietSize" min="50" max="150" /></label>
+        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
       </section>
+      </details>
+      <details open>
+        <summary data-i18n="learningGroup"></summary>
+      <!-- Group 1c: Web Reading & Lookup Controls -->
+      <div id="web-reading-settings-group" class="group">
+        <div class="group-title" data-i18n="secWebReading">ĐỌC & TRA TỪ TRÊN TRANG WEB</div>
+        <section class="card">
+          <label class="row-item clickable" for="chk-web-learning-enabled">
+            <span class="row-label" data-i18n="lblWebLearningEnabled">Bật chế độ học & đọc trên web (Reading Mode)</span>
+            <input type="checkbox" id="chk-web-learning-enabled" checked />
+          </label>
 
+          <label class="row-item clickable" for="chk-web-hover-lookup">
+            <span class="row-label" data-i18n="lblWebHoverLookup">Tra từ khi giữ Alt/Option + di chuột</span>
+            <input type="checkbox" id="chk-web-hover-lookup" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-web-selection-lookup">
+            <span class="row-label" data-i18n="lblWebSelectionLookup">Hiện nút tra từ / dịch khi bôi đen văn bản</span>
+            <input type="checkbox" id="chk-web-selection-lookup" checked />
+          </label>
+
+        </section>
+      </div>
       <!-- Group 1c1: Per-Site Reading Mode Defaults Management -->
       <div id="site-reading-modes-group" class="group">
         <div class="group-header">
@@ -474,65 +475,28 @@
           </div>
         </section>
       </div>
-
-      <!-- Group 1c2: Site Blacklist Management -->
-      <div id="site-blacklist-group" class="group">
-        <div class="group-title" data-i18n="secSiteBlacklist">DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)</div>
-        <section class="card">
-          <div class="sub-box no-border">
-            <label class="sr-only" for="inp-blacklist-host" data-i18n="lblBlacklistHost">
-              Tên miền cần chặn
-            </label>
-            <div class="input-group">
-              <input
-                id="inp-blacklist-host"
-                type="text"
-                placeholder="Nhập tên miền hoặc URL (vd: example.com)"
-                autocomplete="off"
-              />
-              <button id="btn-add-blacklist" type="button" class="btn btn-sm" data-i18n="btnAddBlacklist">
-                Chặn
-              </button>
-            </div>
-            <p id="blacklist-status" class="inline-status hidden" role="status"></p>
-            <div id="site-blacklist-list" class="blacklist-list"></div>
+        <details id="known-settings">
+          <summary data-i18n="knownSettings"></summary>
+          <div id="known-settings-list"></div>
+        </details>
+      </details>
+      <details open>
+        <summary data-i18n="liveGroup"></summary>
+      <!-- Preview + Dark/Light Presets -->
+      <div class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secPreview">XEM TRƯỚC</span>
+          <div class="preset-group">
+            <button id="btn-preset-dark" type="button" class="chip-btn" data-i18n="presetDark">
+              Tối
+            </button>
+            <button id="btn-preset-light" type="button" class="chip-btn" data-i18n="presetLight">
+              Sáng
+            </button>
           </div>
-        </section>
+        </div>
+        <div id="live-preview-box" class="live-preview-box"></div>
       </div>
-
-      <!-- Group 1d: Chinese Speech Settings -->
-      <div id="speech-settings-group" class="group">
-        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
-        <section class="card">
-          <div class="row-item">
-            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
-            <select id="sel-speech-lang" class="row-select">
-              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
-              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
-            </select>
-          </div>
-
-          <div class="row-item">
-            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
-            <select id="sel-speech-voice" class="row-select">
-              <option value="">Tự động theo hệ thống</option>
-            </select>
-          </div>
-
-          <div class="slider-block">
-            <div class="row-item no-border">
-              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
-              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
-            </div>
-            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
-          </div>
-
-          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
-            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
-          </p>
-        </section>
-      </div>
-
       <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
       <div id="groq-stt-group" class="group hidden">
         <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
@@ -862,6 +826,77 @@
             </section>
           </div>
         </div>
+      </details>
+      </details>
+      <details open>
+        <summary data-i18n="keyboardGroup"></summary>
+        <section class="card">
+          <label class="row-item" for="sentence-shortcut">
+            <span class="row-label" data-i18n="lblSentenceShortcut">Dịch câu khi di chuột</span>
+            <select id="sentence-shortcut">
+              <option value="alt_shift">Alt/Option + Shift</option>
+              <option value="ctrl_shift">Ctrl + Shift</option>
+              <option value="off" data-i18n="lblSentenceOff">Tắt</option>
+            </select>
+          </label>
+
+        </section>
+      </details>
+      <details open>
+        <summary data-i18n="privacyGroup"></summary>
+        <section class="card">
+          <label class="row-item clickable">
+            <span data-i18n="pageOnlineConsent"></span>
+            <input type="checkbox" id="page-online-consent" />
+          </label>
+          <label class="row-item clickable">
+            <span id="local-only-site-label"></span>
+            <input type="checkbox" id="local-only-site" />
+          </label>
+          <label class="row-item clickable" for="chk-page-translation-cache">
+            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
+            <input type="checkbox" id="chk-page-translation-cache" />
+          </label>
+          <div class="row-item">
+            <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>
+            <button id="btn-clear-translation-cache" type="button" class="btn btn-sm" data-i18n="btnClearTranslationCache">
+              Xoá đệm
+            </button>
+          </div>
+          <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
+          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
+            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
+          </p>
+          <label class="row-item clickable" for="chk-settings-vocab-capture-url">
+            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
+            <input type="checkbox" id="chk-settings-vocab-capture-url" />
+          </label>
+        </section>
+        <button type="button" class="btn btn-secondary" id="manage-history" data-i18n="manageHistory"></button>
+      <!-- Group 1c2: Site Blacklist Management -->
+      <div id="site-blacklist-group" class="group">
+        <div class="group-title" data-i18n="secSiteBlacklist">DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)</div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <label class="sr-only" for="inp-blacklist-host" data-i18n="lblBlacklistHost">
+              Tên miền cần chặn
+            </label>
+            <div class="input-group">
+              <input
+                id="inp-blacklist-host"
+                type="text"
+                placeholder="Nhập tên miền hoặc URL (vd: example.com)"
+                autocomplete="off"
+              />
+              <button id="btn-add-blacklist" type="button" class="btn btn-sm" data-i18n="btnAddBlacklist">
+                Chặn
+              </button>
+            </div>
+            <p id="blacklist-status" class="inline-status hidden" role="status"></p>
+            <div id="site-blacklist-list" class="blacklist-list"></div>
+          </div>
+        </section>
+      </div>
       </details>
     </main>
 

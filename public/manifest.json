@@ -11,6 +11,8 @@
     "clipboardWrite"
   ],
   "host_permissions": [
+    "http://*/*",
+    "https://*/*",
     "https://meet.google.com/*",
     "https://www.youtube.com/*",
     "https://notebook.google.com/*",
@@ -48,6 +50,11 @@
         "https://notebooklm.google.com/*"
       ],
       "js": ["content-notebooklm.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content-web.js"],
       "run_at": "document_idle"
     }
   ],

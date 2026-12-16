@@ -2038,3 +2038,52 @@ input.box-height-field {
   min-width: 0;
   flex: 1;
 }
+
+#settings-search {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
+  background: var(--surface);
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  color: var(--text);
+}
+
+#tab-settings > details {
+  flex: none;
+  min-width: 0;
+  scroll-margin-top: 52px;
+}
+
+#tab-settings > details > summary,
+#known-settings summary {
+  cursor: pointer;
+  padding: 10px;
+  border-radius: 8px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 650;
+}
+
+#tab-settings > details > :not(summary) { margin-top: 10px; }
+#tab-settings :focus-visible { scroll-margin-top: 56px; }
+#reading-appearance .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+}
+#reading-appearance input[type="number"] { width: 6em; }
+#appearance-preview {
+  max-width: 100%;
+  border-radius: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  text-align: center;
+  background: Canvas;
+  color: CanvasText;
+}
+#appearance-preview span { display: block; }

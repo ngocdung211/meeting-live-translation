@@ -184,6 +184,22 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
     lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
+    generalGroup: 'Chung',
+    translationGroup: 'Dịch thuật',
+    appearanceGroup: 'Giao diện',
+    learningGroup: 'Đọc & học',
+    liveGroup: 'Phụ đề trực tiếp',
+    keyboardGroup: 'Phím tắt',
+    privacyGroup: 'Quyền riêng tư & dữ liệu',
+    settingsSearch: 'Tìm cài đặt',
+    settingsEmpty: 'Không tìm thấy cài đặt',
+    knownSettings: 'Từ đã biết',
+    manageHistory: 'Quản lý lịch sử dịch',
+    unmarkKnown: 'Bỏ đánh dấu',
+    knownEmpty: 'Chưa có từ nào',
+    knownError: 'Không thể cập nhật từ đã biết.',
+    resetCard: 'Khôi phục thẻ mặc định',
+    resetAnnotations: 'Khôi phục chú thích mặc định',
     tabSettings: 'Cài đặt',
     tabTranscript: 'Phụ đề',
     tabExport: 'NotebookLM',
@@ -394,6 +410,22 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
     lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
+    generalGroup: 'General',
+    translationGroup: 'Translation',
+    appearanceGroup: 'Appearance',
+    learningGroup: 'Reading & Learning',
+    liveGroup: 'Live Captions',
+    keyboardGroup: 'Keyboard Shortcuts',
+    privacyGroup: 'Privacy & Data',
+    settingsSearch: 'Search settings',
+    settingsEmpty: 'No matching settings',
+    knownSettings: 'Known Words',
+    manageHistory: 'Manage translation history',
+    unmarkKnown: 'Unmark',
+    knownEmpty: 'No known words',
+    knownError: 'Could not update known words.',
+    resetCard: 'Restore card defaults',
+    resetAnnotations: 'Restore annotation defaults',
     tabSettings: 'Settings',
     tabTranscript: 'Captions',
     tabExport: 'NotebookLM',
@@ -1336,6 +1368,8 @@ async function initSidePanel(): Promise<void> {
   setupVocabularyTab(closeLookup);
   setupTranscriptActions();
   setupExportActions();
+  setupSettingsSearch();
+  setupPreferenceActions();
   setupSettingsActions();
 
   refreshVocabularyList().catch(() => {});
@@ -1512,6 +1546,12 @@ function applyUiLocale(locale: UiLocale): void {
       }
     }
   });
+
+  const settingsSearch = document.querySelector<HTMLInputElement>('#settings-search')!;
+  settingsSearch.placeholder = dict.settingsSearch;
+  settingsSearch.setAttribute('aria-label', dict.settingsSearch);
+  if (document.querySelector<HTMLDetailsElement>('#known-settings')?.open) void renderKnownSettings();
+  settingsSearch.dispatchEvent(new Event('input'));
 
   const searchInp = document.getElementById('search-input') as HTMLInputElement | null;
   if (searchInp) searchInp.placeholder = dict.searchPlaceholder;
@@ -2809,6 +2849,7 @@ function renderReadingAppearance(s: ExtensionSettings): void {
   for (const input of document.querySelectorAll<HTMLInputElement>('[data-reading-pref]')) {
     const value = prefs[input.dataset.readingPref as keyof typeof prefs];
     if (typeof value === 'boolean') input.checked = value;
+    else if (input.type === 'color' && !value) input.value = '#64748b';
     else input.value = String(value);
   }
 }
@@ -3159,6 +3200,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   if (cardVietnameseSize) cardVietnameseSize.value = String(s.cardVietnameseSize ?? 14);
   const cardTheme = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardTheme');
   if (cardTheme) cardTheme.value = String(s.cardTheme ?? 'system');
+  previewAppearance();
   const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;
   if (webSelChk) webSelChk.checked = s.webSelectionLookupEnabled !== false;
   const settingsUrlChk = document.getElementById(
@@ -3767,4 +3809,87 @@ function renderKeys(current: ExtensionSettings): void {
     list.append(row);
   });
   updateKeyActivity();
+}
+
+function setupSettingsSearch(): void {
+  const search = document.querySelector<HTMLInputElement>('#settings-search')!;
+  const groups = document.querySelectorAll<HTMLDetailsElement>('#tab-settings > details');
+  const previous = new Map<HTMLDetailsElement, boolean>();
+  const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\p{M}]/gu, '').replaceAll('đ', 'd');
+  search.oninput = () => {
+    const query = fold(search.value.trim());
+    for (const group of groups) {
+      group.hidden = !fold(group.textContent || '').includes(query);
+      for (const section of [group, ...group.querySelectorAll<HTMLDetailsElement>('details')]) {
+        if (!query) {
+          section.open = previous.get(section) ?? section.open;
+          previous.delete(section);
+        } else {
+          if (!previous.has(section)) previous.set(section, section.open);
+          section.open = !group.hidden && fold(section.textContent || '').includes(query);
+        }
+      }
+    }
+    document.getElementById('settings-empty')!.hidden = [...groups].some(group => !group.hidden);
+  };
+}
+
+function setupPreferenceActions(): void {
+  document.getElementById('manage-history')!.onclick = () => {
+    document.querySelector<HTMLButtonElement>('[data-top-tab="translate"]')!.click();
+    const history = document.querySelector<HTMLDetailsElement>('#translation-history')!;
+    history.open = true;
+    history.querySelector('summary')!.focus();
+  };
+  const known = document.querySelector<HTMLDetailsElement>('#known-settings')!;
+  known.ontoggle = () => {
+    if (known.open) void renderKnownSettings();
+  };
+
+  document.getElementById('reset-card')!.onclick = () => {
+    const { cardWidth, cardIconSize, cardChineseSize, cardVietnameseSize, cardTheme } = DEFAULT_SETTINGS;
+    saveSettings({ cardWidth, cardIconSize, cardChineseSize, cardVietnameseSize, cardTheme }).catch(console.warn);
+  };
+  document.getElementById('reset-annotations')!.onclick = () => {
+    // Keep proficiency and known-word filters when restoring visual preferences.
+    const { hsk, filterPinyin, filterHanViet } = normalizeReadingAppearance(settings.readingAppearance);
+    saveSettings({ readingAppearance: normalizeReadingAppearance({ hsk, filterPinyin, filterHanViet }) }).catch(console.warn);
+  };
+  document.getElementById('reading-appearance')!.closest('details')!.oninput = previewAppearance;
+}
+
+function previewAppearance(): void {
+  const preview = document.querySelector<HTMLElement>('#appearance-preview')!;
+  const [pinyin, chinese, hanViet, vietnamese] = preview.querySelectorAll<HTMLElement>('span,strong');
+  const value = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!.value;
+  const pref = (name: string) => document.querySelector<HTMLInputElement>(`[data-reading-pref="${name}"]`)!.value;
+  preview.style.colorScheme = value('cardTheme') === 'system' ? 'light dark' : value('cardTheme');
+  preview.style.width = value('cardWidth') + 'px';
+  preview.style.fontSize = value('cardChineseSize') + 'px';
+  vietnamese.style.fontSize = value('cardVietnameseSize') + 'px';
+  pinyin.style.fontSize = pref('pinyinSize') + '%';
+  hanViet.style.fontSize = pref('hanVietSize') + '%';
+  pinyin.style.color = pref('pinyinColor');
+  hanViet.style.color = pref('hanVietColor');
+  chinese.style.background = `color-mix(in srgb, ${pref('highlightColor')} ${pref('highlightOpacity')}%, transparent)`;
+}
+
+async function renderKnownSettings(word?: string): Promise<void> {
+  const list = document.getElementById('known-settings-list')!;
+  try {
+    const result = await chrome.runtime.sendMessage(word
+      ? { type: 'KNOWN_WORD_SET', word, known: false }
+      : { type: 'KNOWN_WORDS_LIST' });
+    if (!result?.ok) throw new Error();
+    list.textContent = result.words.length ? '' : t('knownEmpty');
+    for (const entry of result.words) {
+      const button = document.createElement('button');
+      button.className = 'btn btn-secondary btn-xs';
+      button.textContent = t('unmarkKnown') + ' · ' + entry;
+      button.onclick = () => void renderKnownSettings(entry);
+      list.append(button);
+    }
+  } catch {
+    list.textContent = t('knownError');
+  }
 }

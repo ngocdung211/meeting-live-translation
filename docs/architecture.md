@@ -4,9 +4,9 @@
 
 | Lớp | Trách nhiệm |
 | --- | --- |
-| Thu nhận phụ đề | Content script Meet đọc phụ đề gốc trên trang. Bộ xử lý phân đoạn gộp văn bản cập nhật liên tục thành các đoạn có thể dịch. [Điểm vào Meet](../src/content-meet/index.ts#L45) · [Bộ phân đoạn](../src/shared/segmenter.ts#L233) |
-| Điều phối và dữ liệu | Service worker nhận đoạn nguồn, điều phối dịch, cập nhật phiên, rồi phát bản dịch cho các giao diện. Cài đặt và phiên được lưu trong Chrome Storage. [Xử lý đoạn](../src/background/index.ts#L141) · [Lưu cài đặt](../src/shared/storage.ts#L166) · [Lưu phiên](../src/shared/storage.ts#L215) |
-| Hiển thị | Khung Meet và Document PiP hiển thị phụ đề trực tiếp. Side Panel đọc phiên hiện hành và phiên đã lưu, kèm cài đặt và xuất nội dung. [Khởi tạo PiP](../src/content-meet/floating-overlay.ts#L836) · [Khởi tạo Side Panel](../src/sidepanel/index.ts#L450) |
+| Thu nhận phụ đề | Content script Meet và YouTube đọc phụ đề gốc trên trang. Bộ chuẩn hóa luồng phụ đề YouTube ghép nối phụ đề cuộn ASR và tách cue SRT/VTT trước khi chuyển qua bộ xử lý phân đoạn để gộp thành các đoạn có thể dịch. [Điểm vào Meet](../src/content-meet/index.ts#L45) · [Điểm vào YouTube](../src/content-youtube/index.ts#L204) · [Bộ đọc YouTube](../src/content-youtube/dom-detector.ts#L194) · [Bộ phân đoạn](../src/shared/segmenter.ts#L184) |
+| Điều phối và dữ liệu | Service worker nhận đoạn nguồn, định tuyến đa nền tảng (`meet.google.com` và `www.youtube.com`, tách phiên theo mã phòng hoặc `yt-<id>`), điều phối dịch, cập nhật phiên, rồi phát bản dịch cho các giao diện. Cài đặt và phiên được lưu trong Chrome Storage. [Xử lý đoạn](../src/background/index.ts#L186) · [Lưu cài đặt](../src/shared/storage.ts#L166) · [Lưu phiên](../src/shared/storage.ts#L215) |
+| Hiển thị | Khung nổi (dùng chung cho Meet/YouTube, hỗ trợ tự gắn vào container fullscreen) và Document PiP hiển thị phụ đề trực tiếp. Side Panel đọc phiên hiện hành và phiên đã lưu, kèm cài đặt và xuất nội dung. [Khởi tạo PiP](../src/content-meet/floating-overlay.ts#L1046) · [Khởi tạo Side Panel](../src/sidepanel/index.ts#L533) |
 
 ## Luồng dịch và xuất nội dung
 

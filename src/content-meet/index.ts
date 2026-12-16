@@ -80,9 +80,13 @@ async function initMeetExtension(): Promise<void> {
   // Listen to translated segments & demo requests from Background / SidePanel
   chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
     if (msg.type === 'SEGMENT_TRANSLATED') {
-      overlay?.upsertSegment(msg.segment);
+      if (!msg.segment.meetingCode?.startsWith('yt-')) {
+        overlay?.upsertSegment(msg.segment);
+      }
     } else if (msg.type === 'SESSION_UPDATED') {
-      overlay?.setSegments(msg.session.segments);
+      if (!msg.session.meetingCode?.startsWith('yt-')) {
+        overlay?.setSegments(msg.session.segments);
+      }
     } else if (msg.type === 'INJECT_DEMO_CAPTIONS') {
       runLiveSimulatedDemo();
       sendResponse({ ok: true });
@@ -95,7 +99,8 @@ async function initMeetExtension(): Promise<void> {
         ok: true,
         inRoom: Boolean(code) || activeCaptionContainer !== null,
         captionDetected: activeCaptionContainer !== null,
-        meetingCode: code
+        meetingCode: code,
+        platform: 'meet'
       });
     } else if (msg.type === 'RESET_OVERLAY_POSITION') {
       overlay?.resetPosition();

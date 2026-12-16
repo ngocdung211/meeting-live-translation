@@ -18,6 +18,7 @@ import {
 } from '../shared/storage';
 import {
   DEFAULT_OVERLAY_HEIGHT,
+  DEFAULT_SETTINGS,
   ExtensionSettings,
   isValidNotebookLMUrl,
   MeetingSession,
@@ -40,7 +41,19 @@ let selectedTranscriptSessionId = 'live';
 let settings: ExtensionSettings;
 let searchQuery = '';
 let autoScroll = true;
-let meetTabStatus = { hasMeetTab: false, inRoom: false, captionDetected: false, meetingCode: '' };
+let meetTabStatus: {
+  hasMeetTab: boolean;
+  inRoom: boolean;
+  captionDetected: boolean;
+  meetingCode: string;
+  platform: 'meet' | 'youtube';
+} = {
+  hasMeetTab: false,
+  inRoom: false,
+  captionDetected: false,
+  meetingCode: '',
+  platform: 'meet'
+};
 let micCaptureState: MicCaptureState = 'idle';
 let micCaptureError = '';
 let micSeq = 0;
@@ -164,6 +177,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     colBg: 'Màu nền khung',
     lblOpacity: 'Độ đậm nền',
     szSrc: 'Nguyên văn',
+    szGloss: 'Nghĩa ngắn',
     szTrans: 'Bản dịch',
     szHeight: 'Chiều cao khung',
     btnRenameSession: 'Đổi tên',
@@ -280,6 +294,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     colBg: 'Background color',
     lblOpacity: 'Background opacity',
     szSrc: 'Source',
+    szGloss: 'Short gloss',
     szTrans: 'Translation',
     szHeight: 'Box height',
     btnRenameSession: 'Rename',
@@ -444,7 +459,8 @@ async function refreshMeetStatus(): Promise<void> {
         hasMeetTab: Boolean(res.hasMeetTab),
         inRoom: Boolean(res.inRoom),
         captionDetected: Boolean(res.captionDetected),
-        meetingCode: res.meetingCode || ''
+        meetingCode: res.meetingCode || '',
+        platform: res.platform === 'youtube' ? 'youtube' : 'meet'
       };
       updateLiveStatusBar();
     }
@@ -503,7 +519,12 @@ function updateLiveStatusBar(): void {
     } else if (meetTabStatus.captionDetected || segments.length) {
       statusEl.textContent = t('statusLive');
     } else if (meetTabStatus.inRoom) {
-      statusEl.textContent = t('statusMeetCcOff');
+      statusEl.textContent =
+        meetTabStatus.platform === 'youtube'
+          ? isEn
+            ? 'YouTube captions (CC) are off'
+            : 'Chưa bật phụ đề (CC) trên YouTube'
+          : t('statusMeetCcOff');
     } else if (!meetTabStatus.hasMeetTab) {
       statusEl.textContent = t('statusNoMeet');
     } else {
@@ -512,7 +533,16 @@ function updateLiveStatusBar(): void {
   }
 
   if (startBtn) {
-    startBtn.textContent = meetTabStatus.hasMeetTab ? t('btnToggleMeetCC') : t('btnStartDemo');
+    if (meetTabStatus.hasMeetTab) {
+      startBtn.textContent =
+        meetTabStatus.platform === 'youtube'
+          ? isEn
+            ? 'Turn on YouTube CC'
+            : 'Bật phụ đề YouTube'
+          : t('btnToggleMeetCC');
+    } else {
+      startBtn.textContent = t('btnStartDemo');
+    }
   }
   updateMicControls();
 }
@@ -823,6 +853,7 @@ function renderLivePreview(): void {
     const zhLine = document.createElement('div');
     zhLine.className = `pv-zh-line ${settings.pinyinPosition === 'below' ? 'pinyin-below' : ''}`;
     zhLine.style.columnGap = `${wordGap}px`;
+    zhLine.style.setProperty('--pv-gloss-size', `${settings.glossFontSize || 11}px`);
     let lineHasGloss = false;
 
     const clauseTokens = analyzeChineseSentence(sample.src);
@@ -1419,7 +1450,8 @@ function setupSettingsActions(): void {
     try {
       await setTranslationMode(engineSelect.value as TranslationEngineMode);
     } catch {
-      engineSelect.value = settings.translationMode;
+      engineSelect.value =
+        settings.translationMode === 'gemini_only' ? 'hybrid' : settings.translationMode;
       engineStatus.textContent = t('statusEngineSaveError');
       engineStatus.classList.remove('hidden');
     }
@@ -1629,6 +1661,9 @@ function setupSettingsActions(): void {
     document
       .getElementById('hide-lookup-threshold-block')
       ?.classList.toggle('hidden', !showInlineGloss);
+    document
+      .getElementById('row-gloss-font-size')
+      ?.classList.toggle('hidden', !isChineseOrAuto || !showInlineGloss);
 
     const next: Partial<ExtensionSettings> = {
       geminiApiKey: apiKeyInp.value.trim(),
@@ -1710,7 +1745,8 @@ function setupSettingsActions(): void {
 const CAPTION_FONT_SIZES = [
   { row: 'zh', setting: 'zhFontSize', sizes: [12, 15, 18, 24, 32] },
   { row: 'pinyin', setting: 'pinyinFontSize', sizes: [9, 10, 12, 16, 22] },
-  { row: 'vi', setting: 'viFontSize', sizes: [11, 13, 15, 20, 27] }
+  { row: 'vi', setting: 'viFontSize', sizes: [11, 13, 15, 20, 27] },
+  { row: 'gloss', setting: 'glossFontSize', sizes: [9, 10, 11, 14, 18] }
 ] as const;
 
 function setupCaptionFontSizes(): void {
@@ -1733,10 +1769,15 @@ function syncCaptionFontSizes(current: ExtensionSettings): void {
   const levels = en
     ? ['Very small', 'Small', 'Medium', 'Large', 'Very large']
     : ['Rất nhỏ', 'Nhỏ', 'Vừa', 'Lớn', 'Rất lớn'];
+  document.documentElement.style.setProperty(
+    '--seg-gloss-size',
+    `${current.glossFontSize || 11}px`
+  );
   for (const { row, setting, sizes } of CAPTION_FONT_SIZES) {
     const group = document.getElementById(`font-levels-${row}`);
+    const currentVal = current[setting] ?? DEFAULT_SETTINGS[setting];
     const active = [...sizes].reduce((closest, size) =>
-      Math.abs(size - current[setting]) < Math.abs(closest - current[setting]) ? size : closest
+      Math.abs(size - currentVal) < Math.abs(closest - currentVal) ? size : closest
     );
     group?.querySelectorAll('button').forEach((button, index) => {
       const label = `${levels[index]} (${sizes[index]} px)`;
@@ -1828,7 +1869,8 @@ function populateSettingsForm(s: ExtensionSettings): void {
 
   (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
   (document.getElementById('inp-groq-api-key') as HTMLInputElement).value = s.groqApiKey || '';
-  (document.getElementById('sel-translation-mode') as HTMLSelectElement).value = s.translationMode;
+  (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
+    s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
   const hideAi = s.translationMode === 'google_free';
   geminiGroupEl.classList.toggle('hidden', hideAi);
   advancedAiGroupEl.classList.toggle('hidden', hideAi);
@@ -1885,6 +1927,9 @@ function populateSettingsForm(s: ExtensionSettings): void {
   document
     .getElementById('hide-lookup-threshold-block')
     ?.classList.toggle('hidden', s.showInlineGloss === false);
+  document
+    .getElementById('row-gloss-font-size')
+    ?.classList.toggle('hidden', !isChineseOrAuto || s.showInlineGloss === false);
 
   const enableLvlColor = s.enableLevelColor !== false;
   (document.getElementById('chk-enable-level-color') as HTMLInputElement).checked = enableLvlColor;

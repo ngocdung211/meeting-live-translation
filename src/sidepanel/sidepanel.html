@@ -37,7 +37,7 @@
           <button id="btn-retry-translation" type="button" class="btn btn-xs hidden" data-i18n="btnRetry">
             Thử lại
           </button>
-          <button id="btn-mic-listen" type="button" class="btn btn-xs" data-i18n="btnMicStart">
+          <button id="btn-mic-listen" type="button" class="btn btn-xs hidden" data-i18n="btnMicStart">
             🎤 Nghe Mic
           </button>
           <button id="btn-start-meet-cc" type="button" class="btn btn-primary btn-xs" data-i18n="btnToggleMeetCC">
@@ -94,10 +94,10 @@
             Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet hoặc thử đoạn mẫu ngay bên dưới.
           </p>
           <div class="empty-actions">
-            <button id="btn-empty-mic-listen" type="button" class="btn btn-primary btn-sm" data-i18n="btnMicStart">
+            <button id="btn-empty-mic-listen" type="button" class="btn btn-primary btn-sm hidden" data-i18n="btnMicStart">
               🎤 Nghe Mic
             </button>
-            <button id="btn-empty-toggle-cc" type="button" class="btn btn-sm" data-i18n="btnToggleMeetCC">
+            <button id="btn-empty-toggle-cc" type="button" class="btn btn-primary btn-sm" data-i18n="btnToggleMeetCC">
               Bật phụ đề Meet
             </button>
             <button id="btn-try-sample" type="button" class="btn btn-sm" data-i18n="btnTrySample">
@@ -155,7 +155,6 @@
             <select id="sel-translation-mode" class="row-select">
               <option value="google_free">Google Translate</option>
               <option value="hybrid">Google + AI (Gemma / Gemini)</option>
-              <option value="gemini_only">AI (Gemma / Gemini)</option>
             </select>
           </div>
 
@@ -183,7 +182,7 @@
       </div>
 
       <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
-      <div class="group">
+      <div id="groq-stt-group" class="group hidden">
         <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
         <section class="card">
           <div class="sub-box no-border">
@@ -281,6 +280,11 @@
             <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
             <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
             <span class="color-dot"><input id="inp-vi-color" type="color" value="#cbd5e1" /></span>
+          </div>
+          <div id="row-gloss-font-size" class="row-item caption-style-row">
+            <span id="font-label-gloss" class="row-label" data-i18n="szGloss">Nghĩa ngắn</span>
+            <div id="font-levels-gloss" class="font-levels" role="group" aria-labelledby="font-label-gloss"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
           </div>
         </section>
       </div>

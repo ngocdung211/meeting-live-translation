@@ -214,6 +214,13 @@ body {
   border-color: var(--primary);
 }
 
+.color-dot-spacer {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
 .color-dot input[type="color"] {
   appearance: none;
   -webkit-appearance: none;
@@ -280,7 +287,7 @@ body {
 .pv-zh-line.has-gloss:not(.pinyin-below) .pv-word:not(.has-word-gloss)::after {
   content: '\00a0';
   order: 3;
-  font-size: 10.5px;
+  font-size: var(--pv-gloss-size, 11px);
   line-height: 1.2;
   height: 1.2em;
   margin-top: 2px;
@@ -309,7 +316,7 @@ body {
 }
 .pv-gloss {
   order: 3;
-  font-size: 10.5px;
+  font-size: var(--pv-gloss-size, 11px);
   line-height: 1.2;
   height: 1.2em;
   opacity: 0.9;
@@ -643,7 +650,7 @@ input.box-height-field {
 .seg-zh-tokens.has-gloss .seg-token:not(.has-word-gloss)::after {
   content: '\00a0';
   order: 3;
-  font-size: 10.5px;
+  font-size: var(--seg-gloss-size, 11px);
   line-height: 1.2;
   height: 1.2em;
   margin-top: 2px;
@@ -669,7 +676,7 @@ input.box-height-field {
 }
 .seg-gloss {
   order: 3;
-  font-size: 10.5px;
+  font-size: var(--seg-gloss-size, 11px);
   line-height: 1.2;
   height: 1.2em;
   color: var(--subtext);

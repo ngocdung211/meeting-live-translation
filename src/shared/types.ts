@@ -110,6 +110,7 @@ export interface ExtensionSettings {
   showSpeakerInOverlay: boolean;
   zhFontSize: number;
   pinyinFontSize: number;
+  glossFontSize: number;
   viFontSize: number;
   zhColor: string;
   pinyinColor?: string;
@@ -162,6 +163,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showSpeakerInOverlay: false,
   zhFontSize: 18,
   pinyinFontSize: 12,
+  glossFontSize: 11,
   viFontSize: 15,
   zhColor: '#ffffff',
   highLevelColor: '#fbbf24',

@@ -57,6 +57,21 @@ let engineRevision = 0;
 let recoveringRevision: number | undefined;
 
 const REAL_MEET_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+const YOUTUBE_CODE_RE = /^yt-[a-zA-Z0-9_-]{6,20}$/;
+// YouTube overlay is temporarily disabled in manifest.json; exclude YouTube tabs here too.
+const CAPTION_TAB_URLS = ['https://meet.google.com/*'];
+
+function normalizeSessionCode(raw?: string): { code: string; isReal: boolean } {
+  const trimmed = (raw || '').trim();
+  if (REAL_MEET_CODE_RE.test(trimmed)) {
+    return { code: trimmed.toLowerCase(), isReal: true };
+  }
+  if (YOUTUBE_CODE_RE.test(trimmed)) {
+    // Preserve original casing for case-sensitive YouTube video IDs.
+    return { code: trimmed, isReal: true };
+  }
+  return { code: trimmed.toLowerCase(), isReal: false };
+}
 
 async function ensureSession(meetingCode?: string): Promise<MeetingSession> {
   if (!activeSession) {
@@ -64,8 +79,7 @@ async function ensureSession(meetingCode?: string): Promise<MeetingSession> {
     activeSession ??= restored;
   }
 
-  const cleanCode = (meetingCode || '').trim().toLowerCase();
-  const isRealRoomCode = REAL_MEET_CODE_RE.test(cleanCode);
+  const { code: cleanCode, isReal: isRealRoomCode } = normalizeSessionCode(meetingCode);
 
   if (!activeSession) {
     const initialCode = isRealRoomCode ? cleanCode : 'meet-session';
@@ -84,8 +98,8 @@ async function ensureSession(meetingCode?: string): Promise<MeetingSession> {
     return activeSession;
   }
 
-  // Only switch session when entering a real Google Meet room code (`xxx-xxxx-xxx`).
-  // Navigating to `/landing` or `/` must NEVER wipe an existing meeting's captions!
+  // Only switch session when entering a real Meet room code (`xxx-xxxx-xxx`) or YouTube video (`yt-<id>`).
+  // Navigating to `/landing` or `/` must NEVER wipe an existing session's captions!
   if (isRealRoomCode && activeSession.meetingCode !== cleanCode) {
     if (activeSession.meetingCode === 'meet-session' || activeSession.segments.length === 0) {
       activeSession.meetingCode = cleanCode;
@@ -126,13 +140,30 @@ function schedulePersistSession(): void {
   }, 400);
 }
 
+async function queryCaptionTabs(): Promise<chrome.tabs.Tab[]> {
+  return chrome.tabs.query({ url: CAPTION_TAB_URLS });
+}
+
+async function findPreferredCaptionTab(): Promise<chrome.tabs.Tab | undefined> {
+  const currentWindowActive = await chrome.tabs.query({
+    active: true,
+    currentWindow: true,
+    url: CAPTION_TAB_URLS
+  });
+  if (currentWindowActive[0]?.id) {
+    return currentWindowActive[0];
+  }
+  const tabs = await queryCaptionTabs();
+  return tabs.find((t) => t.active && t.id) || tabs.find((t) => t.id);
+}
+
 async function broadcastMessage(msg: RuntimeMessage): Promise<void> {
   // Send to extension views (SidePanel)
   chrome.runtime.sendMessage(msg).catch(() => {});
 
-  // Send to open Google Meet tabs
+  // Send to open Google Meet and YouTube tabs
   try {
-    const tabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
+    const tabs = await queryCaptionTabs();
     for (const tab of tabs) {
       if (tab.id) {
         chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
@@ -593,9 +624,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'INJECT_DEMO_CAPTIONS': {
-        const tabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
-        if (tabs.length > 0 && tabs[0].id) {
-          await chrome.tabs.sendMessage(tabs[0].id, { type: 'INJECT_DEMO_CAPTIONS' }).catch(async () => {
+        const meetTabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
+        const targetTab = meetTabs.find((t) => t.active && t.id) || meetTabs.find((t) => t.id);
+        if (targetTab?.id) {
+          await chrome.tabs.sendMessage(targetTab.id, { type: 'INJECT_DEMO_CAPTIONS' }).catch(async () => {
             await runStandaloneDemo();
           });
           sendResponse({ ok: true, mode: 'meet_tab' });
@@ -608,11 +640,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'TOGGLE_MEET_CC': {
-        const tabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
-        const activeMeetTab = tabs.find((t) => t.active && t.id) || tabs.find((t) => t.id);
-        if (activeMeetTab?.id) {
+        const activeTab = await findPreferredCaptionTab();
+        if (activeTab?.id) {
           const r = await chrome.tabs
-            .sendMessage(activeMeetTab.id, { type: 'TOGGLE_MEET_CC' })
+            .sendMessage(activeTab.id, { type: 'TOGGLE_MEET_CC' })
             .catch(() => null);
           sendResponse({ ok: Boolean(r?.ok), hasMeetTab: true });
         } else {
@@ -622,27 +653,36 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'GET_MEET_STATUS': {
-        const tabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
-        const activeMeetTab = tabs.find((t) => t.active && t.id) || tabs.find((t) => t.id);
-        if (activeMeetTab?.id) {
+        const activeTab = await findPreferredCaptionTab();
+        if (activeTab?.id) {
           const r = await chrome.tabs
-            .sendMessage(activeMeetTab.id, { type: 'GET_MEET_STATUS' })
+            .sendMessage(activeTab.id, { type: 'GET_MEET_STATUS' })
             .catch(() => null);
+          const platform =
+            r?.platform || (activeTab.url?.includes('youtube.com') ? 'youtube' : 'meet');
           sendResponse({
             ok: true,
             hasMeetTab: true,
             inRoom: Boolean(r?.inRoom),
             captionDetected: Boolean(r?.captionDetected),
-            meetingCode: r?.meetingCode || ''
+            meetingCode: r?.meetingCode || '',
+            platform
           });
         } else {
-          sendResponse({ ok: true, hasMeetTab: false, inRoom: false, captionDetected: false, meetingCode: '' });
+          sendResponse({
+            ok: true,
+            hasMeetTab: false,
+            inRoom: false,
+            captionDetected: false,
+            meetingCode: '',
+            platform: 'meet'
+          });
         }
         break;
       }
 
       case 'RESET_OVERLAY_POSITION': {
-        const tabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
+        const tabs = await queryCaptionTabs();
         for (const tab of tabs) {
           if (tab.id) {
             chrome.tabs.sendMessage(tab.id, { type: 'RESET_OVERLAY_POSITION' }).catch(() => {});

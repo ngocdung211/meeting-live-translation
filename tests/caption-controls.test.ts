@@ -26,6 +26,19 @@ describe('Caption controls', () => {
       expect(document.querySelector(`#inp-${row}-color[type="color"]`)).not.toBeNull();
       expect(document.querySelector(`#inp-${row}-size[type="number"]`)).toBeNull();
     }
+    expect(document.querySelector('#font-levels-gloss[role="group"]')).not.toBeNull();
+    expect(document.querySelector('#groq-stt-group')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#btn-mic-listen')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#btn-empty-mic-listen')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#sel-translation-mode option[value="gemini_only"]')).toBeNull();
+  });
+
+  it('applies glossFontSize to --mbt-gloss-size on the floating overlay', () => {
+    const overlay = new FloatingSubtitleOverlay({ ...DEFAULT_SETTINGS, glossFontSize: 18 });
+    const box = document.getElementById('mbt-overlay-host')?.shadowRoot?.querySelector<HTMLElement>('.mbt-box');
+    expect(box?.style.getPropertyValue('--mbt-gloss-size')).toBe('18px');
+    overlay.applySettings({ ...DEFAULT_SETTINGS, glossFontSize: 14 });
+    expect(box?.style.getPropertyValue('--mbt-gloss-size')).toBe('14px');
   });
 
   it('sorts NotebookLM display titles alphabetically and preserves the saved order', () => {
@@ -140,6 +153,16 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(records.mbt_settings_v1).toMatchObject({ zhFontSize: 32, pinyinColor: '#7298ff' });
     expect(records.mbt_translation_mode_v1).toBe('hybrid');
     expect(sizes[4].getAttribute('aria-pressed')).toBe('true');
+
+    const glossSizes = document.querySelectorAll<HTMLButtonElement>('#font-levels-gloss button');
+    expect(glossSizes).toHaveLength(5);
+    expect(glossSizes[2].getAttribute('aria-pressed')).toBe('true');
+    glossSizes[4].click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ glossFontSize: 18 });
+    expect(glossSizes[4].getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.style.getPropertyValue('--seg-gloss-size')).toBe('18px');
+    expect(document.querySelector<HTMLElement>('.pv-zh-line')?.style.getPropertyValue('--pv-gloss-size')).toBe('18px');
     const picker = document.querySelector<HTMLSelectElement>('#sel-saved-notebooks')!;
     expect([...picker.options].slice(1).map(option => option.textContent)).toEqual([
       'apple', 'Banana', 'Zebra'
@@ -230,13 +253,14 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(document.querySelector('.seg-vi')?.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('[data-lookup-word="中文"] .seg-gloss')?.textContent).toBe('tiếng Trung');
 
-    // Toggle inline gloss off -> hides #hide-lookup-threshold-block and removes .seg-gloss
+    // Toggle inline gloss off -> hides #hide-lookup-threshold-block and #row-gloss-font-size, and removes .seg-gloss
     const chkInlineGloss = document.querySelector<HTMLInputElement>('#chk-show-inline-gloss')!;
     chkInlineGloss.checked = false;
     chkInlineGloss.dispatchEvent(new Event('change'));
     await vi.advanceTimersByTimeAsync(0);
     expect(records.mbt_settings_v1).toMatchObject({ showInlineGloss: false });
     expect(document.querySelector('#hide-lookup-threshold-block')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#row-gloss-font-size')?.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.seg-gloss')).toBeNull();
   });
 

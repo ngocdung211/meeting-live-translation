@@ -534,6 +534,11 @@ export class WebLearningController {
       },
       getAnchorRect: () => this.resolveAnchorRect(),
       annotate: this.adapter.annotateReading,
+      lookupOffline: async word => {
+        const entry = await this.adapter.lookupWordOffline(word);
+        return isDictionaryEntry(entry) ? entry :
+          characterToDictionaryEntry(entry ?? undefined, this.getSettings().uiLocale === 'en');
+      },
       onWordLookup: (word, sentence, rect) => {
         if (!this.popup) return;
         this.activeSpanRange = null;

@@ -9,21 +9,27 @@ import {
 import { testGroqApiKey } from '../shared/groq-whisper';
 import {
   computeChronologicalSessionTitles,
+  consumePendingDictionaryDetails,
   formatLocalDateYYYYMMDD,
   formatLocalTimeHHMM,
   getSettings,
   onSettingsChanged,
   saveSettings,
+  setPendingDictionaryDetails,
   setTranslationMode
 } from '../shared/storage';
 import {
+  ActiveSiteState,
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_SETTINGS,
   ExtensionSettings,
+  getReadingModeForHost,
+  isHostBlacklisted,
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
   PinyinPosition,
+  ReadingMode,
   RuntimeMessage,
   SavedNotebookInfo,
   SOURCE_LANGUAGES,
@@ -33,6 +39,11 @@ import {
   UiLocale,
   WordLookupMode
 } from '../shared/types';
+import { DictionaryEntry } from '../shared/dictionary-types';
+import {
+  DictionaryDetailsViewData,
+  renderDictionaryDetailsView
+} from './dictionary-view';
 import { MicCaptureState, MicGroqController } from './mic-capture';
 
 let activeLiveSession: MeetingSession | null = null;
@@ -60,6 +71,17 @@ let micSeq = 0;
 let micController: MicGroqController | null = null;
 const explanations = new Map<string, string>();
 const EMPTY_SET = new Set<string>();
+let activeSiteState: ActiveSiteState = {
+  hostname: null,
+  url: '',
+  supported: false,
+  readingMode: 'off',
+  blacklisted: false
+};
+let dictRequestId = 0;
+let lastDictionaryState: DictionaryDetailsViewData | null = null;
+type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary';
+let activeTopTab: TopTabId = 'live';
 
 interface ReadingBlock {
   groupId: string;
@@ -96,6 +118,28 @@ const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
 
 const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
   vi: {
+    siteLabel: 'Trang:',
+    siteUnsupported: 'Trang trình duyệt (không hỗ trợ)',
+    btnBlacklistSite: 'Chặn trang',
+    btnUnblacklistSite: 'Bỏ chặn',
+    lblReadingMode: 'Chế độ đọc',
+    readingOff: 'Tắt',
+    readingHanViet: 'Hán Việt',
+    topTabLive: 'Phụ đề trực tiếp',
+    topTabDictionary: 'Từ điển',
+    topTabTranslate: 'Dịch trang',
+    topTabVocabulary: 'Từ vựng',
+    lblDictSearch: 'Tra từ điển tiếng Trung',
+    dictSearchPlaceholder: 'Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)...',
+    btnDictSearch: 'Tra cứu',
+    dictEmptyHint:
+      'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.',
+    translatePanelTitle: 'DỊCH VĂN BẢN NGOẠI TUYẾN',
+    translatePanelDesc:
+      'Dịch đoạn văn tiếng Trung sang tiếng Việt ưu tiên bộ dịch trên thiết bị (Local Translator), giữ nguyên riêng tư dữ liệu trang web.',
+    vocabPanelTitle: 'SỔ TỪ VỰNG CÁ NHÂN',
+    vocabPanelDesc:
+      'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
     tabSettings: 'Cài đặt',
     tabTranscript: 'Phụ đề',
     tabExport: 'NotebookLM',
@@ -213,6 +257,28 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnExplain: 'Giải thích'
   },
   en: {
+    siteLabel: 'Site:',
+    siteUnsupported: 'Unsupported browser page',
+    btnBlacklistSite: 'Blacklist',
+    btnUnblacklistSite: 'Unblacklist',
+    lblReadingMode: 'Reading Mode',
+    readingOff: 'Off',
+    readingHanViet: 'Hán Việt',
+    topTabLive: 'Live Captions',
+    topTabDictionary: 'Dictionary',
+    topTabTranslate: 'Translate',
+    topTabVocabulary: 'Vocabulary',
+    lblDictSearch: 'Search Chinese dictionary',
+    dictSearchPlaceholder: 'Enter Chinese word or character (e.g. 潛力, 銀行, 行)...',
+    btnDictSearch: 'Lookup',
+    dictEmptyHint:
+      'Enter a Chinese word (Traditional or Simplified) or choose "Open Details" from any Lookup Popup to inspect meanings, Hán Việt, and character breakdowns.',
+    translatePanelTitle: 'LOCAL-FIRST PAGE TRANSLATION',
+    translatePanelDesc:
+      'Translate Chinese passages to Vietnamese using the on-device Local Translator first while keeping webpage content private.',
+    vocabPanelTitle: 'PERSONAL VOCABULARY',
+    vocabPanelDesc:
+      'Save Chinese vocabulary with Pinyin, Hán Việt, Vietnamese definitions, captured context, and JSON/CSV import & export.',
     tabSettings: 'Settings',
     tabTranscript: 'Captions',
     tabExport: 'NotebookLM',
@@ -547,13 +613,254 @@ function updateLiveStatusBar(): void {
   updateMicControls();
 }
 
+function renderCurrentSiteBar(): void {
+  const hostEl = document.getElementById('current-site-host');
+  const blacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement | null;
+  const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
+  const isEn = settings?.uiLocale === 'en';
+
+  if (hostEl) {
+    hostEl.textContent = activeSiteState.supported && activeSiteState.hostname
+      ? activeSiteState.hostname
+      : t('siteUnsupported');
+    hostEl.classList.toggle('unsupported', !activeSiteState.supported);
+  }
+
+  if (blacklistBtn) {
+    blacklistBtn.disabled = !activeSiteState.supported;
+    blacklistBtn.setAttribute('aria-pressed', String(activeSiteState.blacklisted));
+    blacklistBtn.textContent = activeSiteState.blacklisted
+      ? t('btnUnblacklistSite')
+      : t('btnBlacklistSite');
+    blacklistBtn.title = activeSiteState.blacklisted
+      ? (isEn ? 'Remove site from blacklist' : 'Bỏ chặn trang web này')
+      : (isEn ? 'Disable web lookup & Reading Mode on this site' : 'Tắt tra từ & chế độ đọc trên trang này');
+  }
+
+  const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
+  const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
+  for (const btn of modeBtns) {
+    const mode = btn.dataset.readingMode as ReadingMode | undefined;
+    const isActive = mode === effectiveMode;
+    btn.disabled = disableModes;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  }
+}
+
+async function refreshActiveSiteState(): Promise<void> {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_SITE_STATE' });
+    if (res?.ok) {
+      activeSiteState = {
+        hostname: res.hostname ?? null,
+        url: res.url ?? '',
+        supported: Boolean(res.supported),
+        readingMode: res.readingMode ?? 'off',
+        blacklisted: Boolean(res.blacklisted)
+      };
+      renderCurrentSiteBar();
+    }
+  } catch {
+    // Ignore when background not ready
+  }
+}
+
+function setupCurrentSiteBar(): void {
+  const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
+  modeBtns.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!activeSiteState.supported || !activeSiteState.hostname || activeSiteState.blacklisted) {
+        return;
+      }
+      const mode = (btn.dataset.readingMode as ReadingMode) || 'off';
+      const res = await chrome.runtime
+        .sendMessage({
+          type: 'SET_SITE_READING_MODE',
+          hostname: activeSiteState.hostname,
+          mode
+        })
+        .catch(() => null);
+      if (res?.ok) {
+        activeSiteState = {
+          ...activeSiteState,
+          readingMode: res.readingMode ?? mode,
+          blacklisted: Boolean(res.blacklisted)
+        };
+        renderCurrentSiteBar();
+      }
+    });
+  });
+
+  document.getElementById('btn-site-blacklist')?.addEventListener('click', async () => {
+    if (!activeSiteState.supported || !activeSiteState.hostname) return;
+    const nextBlacklisted = !activeSiteState.blacklisted;
+    const res = await chrome.runtime
+      .sendMessage({
+        type: 'SET_SITE_BLACKLIST',
+        hostname: activeSiteState.hostname,
+        blacklisted: nextBlacklisted
+      })
+      .catch(() => null);
+    if (res?.ok) {
+      activeSiteState = {
+        ...activeSiteState,
+        blacklisted: Boolean(res.blacklisted),
+        readingMode: res.readingMode ?? (nextBlacklisted ? 'off' : activeSiteState.readingMode)
+      };
+      renderCurrentSiteBar();
+    }
+  });
+}
+
+function switchTopTab(target: TopTabId, closeCaptionLookup?: () => void): void {
+  activeTopTab = target;
+  if (target !== 'live') closeCaptionLookup?.();
+
+  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
+  const topPanels = Array.from(document.querySelectorAll<HTMLElement>('.top-panel'));
+
+  topTabs.forEach((btn) => {
+    const isActive = btn.dataset.topTab === target;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', String(isActive));
+    btn.tabIndex = isActive ? 0 : -1;
+  });
+
+  topPanels.forEach((panel) => {
+    const isActive = panel.id === `top-panel-${target}`;
+    panel.classList.toggle('active', isActive);
+    panel.hidden = !isActive;
+  });
+}
+
+function wireTablistKeyboardNav(
+  buttons: HTMLButtonElement[],
+  onActivate: (btn: HTMLButtonElement) => void
+): void {
+  buttons.forEach((btn, idx) => {
+    btn.addEventListener('keydown', (e) => {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + buttons.length) % buttons.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = buttons.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const nextBtn = buttons[nextIdx];
+        onActivate(nextBtn);
+        nextBtn.focus();
+      }
+    });
+  });
+}
+
+function renderDictionaryState(state: DictionaryDetailsViewData): void {
+  lastDictionaryState = state;
+  const container = document.getElementById('dict-details-container');
+  const noticeEl = document.getElementById('dict-speech-notice');
+  if (!container) return;
+  renderDictionaryDetailsView(container, state, {
+    getSettings: () => settings || DEFAULT_SETTINGS,
+    noticeEl,
+    onSelectQuery: (nextQuery) => {
+      const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+      if (inp) inp.value = nextQuery;
+      performDictionarySearch(nextQuery).catch(() => {});
+    },
+    onTranslateSenses: async (word, pinyin) => {
+      const res = await chrome.runtime.sendMessage({
+        type: 'TRANSLATE_DICTIONARY_SENSES',
+        word,
+        pinyin
+      });
+      if (!res?.ok || !Array.isArray(res.senses)) {
+        throw new Error(res?.error || 'Dictionary translation unavailable');
+      }
+      return res.senses as string[];
+    }
+  });
+}
+
+async function performDictionarySearch(
+  rawQuery: string,
+  preferredPinyin?: string
+): Promise<void> {
+  const query = (rawQuery || '').trim();
+  const reqId = ++dictRequestId;
+  if (!query) {
+    renderDictionaryState({ query: '', entry: undefined, characters: [] });
+    return;
+  }
+
+  const res = await chrome.runtime
+    .sendMessage({ type: 'LOOKUP_DICTIONARY_DETAILS', query })
+    .catch(() => null);
+  if (reqId !== dictRequestId) return;
+
+  if (res?.ok) {
+    renderDictionaryState({
+      query: res.query ?? query,
+      entry: res.entry,
+      characters: Array.isArray(res.characters) ? res.characters : [],
+      suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
+      preferredPinyin
+    });
+  } else {
+    renderDictionaryState({ query, entry: undefined, characters: [] });
+  }
+}
+
+function openDictionaryDetailsInPanel(
+  details: { word: string; entry?: DictionaryEntry; pinyin?: string },
+  closeCaptionLookup?: () => void
+): void {
+  switchTopTab('dictionary', closeCaptionLookup);
+  const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+  if (inp) inp.value = details.word;
+
+  if (details.entry && details.entry.characters?.length) {
+    dictRequestId += 1;
+    renderDictionaryState({
+      query: details.word,
+      entry: details.entry,
+      characters: details.entry.characters,
+      suggestions: details.entry.alternatives ?? [],
+      preferredPinyin: details.pinyin
+    });
+    return;
+  }
+
+  if (details.entry) {
+    renderDictionaryState({
+      query: details.word,
+      entry: details.entry,
+      characters: details.entry.characters ?? [],
+      suggestions: details.entry.alternatives ?? [],
+      preferredPinyin: details.pinyin
+    });
+  }
+  performDictionarySearch(details.word, details.pinyin).catch(() => {});
+}
+
+function setupDictionaryTab(): void {
+  const form = document.getElementById('dict-search-form');
+  const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    performDictionarySearch(inp?.value || '').catch(() => {});
+  });
+}
+
 async function initSidePanel(): Promise<void> {
   settings = await getSettings();
   applyUiLocale(settings.uiLocale || 'vi');
   populateLanguageDropdowns(settings);
   populateSettingsForm(settings);
+  renderCurrentSiteBar();
   renderLivePreview();
   const captionLookup = new CaptionLookup(listEl, document.body, () => settings);
+  const closeLookup = () => captionLookup.close();
   micController = new MicGroqController({
     getSettings: () => settings,
     onStateChange: (state, detail) => {
@@ -589,10 +896,28 @@ async function initSidePanel(): Promise<void> {
     }
   });
   window.addEventListener('pagehide', () => micController?.stop());
-  setupTabs(() => captionLookup.close());
+  setupCurrentSiteBar();
+  setupTopTabs(closeLookup);
+  setupTabs(closeLookup);
+  setupDictionaryTab();
   setupTranscriptActions();
   setupExportActions();
   setupSettingsActions();
+
+  const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
+  if (pendingDetails?.word) {
+    openDictionaryDetailsInPanel(pendingDetails, closeLookup);
+  }
+
+  refreshActiveSiteState().catch(() => {});
+  chrome.tabs?.onActivated?.addListener(() => {
+    refreshActiveSiteState().catch(() => {});
+  });
+  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
+    if (tab?.active && (changeInfo.url || changeInfo.status === 'complete')) {
+      refreshActiveSiteState().catch(() => {});
+    }
+  });
 
   const res = await chrome.runtime.sendMessage({ type: 'GET_SESSION_STATE' });
   if (res?.ok) {
@@ -609,11 +934,20 @@ async function initSidePanel(): Promise<void> {
     const localeChanged = next.uiLocale !== settings.uiLocale;
     captionLookup.close();
     settings = next;
+    if (activeSiteState.supported && activeSiteState.hostname) {
+      activeSiteState = {
+        ...activeSiteState,
+        readingMode: getReadingModeForHost(next, activeSiteState.hostname),
+        blacklisted: isHostBlacklisted(next, activeSiteState.hostname)
+      };
+    }
     if (localeChanged) {
       applyUiLocale(next.uiLocale || 'vi');
       populateLanguageDropdowns(next);
       populateSessionSelectors();
+      if (lastDictionaryState) renderDictionaryState(lastDictionaryState);
     }
+    renderCurrentSiteBar();
     populateSettingsForm(next);
     updateLiveStatusBar();
     renderLivePreview();
@@ -656,6 +990,18 @@ async function initSidePanel(): Promise<void> {
           renderAll();
         })
         .catch(() => renderAll());
+    } else if (msg.type === 'SITE_STATE_UPDATED') {
+      if (activeSiteState.hostname === msg.hostname) {
+        activeSiteState = {
+          ...activeSiteState,
+          readingMode: msg.readingMode,
+          blacklisted: msg.blacklisted
+        };
+        renderCurrentSiteBar();
+      }
+    } else if (msg.type === 'DICTIONARY_DETAILS_OPENED') {
+      setPendingDictionaryDetails(null).catch(() => {});
+      openDictionaryDetailsInPanel(msg, closeLookup);
     }
   });
 }
@@ -680,6 +1026,11 @@ function applyUiLocale(locale: UiLocale): void {
   const searchInp = document.getElementById('search-input') as HTMLInputElement | null;
   if (searchInp) searchInp.placeholder = dict.searchPlaceholder;
 
+  const dictSearchInp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+  if (dictSearchInp && dict.dictSearchPlaceholder) {
+    dictSearchInp.placeholder = dict.dictSearchPlaceholder;
+  }
+
   const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
   if (ctxInp) ctxInp.placeholder = dict.contextPlaceholder;
 
@@ -698,6 +1049,7 @@ function applyUiLocale(locale: UiLocale): void {
   }
 
   updateLiveStatusBar();
+  renderCurrentSiteBar();
 }
 
 function populateLanguageDropdowns(s: ExtensionSettings): void {
@@ -781,25 +1133,42 @@ function populateSessionSelectors(): void {
   updateExportButtonsState();
 }
 
+function setupTopTabs(closeCaptionLookup: () => void): void {
+  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
+  topTabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = (btn.dataset.topTab as TopTabId) || 'live';
+      switchTopTab(target, closeCaptionLookup);
+    });
+  });
+  wireTablistKeyboardNav(topTabs, (nextBtn) => {
+    const target = (nextBtn.dataset.topTab as TopTabId) || 'live';
+    switchTopTab(target, closeCaptionLookup);
+  });
+}
+
 function setupTabs(closeCaptionLookup: () => void): void {
   const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab'));
   const panels = Array.from(document.querySelectorAll<HTMLElement>('.tab-panel'));
 
-  tabBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = btn.dataset.tab;
-      if (target !== 'transcript') closeCaptionLookup();
-      tabBtns.forEach((b) => {
-        const isActive = b === btn;
-        b.classList.toggle('active', isActive);
-        b.setAttribute('aria-selected', String(isActive));
-      });
-      panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
-      if (target === 'export') {
-        updateExportButtonsState();
-      }
+  const activateSubTab = (btn: HTMLButtonElement) => {
+    const target = btn.dataset.tab;
+    if (target !== 'transcript') closeCaptionLookup();
+    tabBtns.forEach((b) => {
+      const isActive = b === btn;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-selected', String(isActive));
     });
+    panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
+    if (target === 'export') {
+      updateExportButtonsState();
+    }
+  };
+
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => activateSubTab(btn));
   });
+  wireTablistKeyboardNav(tabBtns, activateSubTab);
 
   document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
     const nextLocale: UiLocale = settings.uiLocale === 'en' ? 'vi' : 'en';

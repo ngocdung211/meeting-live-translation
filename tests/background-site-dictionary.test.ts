@@ -1,0 +1,300 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  getReadingModeForHost,
+  isHostBlacklisted,
+  normalizeSiteHostname
+} from '../src/shared/types';
+import { getSettings, setSiteBlacklist, setSiteReadingMode } from '../src/shared/storage';
+
+function stubChromeStorage(initial: Record<string, unknown> = {}) {
+  const store: Record<string, unknown> = { mbt_gemma4_clean_v10: true, ...initial };
+  const listeners: Array<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void> = [];
+  vi.stubGlobal('chrome', {
+    storage: {
+      local: {
+        get: async (keys: string | string[]) =>
+          Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+        set: async (fields: Record<string, unknown>) => {
+          const changes: Record<string, chrome.storage.StorageChange> = {};
+          for (const [k, v] of Object.entries(fields)) {
+            changes[k] = { oldValue: store[k], newValue: structuredClone(v) };
+            store[k] = structuredClone(v);
+          }
+          for (const cb of listeners) cb(changes, 'local');
+        },
+        remove: async (key: string) => {
+          delete store[key];
+        }
+      },
+      onChanged: { addListener: (cb: (typeof listeners)[number]) => listeners.push(cb) }
+    }
+  });
+  return store;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.resetModules();
+});
+
+describe('Site hostname normalization, Reading Mode & Site Blacklist storage', () => {
+  it('normalizes HTTP(S) URLs and bare hostnames while rejecting browser-protected URLs', () => {
+    expect(normalizeSiteHostname('https://ZH.Wikipedia.org/wiki/台灣')).toBe('zh.wikipedia.org');
+    expect(normalizeSiteHostname('http://news.pts.org.tw:8080/article/1')).toBe('news.pts.org.tw');
+    expect(normalizeSiteHostname('Example.COM.')).toBe('example.com');
+    expect(normalizeSiteHostname('chrome://extensions')).toBeNull();
+    expect(normalizeSiteHostname('chrome-extension://abcdef/sidepanel.html')).toBeNull();
+    expect(normalizeSiteHostname('about:blank')).toBeNull();
+    expect(normalizeSiteHostname('file:///Users/test/doc.html')).toBeNull();
+    expect(normalizeSiteHostname('')).toBeNull();
+  });
+
+  it('persists per-site Reading Mode and Site Blacklist and disables Reading Mode when blacklisted', async () => {
+    stubChromeStorage();
+
+    await setSiteReadingMode('https://zh.wikipedia.org/wiki/Test', 'pinyin');
+    let settings = await getSettings();
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('pinyin');
+    expect(isHostBlacklisted(settings, 'zh.wikipedia.org')).toBe(false);
+
+    await setSiteReadingMode('zh.wikipedia.org', 'han_viet');
+    settings = await getSettings();
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('han_viet');
+
+    await setSiteBlacklist('zh.wikipedia.org', true);
+    settings = await getSettings();
+    expect(isHostBlacklisted(settings, 'zh.wikipedia.org')).toBe(true);
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('off');
+
+    await setSiteBlacklist('zh.wikipedia.org', false);
+    settings = await getSettings();
+    expect(isHostBlacklisted(settings, 'zh.wikipedia.org')).toBe(false);
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('han_viet');
+
+    await setSiteReadingMode('zh.wikipedia.org', 'off');
+    settings = await getSettings();
+    expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('off');
+    expect(settings.siteReadingModes['zh.wikipedia.org']).toBeUndefined();
+  });
+});
+
+describe('Background Current Site handlers', () => {
+  async function startBackgroundWorker(tabs: Array<{ id: number; url: string; active?: boolean }>) {
+    vi.resetModules();
+    const store: Record<string, unknown> = { mbt_gemma4_clean_v10: true };
+    const tabMessages: Array<{ tabId: number; message: unknown }> = [];
+    const runtimeMessages: unknown[] = [];
+    let onMessage!: (message: unknown, sender: object, reply: (res: unknown) => void) => void;
+
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) =>
+            Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+          set: async (fields: Record<string, unknown>) => {
+            Object.assign(store, structuredClone(fields));
+          },
+          remove: async (key: string) => {
+            delete store[key];
+          }
+        },
+        onChanged: { addListener: () => {} }
+      },
+      sidePanel: {
+        setPanelBehavior: async () => {},
+        open: vi.fn(async () => {})
+      },
+      tabs: {
+        query: vi.fn(async (queryInfo: { active?: boolean }) =>
+          queryInfo.active ? tabs.filter((t) => t.active) : tabs
+        ),
+        sendMessage: vi.fn(async (tabId: number, message: unknown) => {
+          tabMessages.push({ tabId, message });
+        })
+      },
+      runtime: {
+        getURL: (p: string) => 'chrome-extension://test/' + p,
+        onMessage: {
+          addListener: (fn: typeof onMessage) => {
+            onMessage = fn;
+          }
+        },
+        sendMessage: vi.fn(async (message: unknown) => {
+          runtimeMessages.push(message);
+        })
+      }
+    });
+
+    await import('../src/background/index');
+    const send = (message: unknown, sender: object = {}) =>
+      new Promise<Record<string, unknown>>((resolve) =>
+        onMessage(message, sender, (res) => resolve(res as Record<string, unknown>))
+      );
+    return { send, store, tabMessages, runtimeMessages };
+  }
+
+  it('reports active tab site state and broadcasts Reading Mode and Blacklist updates', async () => {
+    const tabs = [
+      { id: 10, url: 'https://zh.wikipedia.org/wiki/台灣', active: true },
+      { id: 11, url: 'https://zh.wikipedia.org/wiki/台北', active: false },
+      { id: 12, url: 'https://example.com/', active: false }
+    ];
+    const worker = await startBackgroundWorker(tabs);
+
+    expect(await worker.send({ type: 'GET_ACTIVE_SITE_STATE' })).toEqual({
+      ok: true,
+      hostname: 'zh.wikipedia.org',
+      url: 'https://zh.wikipedia.org/wiki/台灣',
+      supported: true,
+      readingMode: 'off',
+      blacklisted: false
+    });
+
+    expect(
+      await worker.send({ type: 'SET_SITE_READING_MODE', hostname: 'zh.wikipedia.org', mode: 'pinyin' })
+    ).toEqual({
+      ok: true,
+      hostname: 'zh.wikipedia.org',
+      readingMode: 'pinyin',
+      blacklisted: false
+    });
+
+    expect(worker.tabMessages).toEqual([
+      {
+        tabId: 10,
+        message: {
+          type: 'SITE_STATE_UPDATED',
+          hostname: 'zh.wikipedia.org',
+          readingMode: 'pinyin',
+          blacklisted: false
+        }
+      },
+      {
+        tabId: 11,
+        message: {
+          type: 'SITE_STATE_UPDATED',
+          hostname: 'zh.wikipedia.org',
+          readingMode: 'pinyin',
+          blacklisted: false
+        }
+      }
+    ]);
+
+    worker.tabMessages.length = 0;
+    expect(
+      await worker.send({ type: 'SET_SITE_BLACKLIST', hostname: 'zh.wikipedia.org', blacklisted: true })
+    ).toEqual({
+      ok: true,
+      hostname: 'zh.wikipedia.org',
+      readingMode: 'off',
+      blacklisted: true
+    });
+
+    expect(worker.tabMessages).toEqual([
+      {
+        tabId: 10,
+        message: {
+          type: 'SITE_STATE_UPDATED',
+          hostname: 'zh.wikipedia.org',
+          readingMode: 'off',
+          blacklisted: true
+        }
+      },
+      {
+        tabId: 11,
+        message: {
+          type: 'SITE_STATE_UPDATED',
+          hostname: 'zh.wikipedia.org',
+          readingMode: 'off',
+          blacklisted: true
+        }
+      }
+    ]);
+
+    // Unsupported chrome:// active tab
+    tabs[0] = { id: 10, url: 'chrome://extensions', active: true };
+    expect(await worker.send({ type: 'GET_ACTIVE_SITE_STATE' })).toEqual({
+      ok: true,
+      hostname: null,
+      url: 'chrome://extensions',
+      supported: false,
+      readingMode: 'off',
+      blacklisted: false
+    });
+  });
+
+  it('resolves LOOKUP_DICTIONARY_DETAILS offline with zero network calls and handles OPEN_DICTIONARY_DETAILS', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('dictionary/entries.json.gz')) {
+        return new Response(readFileSync('public/dictionary/entries.json.gz'));
+      }
+      throw new Error(`Unexpected network call to ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const tabs = [{ id: 22, url: 'https://news.pts.org.tw/article/1', active: true }];
+    const worker = await startBackgroundWorker(tabs);
+
+    // 1. Compound word lookup (both scripts, Hán Việt, CharacterEntry[] breakdown)
+    const qianli = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '  潜力  ' });
+    expect(qianli.ok).toBe(true);
+    expect(qianli.entry).toMatchObject({
+      word: '潜力',
+      traditional: '潛力',
+      simplified: '潜力'
+    });
+    expect((qianli.characters as Array<{ character: string }>).map((c) => c.character)).toEqual([
+      '潜',
+      '力'
+    ]);
+
+    // 2. CC-CEDICT-only word must NOT trigger machine translation automatically (zero network calls)
+    const erxian = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '二線' });
+    expect(erxian.ok).toBe(true);
+    expect((erxian.entry as { readings: Array<{ source: string }> }).readings[0].source).toBe('cedict');
+    expect(fetchMock).toHaveBeenCalledTimes(1); // Only the local entries.json.gz load!
+
+    // 3. Single rare Unihan character not in word entries still returns CharacterEntry
+    const rare = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '㑸' });
+    expect(rare.ok).toBe(true);
+    expect(rare.entry).toBeUndefined();
+    expect(rare.characters).toMatchObject([
+      {
+        character: '㑸',
+        strokeCount: 12,
+        knownFields: { readings: true, hanViet: false, radical: true, strokeCount: true }
+      }
+    ]);
+
+    // 4. Multi-char phrase not in word list returns constituent characters and sub-word suggestions
+    const phrase = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '台灣銀行' });
+    expect(phrase.ok).toBe(true);
+    expect((phrase.characters as Array<{ character: string }>).map((c) => c.character)).toEqual([
+      '台',
+      '灣',
+      '銀',
+      '行'
+    ]);
+    expect(phrase.suggestions).toEqual(expect.arrayContaining(['銀行']));
+
+    // 5. OPEN_DICTIONARY_DETAILS opens Side Panel, persists pending details, and broadcasts live message
+    const openRes = await worker.send(
+      { type: 'OPEN_DICTIONARY_DETAILS', word: '潛力', entry: qianli.entry, pinyin: 'qián lì' },
+      { tab: { id: 22 } }
+    );
+    expect(openRes).toEqual({ ok: true });
+    expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 22 });
+    expect(worker.store.mbt_pending_dict_details_v1).toMatchObject({
+      word: '潛力',
+      pinyin: 'qián lì'
+    });
+    expect(worker.runtimeMessages).toContainEqual(
+      expect.objectContaining({
+        type: 'DICTIONARY_DETAILS_OPENED',
+        word: '潛力',
+        pinyin: 'qián lì'
+      })
+    );
+  });
+});

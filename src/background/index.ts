@@ -2,6 +2,7 @@ import {
   localizeDictionaryEntry,
   lookupCaptionDictionary,
   lookupCharacterEntry,
+  lookupDictionaryDetails,
   lookupDictionarySpan,
   lookupShortGlosses,
   translateDictionarySenses
@@ -17,14 +18,21 @@ import {
   removeArchivedSession,
   renameStoredSession,
   saveStoredSession,
-  setPendingNotebookLMPayload
+  setPendingDictionaryDetails,
+  setPendingNotebookLMPayload,
+  setSiteBlacklist,
+  setSiteReadingMode
 } from '../shared/storage';
 import {
   ExtensionSettings,
+  getReadingModeForHost,
+  isHostBlacklisted,
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
+  normalizeSiteHostname,
   PendingNotebookLMPayload,
+  ReadingMode,
   RuntimeMessage,
   TranscriptSegment,
   TranslationEngineMode
@@ -168,6 +176,31 @@ async function broadcastMessage(msg: RuntimeMessage): Promise<void> {
     const tabs = await queryCaptionTabs();
     for (const tab of tabs) {
       if (tab.id) {
+        chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore tab query errors
+  }
+}
+
+async function notifySiteStateUpdated(
+  hostname: string,
+  readingMode: ReadingMode,
+  blacklisted: boolean
+): Promise<void> {
+  const msg: RuntimeMessage = {
+    type: 'SITE_STATE_UPDATED',
+    hostname,
+    readingMode,
+    blacklisted
+  };
+  chrome.runtime.sendMessage(msg).catch(() => {});
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.id || !tab.url) continue;
+      if (normalizeSiteHostname(tab.url) === hostname) {
         chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
       }
     }
@@ -711,6 +744,91 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           }
         }
         sendResponse({ ok: true });
+        break;
+      }
+
+      case 'LOOKUP_DICTIONARY_DETAILS': {
+        const result = await lookupDictionaryDetails(message.query);
+        sendResponse({ ok: true, ...result });
+        break;
+      }
+
+      case 'OPEN_DICTIONARY_DETAILS': {
+        // Call sidePanel.open immediately while user gesture is active when invoked from a tab.
+        const openPanelPromise = sender.tab?.id
+          ? chrome.sidePanel.open({ tabId: sender.tab.id }).catch(() => {})
+          : chrome.tabs
+              .query({ active: true, currentWindow: true })
+              .then(([activeTab]) =>
+                activeTab?.id ? chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {}) : undefined
+              )
+              .catch(() => {});
+
+        const word = (message.word || '').trim();
+        const detailsPayload = {
+          word,
+          entry: message.entry,
+          pinyin: message.pinyin,
+          createdAt: Date.now()
+        };
+        await setPendingDictionaryDetails(detailsPayload);
+        await openPanelPromise;
+        chrome.runtime
+          .sendMessage({
+            type: 'DICTIONARY_DETAILS_OPENED',
+            word,
+            entry: message.entry,
+            pinyin: message.pinyin
+          })
+          .catch(() => {});
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'GET_ACTIVE_SITE_STATE': {
+        const currentWindowTabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const activeTab =
+          currentWindowTabs[0] ??
+          (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+        const url = activeTab?.url || '';
+        const hostname = normalizeSiteHostname(url);
+        const settings = await getSettings();
+        sendResponse({
+          ok: true,
+          hostname,
+          url,
+          supported: Boolean(hostname),
+          readingMode: getReadingModeForHost(settings, hostname),
+          blacklisted: isHostBlacklisted(settings, hostname)
+        });
+        break;
+      }
+
+      case 'SET_SITE_READING_MODE': {
+        const hostname = normalizeSiteHostname(message.hostname);
+        if (!hostname) {
+          sendResponse({ ok: false, error: 'Unsupported site' });
+          break;
+        }
+        const nextSettings = await setSiteReadingMode(hostname, message.mode);
+        const readingMode = getReadingModeForHost(nextSettings, hostname);
+        const blacklisted = isHostBlacklisted(nextSettings, hostname);
+        await notifySiteStateUpdated(hostname, readingMode, blacklisted);
+        sendResponse({ ok: true, hostname, readingMode, blacklisted });
+        break;
+      }
+
+      case 'SET_SITE_BLACKLIST': {
+        const hostname = normalizeSiteHostname(message.hostname);
+        if (!hostname) {
+          sendResponse({ ok: false, error: 'Unsupported site' });
+          break;
+        }
+        const nextSettings = await setSiteBlacklist(hostname, Boolean(message.blacklisted));
+        const readingMode = getReadingModeForHost(nextSettings, hostname);
+        const blacklisted = isHostBlacklisted(nextSettings, hostname);
+        await notifySiteStateUpdated(hostname, readingMode, blacklisted);
+        sendResponse({ ok: true, hostname, readingMode, blacklisted });
         break;
       }
 

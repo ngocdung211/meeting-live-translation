@@ -7,19 +7,143 @@
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" role="tab" aria-selected="true" data-tab="transcript">
-        <span data-i18n="tabTranscript">Phụ đề</span>
-        <span id="badge-count" class="badge">0</span>
+    <header class="site-bar" aria-label="Trang web hiện tại">
+      <div class="site-bar-top">
+        <div class="site-host-wrap">
+          <span class="site-label" data-i18n="siteLabel">Trang:</span>
+          <span id="current-site-host" class="site-host">—</span>
+        </div>
+        <div class="site-bar-utils">
+          <button
+            id="btn-site-blacklist"
+            type="button"
+            class="site-blacklist-btn"
+            aria-pressed="false"
+            data-i18n="btnBlacklistSite"
+            disabled
+          >
+            Chặn trang
+          </button>
+          <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
+        </div>
+      </div>
+      <div class="site-bar-reading">
+        <span id="lbl-site-reading-mode" class="site-reading-label" data-i18n="lblReadingMode">
+          Chế độ đọc
+        </span>
+        <div
+          id="site-reading-mode-group"
+          class="site-reading-group"
+          role="group"
+          aria-labelledby="lbl-site-reading-mode"
+        >
+          <button
+            type="button"
+            class="site-mode-btn active"
+            data-reading-mode="off"
+            aria-pressed="true"
+            data-i18n="readingOff"
+            disabled
+          >
+            Tắt
+          </button>
+          <button
+            type="button"
+            class="site-mode-btn"
+            data-reading-mode="pinyin"
+            aria-pressed="false"
+            disabled
+          >
+            Pinyin
+          </button>
+          <button
+            type="button"
+            class="site-mode-btn"
+            data-reading-mode="han_viet"
+            aria-pressed="false"
+            data-i18n="readingHanViet"
+            disabled
+          >
+            Hán Việt
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="top-tabs" role="tablist" aria-label="Workspace">
+      <button
+        id="top-tab-live"
+        type="button"
+        class="top-tab active"
+        role="tab"
+        aria-selected="true"
+        aria-controls="top-panel-live"
+        tabindex="0"
+        data-top-tab="live"
+        data-i18n="topTabLive"
+      >
+        Phụ đề trực tiếp
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="settings" data-i18n="tabSettings">
-        Cài đặt
+      <button
+        id="top-tab-dictionary"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-dictionary"
+        tabindex="-1"
+        data-top-tab="dictionary"
+        data-i18n="topTabDictionary"
+      >
+        Từ điển
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="export" data-i18n="tabExport">
-        NotebookLM
+      <button
+        id="top-tab-translate"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-translate"
+        tabindex="-1"
+        data-top-tab="translate"
+        data-i18n="topTabTranslate"
+      >
+        Dịch trang
       </button>
-      <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
+      <button
+        id="top-tab-vocabulary"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-vocabulary"
+        tabindex="-1"
+        data-top-tab="vocabulary"
+        data-i18n="topTabVocabulary"
+      >
+        Từ vựng
+      </button>
     </nav>
+
+    <!-- TOP PANEL 1: LIVE CAPTIONS -->
+    <section
+      id="top-panel-live"
+      class="top-panel active"
+      role="tabpanel"
+      aria-labelledby="top-tab-live"
+    >
+      <nav class="tabs" role="tablist">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="transcript">
+          <span data-i18n="tabTranscript">Phụ đề</span>
+          <span id="badge-count" class="badge">0</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="settings" data-i18n="tabSettings">
+          Cài đặt
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="export" data-i18n="tabExport">
+          NotebookLM
+        </button>
+      </nav>
 
     <!-- TAB 1 (DEFAULT): MULTI-SESSION TRANSCRIPT & FIRST-RUN QUICK START -->
     <main id="tab-transcript" class="tab-panel active">
@@ -600,6 +724,75 @@
         </section>
       </div>
     </main>
+    </section>
+
+    <!-- TOP PANEL 2: DICTIONARY -->
+    <section
+      id="top-panel-dictionary"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-dictionary"
+      hidden
+    >
+      <form id="dict-search-form" class="dict-search-bar">
+        <label class="sr-only" for="inp-dict-search" data-i18n="lblDictSearch">
+          Tra từ điển tiếng Trung
+        </label>
+        <input
+          id="inp-dict-search"
+          type="search"
+          placeholder="Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)..."
+          autocomplete="off"
+        />
+        <button id="btn-dict-search" type="submit" class="btn btn-primary btn-sm" data-i18n="btnDictSearch">
+          Tra cứu
+        </button>
+      </form>
+      <div id="dict-speech-notice" class="dict-notice hidden" role="status"></div>
+      <div id="dict-details-container" class="dict-details-container">
+        <div id="dict-empty-state" class="empty-state">
+          <p data-i18n="dictEmptyHint">
+            Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOP PANEL 3: TRANSLATE -->
+    <section
+      id="top-panel-translate"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-translate"
+      hidden
+    >
+      <div class="group">
+        <div class="group-title" data-i18n="translatePanelTitle">DỊCH VĂN BẢN NGOẠI TUYẾN</div>
+        <section class="card placeholder-card">
+          <p class="placeholder-desc" data-i18n="translatePanelDesc">
+            Dịch đoạn văn tiếng Trung sang tiếng Việt ưu tiên bộ dịch trên thiết bị (Local Translator), giữ nguyên riêng tư dữ liệu trang web.
+          </p>
+        </section>
+      </div>
+    </section>
+
+    <!-- TOP PANEL 4: VOCABULARY -->
+    <section
+      id="top-panel-vocabulary"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-vocabulary"
+      hidden
+    >
+      <div class="group">
+        <div class="group-title" data-i18n="vocabPanelTitle">SỔ TỪ VỰNG CÁ NHÂN</div>
+        <section class="card placeholder-card">
+          <p class="placeholder-desc" data-i18n="vocabPanelDesc">
+            Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.
+          </p>
+        </section>
+      </div>
+    </section>
 
     <script type="module" src="sidepanel.js"></script>
   </body>

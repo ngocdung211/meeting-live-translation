@@ -2,7 +2,10 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   MeetingSession,
+  normalizeSiteHostname,
+  PendingDictionaryDetails,
   PendingNotebookLMPayload,
+  ReadingMode,
   SavedVocabItem,
   TranslationEngineMode
 } from './types';
@@ -14,6 +17,7 @@ const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const PENDING_DICT_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -157,7 +161,12 @@ export async function getSettings(): Promise<ExtensionSettings> {
   }
   return {
     ...DEFAULT_SETTINGS,
-    ...stored
+    ...stored,
+    siteReadingModes:
+      stored.siteReadingModes && typeof stored.siteReadingModes === 'object'
+        ? stored.siteReadingModes
+        : {},
+    siteBlacklist: Array.isArray(stored.siteBlacklist) ? stored.siteBlacklist : []
   };
 }
 
@@ -167,6 +176,47 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
   const nextWrite = lastSettingsWrite.then(async () => {
     const current = await getSettings();
     const next = { ...current, ...partial };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const nextModes = { ...(current.siteReadingModes || {}) };
+    if (mode === 'off') {
+      delete nextModes[host];
+    } else {
+      nextModes[host] = mode;
+    }
+    const next = { ...current, siteReadingModes: nextModes };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const existing = (current.siteBlacklist || [])
+      .map((entry) => normalizeSiteHostname(entry))
+      .filter((entry): entry is string => Boolean(entry));
+    const set = new Set(existing);
+    if (blacklisted) {
+      set.add(host);
+    } else {
+      set.delete(host);
+    }
+    const next = { ...current, siteBlacklist: [...set] };
     await kvSet({ [SETTINGS_KEY]: next });
     return next;
   });
@@ -392,6 +442,27 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
   if (!payload) return null;
   if (Date.now() - payload.createdAt > 15 * 60 * 1000) {
     await kvRemove(NOTEBOOKLM_PAYLOAD_KEY);
+    return null;
+  }
+  return payload;
+}
+
+export async function setPendingDictionaryDetails(
+  payload: PendingDictionaryDetails | null
+): Promise<void> {
+  if (!payload) {
+    await kvRemove(PENDING_DICT_DETAILS_KEY);
+    return;
+  }
+  await kvSet({ [PENDING_DICT_DETAILS_KEY]: payload });
+}
+
+export async function consumePendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const data = await kvGet(PENDING_DICT_DETAILS_KEY);
+  const payload = data[PENDING_DICT_DETAILS_KEY] as PendingDictionaryDetails | undefined;
+  if (!payload) return null;
+  await kvRemove(PENDING_DICT_DETAILS_KEY);
+  if (Date.now() - payload.createdAt > 5 * 60 * 1000) {
     return null;
   }
   return payload;

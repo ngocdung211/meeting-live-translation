@@ -1,0 +1,572 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DictionaryEntry } from '../src/shared/dictionary-types';
+import type { RuntimeMessage } from '../src/shared/types';
+
+const loadSidePanelHtml = () =>
+  readFileSync(resolve(__dirname, '../src/sidepanel/sidepanel.html'), 'utf8').replace(
+    /<link[^>]*>|<script[^>]*>[\s\S]*?<\/script>/g,
+    ''
+  );
+
+interface StubOptions {
+  initialSettings?: Record<string, unknown>;
+  activeSiteState?: {
+    hostname: string | null;
+    url: string;
+    supported: boolean;
+    readingMode: 'off' | 'pinyin' | 'han_viet';
+    blacklisted: boolean;
+  };
+  onRuntimeMessage?: (msg: RuntimeMessage) => unknown;
+}
+
+function setupSidePanelEnvironment(options: StubOptions = {}) {
+  const store: Record<string, unknown> = {
+    mbt_settings_v1: options.initialSettings ?? {},
+    mbt_gemma4_clean_v10: true
+  };
+  const storageListeners: Array<
+    (changes: Record<string, chrome.storage.StorageChange>, area: string) => void
+  > = [];
+  const runtimeListeners: Array<(msg: RuntimeMessage) => void> = [];
+  const tabActivatedListeners: Array<() => void> = [];
+
+  let siteState = options.activeSiteState ?? {
+    hostname: 'zh.wikipedia.org',
+    url: 'https://zh.wikipedia.org/wiki/台灣',
+    supported: true,
+    readingMode: 'off' as const,
+    blacklisted: false
+  };
+
+  const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
+    const custom = options.onRuntimeMessage?.(msg);
+    if (custom !== undefined) return custom;
+
+    switch (msg.type) {
+      case 'GET_SESSION_STATE':
+        return { ok: true, session: null, archive: [] };
+      case 'GET_MEET_STATUS':
+        return { ok: true, hasMeetTab: false, inRoom: false, captionDetected: false, meetingCode: '', platform: 'meet' };
+      case 'GET_ACTIVE_SITE_STATE':
+        return { ok: true, ...siteState };
+      case 'SET_SITE_READING_MODE':
+        siteState = {
+          ...siteState,
+          readingMode: siteState.blacklisted ? 'off' : msg.mode
+        };
+        return { ok: true, hostname: siteState.hostname, readingMode: siteState.readingMode, blacklisted: siteState.blacklisted };
+      case 'SET_SITE_BLACKLIST':
+        siteState = {
+          ...siteState,
+          blacklisted: msg.blacklisted,
+          readingMode: msg.blacklisted ? 'off' : siteState.readingMode
+        };
+        return { ok: true, hostname: siteState.hostname, readingMode: siteState.readingMode, blacklisted: siteState.blacklisted };
+      default:
+        return { ok: true, archive: [] };
+    }
+  });
+
+  vi.stubGlobal('chrome', {
+    storage: {
+      local: {
+        get: async (keys: string | string[]) =>
+          Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+        set: async (fields: Record<string, unknown>) => {
+          const changes: Record<string, chrome.storage.StorageChange> = {};
+          for (const [k, v] of Object.entries(fields)) {
+            changes[k] = { oldValue: store[k], newValue: structuredClone(v) };
+            store[k] = structuredClone(v);
+          }
+          for (const cb of storageListeners) cb(changes, 'local');
+        },
+        remove: async (key: string) => {
+          delete store[key];
+        }
+      },
+      onChanged: {
+        addListener: (cb: (typeof storageListeners)[number]) => storageListeners.push(cb),
+        removeListener: () => {}
+      }
+    },
+    tabs: {
+      onActivated: { addListener: (cb: () => void) => tabActivatedListeners.push(cb) },
+      onUpdated: { addListener: () => {} }
+    },
+    runtime: {
+      getURL: (p: string) => 'chrome-extension://test/' + p,
+      onMessage: { addListener: (cb: (msg: RuntimeMessage) => void) => runtimeListeners.push(cb) },
+      sendMessage
+    }
+  });
+
+  return {
+    store,
+    sendMessage,
+    setSiteState: (next: typeof siteState) => {
+      siteState = next;
+    },
+    triggerTabActivated: () => tabActivatedListeners.forEach((cb) => cb()),
+    deliverRuntimeMessage: (msg: RuntimeMessage) => runtimeListeners.forEach((cb) => cb(msg))
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  document.body.replaceChildren();
+});
+
+describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
+  it('displays active tab hostname and toggles Reading Mode and Site Blacklist controls', async () => {
+    vi.useFakeTimers();
+    const env = setupSidePanelEnvironment();
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const hostEl = document.getElementById('current-site-host')!;
+    const blacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement;
+    const pinyinBtn = document.querySelector<HTMLButtonElement>(
+      '[data-reading-mode="pinyin"]'
+    )!;
+    const hanVietBtn = document.querySelector<HTMLButtonElement>(
+      '[data-reading-mode="han_viet"]'
+    )!;
+    const offBtn = document.querySelector<HTMLButtonElement>('[data-reading-mode="off"]')!;
+
+    expect(hostEl.textContent).toBe('zh.wikipedia.org');
+    expect(blacklistBtn.disabled).toBe(false);
+    expect(blacklistBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(offBtn.getAttribute('aria-pressed')).toBe('true');
+
+    pinyinBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'SET_SITE_READING_MODE',
+      hostname: 'zh.wikipedia.org',
+      mode: 'pinyin'
+    });
+    expect(pinyinBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(offBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Blacklisting disables Reading Mode buttons and sets readingMode back to off
+    blacklistBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'SET_SITE_BLACKLIST',
+      hostname: 'zh.wikipedia.org',
+      blacklisted: true
+    });
+    expect(blacklistBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(pinyinBtn.disabled).toBe(true);
+    expect(hanVietBtn.disabled).toBe(true);
+    expect(offBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Switching to an unsupported chrome:// tab disables all site controls
+    env.setSiteState({
+      hostname: null,
+      url: 'chrome://extensions',
+      supported: false,
+      readingMode: 'off',
+      blacklisted: false
+    });
+    env.triggerTabActivated();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(blacklistBtn.disabled).toBe(true);
+    expect(offBtn.disabled).toBe(true);
+  });
+
+  it('switches four top-level tabs cleanly with keyboard navigation, Vietnamese/English copy, and dark mode CSS', async () => {
+    vi.useFakeTimers();
+    setupSidePanelEnvironment();
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
+    expect(topTabs.map((t) => t.dataset.topTab)).toEqual([
+      'live',
+      'dictionary',
+      'translate',
+      'vocabulary'
+    ]);
+    expect(topTabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('top-panel-live')?.hidden).toBe(false);
+    expect(document.getElementById('top-panel-dictionary')?.hidden).toBe(true);
+
+    // ArrowRight moves focus and activates Dictionary tab
+    topTabs[0].focus();
+    topTabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(topTabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(topTabs[1].tabIndex).toBe(0);
+    expect(topTabs[0].tabIndex).toBe(-1);
+    expect(document.getElementById('top-panel-dictionary')?.hidden).toBe(false);
+    expect(document.getElementById('top-panel-live')?.hidden).toBe(true);
+
+    // End jumps to Vocabulary, Home jumps back to Live Captions
+    topTabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(topTabs[3].getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('top-panel-vocabulary')?.hidden).toBe(false);
+
+    topTabs[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(topTabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('top-panel-live')?.hidden).toBe(false);
+
+    // Vietnamese copy by default, toggles cleanly to English
+    expect(topTabs[1].textContent?.trim()).toBe('Từ điển');
+    document.getElementById('btn-ui-lang')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(topTabs[1].textContent?.trim()).toBe('Dictionary');
+
+    // System light/dark mode support + visible focus indicators in CSS
+    const css = readFileSync(resolve(__dirname, '../src/sidepanel/sidepanel.css'), 'utf8');
+    expect(css).toContain('@media (prefers-color-scheme: dark)');
+    expect(css).toContain('.top-tab:focus-visible');
+  });
+
+  it('searches Dictionary tab, renders Hán Việt, senses, speech playback with missing-voice warning, and expandable Character Entries with unknown markers', async () => {
+    vi.useFakeTimers();
+
+    const qianliEntry: DictionaryEntry = {
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      readings: [
+        {
+          pinyin: 'qián lì',
+          source: 'cvdict',
+          senses: [{ meaning: 'tiềm năng; năng lực tiềm ẩn', source: 'cvdict' }],
+          english: ['potential', 'capacity']
+        }
+      ],
+      hanViet: {
+        reading: 'tiềm lực',
+        source: 'character-derived',
+        label: 'Hán Việt (ghép theo chữ)',
+        isTranslation: false,
+        complete: true,
+        perChar: [
+          { character: '潛', readings: ['tiềm'], selected: 'tiềm' },
+          { character: '力', readings: ['lực'], selected: 'lực' }
+        ]
+      },
+      characters: [
+        {
+          character: '潛',
+          readings: ['qián'],
+          hanViet: ['tiềm'],
+          hanVietSource: 'unihan',
+          radical: { number: 85, glyph: '水', simplified: false, residualStrokes: 12 },
+          strokeCount: 15,
+          meanings: [],
+          english: ['hide', 'latent'],
+          knownFields: {
+            readings: true,
+            hanViet: true,
+            radical: true,
+            strokeCount: true,
+            meanings: false,
+            english: true
+          }
+        },
+        {
+          character: '㑸',
+          readings: ['yáo'],
+          hanViet: [],
+          hanVietSource: 'unknown',
+          radical: { number: 9, glyph: '人', simplified: false, residualStrokes: 10 },
+          strokeCount: 12,
+          meanings: [],
+          english: [],
+          knownFields: {
+            readings: true,
+            hanViet: false,
+            radical: true,
+            strokeCount: true,
+            meanings: false,
+            english: false
+          }
+        }
+      ]
+    };
+
+    const env = setupSidePanelEnvironment({
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'LOOKUP_DICTIONARY_DETAILS') {
+          return {
+            ok: true,
+            query: msg.query,
+            entry: qianliEntry,
+            characters: qianliEntry.characters ?? [],
+            suggestions: []
+          };
+        }
+        return undefined;
+      }
+    });
+
+    const speakMock = vi.fn();
+    const cancelMock = vi.fn();
+    let voices: Array<{ lang: string; voiceURI: string }> = [{ lang: 'zh-TW', voiceURI: 'zh-tw-1' }];
+    vi.stubGlobal('speechSynthesis', {
+      speak: speakMock,
+      cancel: cancelMock,
+      getVoices: () => voices
+    });
+    vi.stubGlobal(
+      'SpeechSynthesisUtterance',
+      class {
+        text: string;
+        lang = '';
+        rate = 1;
+        voice: unknown = null;
+        onerror: (() => void) | null = null;
+        constructor(text: string) {
+          this.text = text;
+        }
+      }
+    );
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-dictionary')?.click();
+    const searchInput = document.getElementById('inp-dict-search') as HTMLInputElement;
+    const searchForm = document.getElementById('dict-search-form') as HTMLFormElement;
+    searchInput.value = '潛力';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'LOOKUP_DICTIONARY_DETAILS',
+      query: '潛力'
+    });
+
+    const container = document.getElementById('dict-details-container')!;
+    expect(container.textContent).toContain('潛力');
+    expect(container.textContent).toContain('Giản thể: 潜力');
+    expect(container.textContent).toContain('qián lì');
+    expect(container.textContent).toContain('Hán Việt (ghép theo chữ)');
+    expect(container.textContent).toContain('tiềm lực');
+    expect(container.textContent).toContain('tiềm năng; năng lực tiềm ẩn');
+
+    // Expandable Character Entry breakdowns show known fields and explicitly mark unknown fields
+    const charCards = Array.from(container.querySelectorAll<HTMLDetailsElement>('.dict-char-card'));
+    expect(charCards).toHaveLength(2);
+    expect(charCards[0].textContent).toContain('水');
+    expect(charCards[0].textContent).toContain('15 nét');
+    expect(charCards[1].textContent).toContain('Chưa có dữ liệu');
+
+    // Speech playback uses zh-TW by default
+    document.getElementById('btn-dict-speak')?.click();
+    expect(cancelMock).toHaveBeenCalledTimes(1);
+    expect(speakMock).toHaveBeenCalledTimes(1);
+    expect(speakMock.mock.calls[0][0]).toMatchObject({ text: '潛力', lang: 'zh-TW', rate: 1 });
+
+    // Missing Chinese voice shows clear non-blocking warning
+    voices = [{ lang: 'en-US', voiceURI: 'en-1' }];
+    document.getElementById('btn-dict-speak')?.click();
+    const notice = document.getElementById('dict-speech-notice')!;
+    expect(notice.classList.contains('hidden')).toBe(false);
+    expect(notice.textContent).toContain('zh-TW');
+  });
+
+  it('supports on-demand CC-CEDICT translation and ignores stale search responses in Dictionary tab', async () => {
+    vi.useFakeTimers();
+
+    let resolveFirst!: (val: unknown) => void;
+    const firstPromise = new Promise((r) => {
+      resolveFirst = r;
+    });
+
+    const erxianEntry: DictionaryEntry = {
+      word: '二線',
+      traditional: '二線',
+      simplified: '二线',
+      readings: [
+        {
+          pinyin: 'èr xiàn',
+          source: 'cedict',
+          senses: [{ meaning: 'second line of defense' }]
+        }
+      ],
+      characters: []
+    };
+
+    const env = setupSidePanelEnvironment({
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'LOOKUP_DICTIONARY_DETAILS') {
+          if (msg.query === '舊詞') return firstPromise;
+          return { ok: true, query: msg.query, entry: erxianEntry, characters: [], suggestions: [] };
+        }
+        if (msg.type === 'TRANSLATE_DICTIONARY_SENSES') {
+          return { ok: true, senses: ['tuyến phòng thủ thứ hai'] };
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-dictionary')?.click();
+    const searchInput = document.getElementById('inp-dict-search') as HTMLInputElement;
+    const searchForm = document.getElementById('dict-search-form') as HTMLFormElement;
+
+    // Start first slow request
+    searchInput.value = '舊詞';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    // Immediately submit second request before first resolves
+    searchInput.value = '二線';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(document.getElementById('dict-details-container')?.textContent).toContain('二線');
+
+    // Late resolution of first request must be ignored
+    resolveFirst({
+      ok: true,
+      query: '舊詞',
+      entry: { word: '舊詞', traditional: '舊詞', simplified: '旧词', readings: [] },
+      characters: []
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.getElementById('dict-details-container')?.textContent).toContain('二線');
+    expect(document.getElementById('dict-details-container')?.textContent).not.toContain('舊詞');
+
+    // Explicit on-demand CC-CEDICT translation
+    const translateBtn = Array.from(document.querySelectorAll<HTMLButtonElement>('#dict-details-container button'))
+      .find((b) => b.textContent?.includes('Dịch các nghĩa'));
+    expect(translateBtn).toBeDefined();
+    translateBtn!.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'TRANSLATE_DICTIONARY_SENSES',
+      word: '二線',
+      pinyin: 'èr xiàn'
+    });
+    expect(document.getElementById('dict-details-container')?.textContent).toContain('tuyến phòng thủ thứ hai');
+  });
+
+  it('opens Dictionary tab populated with entry via pending details on startup and live DICTIONARY_DETAILS_OPENED message', async () => {
+    vi.useFakeTimers();
+
+    const bankEntry: DictionaryEntry = {
+      word: '銀行',
+      traditional: '銀行',
+      simplified: '银行',
+      readings: [
+        {
+          pinyin: 'yín háng',
+          source: 'editorial',
+          senses: [{ meaning: 'ngân hàng', pos: 'Danh từ' }]
+        }
+      ],
+      hanViet: {
+        reading: 'ngân hàng',
+        source: 'curated',
+        label: 'Hán Việt',
+        isTranslation: false,
+        complete: true,
+        perChar: [
+          { character: '銀', readings: ['ngân'], selected: 'ngân' },
+          { character: '行', readings: ['hàng'], selected: 'hàng' }
+        ]
+      },
+      characters: [
+        {
+          character: '銀',
+          readings: ['yín'],
+          hanViet: ['ngân'],
+          hanVietSource: 'unihan',
+          radical: { number: 167, glyph: '金', simplified: false, residualStrokes: 6 },
+          strokeCount: 14,
+          meanings: ['bạc'],
+          english: ['silver'],
+          knownFields: {
+            readings: true,
+            hanViet: true,
+            radical: true,
+            strokeCount: true,
+            meanings: true,
+            english: true
+          }
+        }
+      ]
+    };
+
+    const env = setupSidePanelEnvironment();
+    env.store.mbt_pending_dict_details_v1 = {
+      word: '銀行',
+      entry: bankEntry,
+      pinyin: 'yín háng',
+      createdAt: Date.now()
+    };
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Cold-start consumed pending details -> opened Dictionary tab directly
+    expect(document.getElementById('top-tab-dictionary')?.getAttribute('aria-selected')).toBe('true');
+    expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('銀行');
+    expect(document.getElementById('dict-details-container')?.textContent).toContain('ngân hàng');
+    expect(env.store.mbt_pending_dict_details_v1).toBeUndefined();
+
+    // Switch back to Live Captions, then receive live DICTIONARY_DETAILS_OPENED message
+    document.getElementById('top-tab-live')?.click();
+    expect(document.getElementById('top-tab-live')?.getAttribute('aria-selected')).toBe('true');
+
+    const walkEntry: DictionaryEntry = {
+      word: '行走',
+      traditional: '行走',
+      simplified: '行走',
+      readings: [
+        { pinyin: 'xíng zǒu', source: 'cvdict', senses: [{ meaning: 'đi bộ' }] }
+      ],
+      characters: [
+        {
+          character: '行',
+          readings: ['xíng', 'háng'],
+          hanViet: ['hành', 'hàng'],
+          hanVietSource: 'unihan',
+          radical: { number: 144, glyph: '行', simplified: false, residualStrokes: 0 },
+          strokeCount: 6,
+          meanings: ['đi'],
+          english: ['walk'],
+          knownFields: {
+            readings: true,
+            hanViet: true,
+            radical: true,
+            strokeCount: true,
+            meanings: true,
+            english: true
+          }
+        }
+      ]
+    };
+
+    env.deliverRuntimeMessage({
+      type: 'DICTIONARY_DETAILS_OPENED',
+      word: '行走',
+      entry: walkEntry,
+      pinyin: 'xíng zǒu'
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(document.getElementById('top-tab-dictionary')?.getAttribute('aria-selected')).toBe('true');
+    expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('行走');
+    expect(document.getElementById('dict-details-container')?.textContent).toContain('đi bộ');
+  });
+});

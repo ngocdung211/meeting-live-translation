@@ -572,4 +572,112 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('行走');
     expect(document.getElementById('dict-details-container')?.textContent).toContain('đi bộ');
   });
+
+  it('displays attested examples and sense-linked synonyms with provenance labels and explicit unavailable states in Dictionary tab', async () => {
+    vi.useFakeTimers();
+
+    const xuexiEntry: DictionaryEntry = {
+      word: '學習',
+      traditional: '學習',
+      simplified: '学习',
+      readings: [
+        { pinyin: 'xué xí', source: 'editorial', senses: [{ meaning: 'học, học tập', pos: 'Động từ' }] }
+      ],
+      examples: [
+        {
+          chinese: '我在學習中文。',
+          pinyin: 'wǒ zài xué xí zhōng wén 。',
+          vietnamese: 'Tôi đang học tiếng Trung.',
+          source: 'editorial'
+        },
+        {
+          chinese: '到了最後，大家一定要靠自己學習。',
+          vietnamese: 'Rốt cuộc, ai cũng phải tự học thôi.',
+          source: 'tatoeba'
+        }
+      ],
+      synonyms: [
+        {
+          synsetId: 'cow-00604576-v',
+          pos: 'v',
+          definition: '获取知识',
+          source: 'cow',
+          words: [
+            { word: '學會', traditional: '學會', simplified: '学会', pinyin: 'xué huì' },
+            { word: '記憶', traditional: '記憶', simplified: '记忆', pinyin: 'jì yì' }
+          ]
+        }
+      ],
+      characters: []
+    };
+
+    const bareEntry: DictionaryEntry = {
+      word: '二線',
+      traditional: '二線',
+      simplified: '二线',
+      readings: [{ pinyin: 'èr xiàn', source: 'cedict', senses: [{ meaning: 'second line of defense' }] }],
+      characters: []
+    };
+
+    const env = setupSidePanelEnvironment({
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'LOOKUP_DICTIONARY_DETAILS') {
+          if (msg.query === '學習') {
+            return { ok: true, query: '學習', entry: xuexiEntry, characters: [], suggestions: [] };
+          }
+          return { ok: true, query: msg.query, entry: bareEntry, characters: [], suggestions: [] };
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-dictionary')?.click();
+    const searchInput = document.getElementById('inp-dict-search') as HTMLInputElement;
+    const searchForm = document.getElementById('dict-search-form') as HTMLFormElement;
+
+    searchInput.value = '學習';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const container = document.getElementById('dict-details-container')!;
+    const examplesSec = container.querySelector('.dict-examples-section')!;
+    expect(examplesSec.textContent).toContain('我在學習中文。');
+    expect(examplesSec.textContent).toContain('wǒ zài xué xí zhōng wén 。');
+    expect(examplesSec.textContent).toContain('Biên tập');
+    expect(examplesSec.textContent).toContain('Tatoeba');
+    expect(examplesSec.textContent).toContain('Rốt cuộc, ai cũng phải tự học thôi.');
+    // Second example has no pinyin -> omits .dict-example-py node cleanly
+    const exampleCards = Array.from(examplesSec.querySelectorAll('.dict-example-card'));
+    expect(exampleCards[0].querySelector('.dict-example-py')?.textContent).toBe('wǒ zài xué xí zhōng wén 。');
+    expect(exampleCards[1].querySelector('.dict-example-py')).toBeNull();
+
+    const synonymsSec = container.querySelector('.dict-synonyms-section')!;
+    expect(synonymsSec.textContent).toContain('Chinese Open Wordnet');
+    expect(synonymsSec.textContent).toContain('Động từ');
+    expect(synonymsSec.textContent).toContain('获取知识');
+    const synChip = Array.from(synonymsSec.querySelectorAll<HTMLButtonElement>('.dict-chip')).find(
+      (b) => b.textContent === '學會'
+    );
+    expect(synChip).toBeDefined();
+
+    // Clicking synonym chip triggers search for that synonym
+    synChip!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'LOOKUP_DICTIONARY_DETAILS',
+      query: '學會'
+    });
+
+    // Entry without examples or synonyms displays explicit unavailable states
+    expect(container.querySelector('.dict-examples-section .dict-unavailable')?.textContent).toContain(
+      'Chưa có câu ví dụ'
+    );
+    expect(container.querySelector('.dict-synonyms-section .dict-unavailable')?.textContent).toContain(
+      'Chưa có từ đồng nghĩa'
+    );
+  });
 });

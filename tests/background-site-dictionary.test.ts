@@ -236,18 +236,34 @@ describe('Background Current Site handlers', () => {
     const tabs = [{ id: 22, url: 'https://news.pts.org.tw/article/1', active: true }];
     const worker = await startBackgroundWorker(tabs);
 
-    // 1. Compound word lookup (both scripts, Hán Việt, CharacterEntry[] breakdown)
+    // 1. Compound word lookup (both scripts, Hán Việt, CharacterEntry[] breakdown, COW synonyms)
     const qianli = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '  潜力  ' });
     expect(qianli.ok).toBe(true);
     expect(qianli.entry).toMatchObject({
       word: '潜力',
       traditional: '潛力',
-      simplified: '潜力'
+      simplified: '潜力',
+      synonyms: expect.arrayContaining([
+        expect.objectContaining({ source: 'cow' })
+      ])
     });
     expect((qianli.characters as Array<{ character: string }>).map((c) => c.character)).toEqual([
       '潜',
       '力'
     ]);
+
+    // 1b. Attested Tatoeba + editorial examples resolve offline with zero network calls
+    const xuexi = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '學習' });
+    expect(xuexi.ok).toBe(true);
+    expect(xuexi.entry).toMatchObject({
+      examples: expect.arrayContaining([
+        expect.objectContaining({ source: 'tatoeba', pinyin: expect.any(String) }),
+        expect.objectContaining({ source: 'editorial', pinyin: expect.any(String) })
+      ]),
+      synonyms: expect.arrayContaining([
+        expect.objectContaining({ source: 'cow' })
+      ])
+    });
 
     // 2. CC-CEDICT-only word must NOT trigger machine translation automatically (zero network calls)
     const erxian = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '二線' });

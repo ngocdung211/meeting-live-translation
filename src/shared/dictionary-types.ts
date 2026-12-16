@@ -1,4 +1,28 @@
 export type DictionaryReadingSource = 'editorial' | 'wiktionary' | 'cvdict' | 'machine' | 'cedict';
+export type DictionaryExampleSource = 'editorial' | 'tatoeba';
+export type DictionarySynonymSource = 'cow';
+
+export interface DictionaryExample {
+  chinese: string;
+  vietnamese: string;
+  pinyin?: string;
+  source: DictionaryExampleSource;
+}
+
+export interface DictionarySynonymWord {
+  word: string;
+  traditional: string;
+  simplified: string;
+  pinyin?: string;
+}
+
+export interface DictionarySynonymGroup {
+  synsetId: string;
+  pos?: string;
+  definition?: string;
+  source: DictionarySynonymSource;
+  words: DictionarySynonymWord[];
+}
 
 export interface DictionarySense {
   meaning: string;
@@ -65,6 +89,8 @@ export interface DictionaryEntry {
   hanViet?: HanVietReading;
   characters?: CharacterEntry[];
   alternatives?: string[];
+  examples?: DictionaryExample[];
+  synonyms?: DictionarySynonymGroup[];
 }
 
 export interface DictionarySpanMatch {

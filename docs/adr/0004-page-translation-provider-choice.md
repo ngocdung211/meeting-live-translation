@@ -16,3 +16,5 @@ Preserve existing Local Only choices and keep existing local-first users on Loca
 Ask once when enabling an online mode, naming the providers that may receive text, including fallback providers. A site’s Local Only setting takes precedence over the global mode. It keeps offline dictionary and reading features available, unlike the Site Blacklist.
 
 Option-hover performs an offline lookup. Option-Shift-hover explicitly requests sentence translation under the same permissions as the translation button. Sentence Analysis uses the offline dictionary. Only a separate request for Sentence Explanation may send text to Gemini for explanation, subject to the same privacy restrictions.
+
+For [v2](https://github.com/ngocdung211/meeting-live-translation/issues/11), Gemini denotes the Google AI stage with only Gemini Flash and Gemma in the configured order. Its five-second budget includes key and model retries. Cancellation stops fallback. Live Captions follow [ADR-0002](0002-dual-translation-pipeline.md).

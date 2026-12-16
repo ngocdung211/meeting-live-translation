@@ -97,3 +97,6 @@ _Avoid_: Cloud translate, silent fallback
 **Side Panel**:
 The persistent browser side workspace opened from the extension toolbar icon, housing the Current Site bar (**Reading Mode** and **Site Blacklist** toggles) and four tabs: Live Captions, Dictionary, Translate, and Vocabulary.
 _Avoid_: Sidebar, drawer, extension popup
+
+**Translation History**:
+An optional, local list of up to 500 recent Page Translations. Clearing it leaves Live Sessions and provider caches intact.

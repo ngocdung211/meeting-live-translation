@@ -1,5 +1,7 @@
 # Meeting Live Translation
 
+[Bản thử 2.0.0 và danh sách nghiệm thu trên Chrome](docs/acceptance-v2.md)
+
 Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực tiếp, ổn định** trên **Google Meet** (Tiếng Trung kèm Pinyin căn giữa cụm từ, Tiếng Anh, Nhật, Hàn, Việt, Pháp, Đức, Tây Ban Nha, Thái...), hỗ trợ cửa sổ nổi **Picture-in-Picture**, xuất sang **Google NotebookLM**, và tích hợp bộ công cụ **đọc & học tiếng Trung – Việt ngoại tuyến (offline-first)** trên mọi trang web HTTP(S).
 
 ---
@@ -14,8 +16,8 @@ Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực ti�
    - Hiện ngay bản nháp **Google Translate** (~100ms), sau đó tự động tinh chỉnh mượt bằng **Gemma 4 31B** và tự động chuyển dự phòng sang **Gemini 3.1 Flash Lite** nếu chạm giới hạn tốc độ.
 3. **Đọc & Tra từ tiếng Trung trên web (Offline-First):**
    - **Hover Lookup (`Alt` / `Option` + di chuột):** Giữ phím `Alt`/`Option` và trỏ vào chữ Hán trên trang web để mở **Lookup Popup** cho cụm từ dài nhất khớp từ điển tại vị trí con trỏ (di chuột bình thường không làm phiền việc đọc).
-   - **Selection Lookup & Page Translation:** Bôi đen chữ Hán để hiện nút kích hoạt tra từ hoặc dịch đoạn văn ưu tiên trên thiết bị qua Chrome **Local Translator** (tối đa 5.000 ký tự, chỉ gửi Gemini từ xa khi người dùng xác nhận rõ ràng).
-   - **Reading Mode (`Off` / `Pinyin` / `Hán Việt`):** Gắn phiên âm ruby theo từng trang web, hoàn nguyên nguyên vẹn DOM khi tắt và tự động bỏ qua vùng nhập liệu, khối code hoặc các trang trong **Site Blacklist**.
+   - **Selection Lookup & Page Translation:** Bôi đen chữ Hán để hiện nút kích hoạt tra từ hoặc dịch đoạn văn tối đa 5.000 ký tự. Chọn Local Only để chỉ dịch trên thiết bị. Khi cho phép dịch trực tuyến, AI First, Local First và Google First có thể gửi đoạn văn tới Gemini/Gemma và Google Translate theo [thứ tự đã chọn](docs/adr/0004-page-translation-provider-choice.md).
+   - **Reading Mode (`Off` / `Pinyin` / `Hán Việt` / cả hai):** Gắn phiên âm ruby theo từng trang web, hoàn nguyên nguyên vẹn DOM khi tắt và tự động bỏ qua vùng nhập liệu, khối code hoặc các trang trong **Site Blacklist**.
    - **Từ điển hợp nhất & Từ vựng cá nhân:** Tra offline CC-CEDICT + CVDICT + Wiktionary Việt + Unicode Unihan (bộ thủ, số nét, âm Hán Việt phân biệt rõ với nghĩa tiếng Việt) + ví dụ Tatoeba & từ đồng nghĩa COW; lưu sổ từ vựng trong `IndexedDB` và xuất/nhập JSON, CSV. [Nguồn dữ liệu](public/dictionary/SOURCES.md)
 4. **Side Panel 4 tab & Cài đặt đầy đủ:**
    - Thanh **Current Site** điều khiển nhanh **Reading Mode** và **Site Blacklist** theo tên miền.

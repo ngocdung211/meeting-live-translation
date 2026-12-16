@@ -126,6 +126,9 @@ export interface ExtensionSettings {
   webHoverLookupEnabled?: boolean;
   cardWidth?: number;
   cardIconSize?: number;
+  cardPinyin?: boolean;
+  cardHanViet?: boolean;
+  cardCharacters?: boolean;
   cardChineseSize?: number;
   cardVietnameseSize?: number;
   cardTheme?: 'system' | 'dark' | 'light';
@@ -187,6 +190,9 @@ export type WebLearningPublicSettings = Pick<
   | 'webHoverLookupEnabled'
   | 'cardWidth'
   | 'cardIconSize'
+  | 'cardPinyin'
+  | 'cardHanViet'
+  | 'cardCharacters'
   | 'cardChineseSize'
   | 'cardVietnameseSize'
   | 'cardTheme'
@@ -207,6 +213,9 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   webHoverLookupEnabled: true,
   cardWidth: 390,
   cardIconSize: 34,
+  cardPinyin: true,
+  cardHanViet: true,
+  cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
   cardTheme: 'system',
@@ -234,6 +243,9 @@ export function pickWebLearningPublicSettings(
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
     cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
     cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
+    cardPinyin: s.cardPinyin !== false,
+    cardHanViet: s.cardHanViet !== false,
+    cardCharacters: s.cardCharacters === true,
     cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
@@ -269,6 +281,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   webHoverLookupEnabled: true,
   cardWidth: 390,
   cardIconSize: 34,
+  cardPinyin: true,
+  cardHanViet: true,
+  cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
   cardTheme: 'system',

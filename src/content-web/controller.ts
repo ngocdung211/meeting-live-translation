@@ -526,11 +526,24 @@ export class WebLearningController {
       isEventInsideTarget: (event) => {
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         return Boolean(
+          (this.popup && path.includes(this.popup.element)) ||
           (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
             (this.switchToTranslateBtn && path.includes(this.switchToTranslateBtn))
         );
       },
       getAnchorRect: () => this.resolveAnchorRect(),
+      annotate: this.adapter.annotateReading,
+      onWordLookup: (word, sentence, rect) => {
+        if (!this.popup) return;
+        this.activeSpanRange = null;
+        this.lastAnchorRect = rect;
+        this.openedBy = 'selection';
+        if (this.switchToTranslateBtn) this.switchToTranslateBtn.hidden = true;
+        // Both surfaces use the maximum z-index. Paint the nested lookup last.
+        shadow.append(this.popup.element);
+        this.popup.openShell(rect, false);
+        void this.selectAlternativeWord(word, [word], sentence, { before: '', after: '' });
+      },
       onSwitchToLookup: () => {
         const snapshot = this.lastSelectionSnapshot;
         if (snapshot) {

@@ -90,38 +90,17 @@ async function kvRemove(key: string): Promise<void> {
   }
 }
 
-const DEPRECATED_MODEL_MAP: Record<string, string> = {
-  'gemini-2.5-flash': 'gemma-4-31b-it',
-  'gemini-2.5-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-2.0-flash': 'gemma-4-31b-it',
-  'gemini-2.5-pro': 'gemini-3.1-flash-lite',
-  'gemini-3.8-flash': 'gemma-4-31b-it',
-  'gemini-3.8-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-3.8-pro': 'gemini-3.1-flash-lite'
-};
-
-function migrateLegacyModels(raw: Partial<ExtensionSettings>): Partial<ExtensionSettings> {
-  const patched = { ...raw };
-  if (patched.liveModel && DEPRECATED_MODEL_MAP[patched.liveModel]) {
-    patched.liveModel = DEPRECATED_MODEL_MAP[patched.liveModel];
-  }
-  if (patched.fallbackLiveModel && DEPRECATED_MODEL_MAP[patched.fallbackLiveModel]) {
-    patched.fallbackLiveModel = DEPRECATED_MODEL_MAP[patched.fallbackLiveModel];
-  }
-  if (Array.isArray(patched.availableModels)) {
-    patched.availableModels = patched.availableModels.filter(
-      (m) => !m.startsWith('gemini-3.8')
-    );
-  }
-  return patched;
-}
-
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
     SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
-  const stored = migrateLegacyModels(storedRaw);
+  const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
+  // Keep a stable opaque ID if multiple extension contexts upgrade at once.
+  const migrateKey = hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
+  if (migrateKey) {
+    stored.geminiKeys = [{ id: 'legacy', name: 'Key 1', apiKey: migrateKey, enabled: true }];
+  }
   const explicitMode = data[TRANSLATION_MODE_KEY] as TranslationEngineMode | undefined;
   if (explicitMode) stored.translationMode = explicitMode;
   // The old default was saved with the settings even if the box was never resized.
@@ -130,20 +109,11 @@ export async function getSettings(): Promise<ExtensionSettings> {
   if (oldDefaultHeight) stored.overlayHeight = DEFAULT_SETTINGS.overlayHeight;
 
   if (!data[GEMMA_FALLBACK_MIGRATION_KEY]) {
-    const mergedModels = Array.from(
-      new Set([
-        'gemma-4-31b-it',
-        'gemini-3.1-flash-lite',
-        ...(stored.availableModels || []).filter((m) => !m.startsWith('gemini-3.8')),
-        ...(DEFAULT_SETTINGS.availableModels || [])
-      ])
-    );
     const next: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
       ...stored,
       liveModel: stored.liveModel || 'gemma-4-31b-it',
       fallbackLiveModel: stored.fallbackLiveModel || 'gemini-3.1-flash-lite',
-      availableModels: mergedModels,
       sentencesPerBlock: stored.sentencesPerBlock ?? 2,
       minBlockUnits: stored.minBlockUnits ?? 12
     };
@@ -155,10 +125,10 @@ export async function getSettings(): Promise<ExtensionSettings> {
     return next;
   }
 
-  if (!data[OVERLAY_SIZE_MIGRATION_KEY]) {
+  if (migrateKey || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
     await kvSet({
       [OVERLAY_SIZE_MIGRATION_KEY]: true,
-      ...(oldDefaultHeight ? { [SETTINGS_KEY]: { ...storedRaw, overlayHeight: stored.overlayHeight } } : {})
+      ...(migrateKey || oldDefaultHeight ? { [SETTINGS_KEY]: stored } : {})
     });
   }
   return {
@@ -178,6 +148,9 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
   const nextWrite = lastSettingsWrite.then(async () => {
     const current = await getSettings();
     const next = { ...current, ...partial };
+    if (partial.geminiKeys) {
+      next.geminiApiKey = partial.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
+    }
     await kvSet({ [SETTINGS_KEY]: next });
     return next;
   });

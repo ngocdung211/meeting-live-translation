@@ -111,6 +111,7 @@ export interface SavedVocabItem {
 
 export interface ExtensionSettings {
   uiLocale: UiLocale;
+  geminiKeys?: GeminiKey[];
   geminiApiKey: string;
   groqApiKey?: string;
   translationMode: TranslationEngineMode;
@@ -505,7 +506,7 @@ export type RuntimeMessage =
     }
   | {
       type: 'TEST_GEMINI_KEY';
-      apiKey: string;
+      keyId: string;
       model: string;
     }
   | {
@@ -701,3 +702,12 @@ export type RuntimeMessage =
   | {
       type: 'VOCABULARY_UPDATED';
     };
+
+export const GEMINI_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+
+export interface GeminiKey {
+  id: string;
+  name: string;
+  apiKey: string;
+  enabled: boolean;
+}

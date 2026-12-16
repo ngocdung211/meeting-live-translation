@@ -470,3 +470,30 @@ it('attaches capped attested Tatoeba/editorial examples and COW sense-linked syn
 
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
+
+it('keeps each phrase and character at every pointer offset without correcting the source', async () => {
+  const { lookupDictionarySpan } = await import('../src/background/caption-dictionary');
+  const fetchAsset = vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz')));
+  vi.stubGlobal('fetch', fetchAsset);
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+  for (const words of [
+    ['用', '機', '腿', '換來的', '駕照', '嗎'],
+    ['用', '雞腿', '換來的', '駕照', '嗎'],
+    ['第一次', '看到', '真的', '小綠人'],
+    ['清華大學', '人才', '輩出'],
+    ['换来的']
+  ]) {
+    const text = words.join('');
+    let start = 0;
+    for (const word of words) {
+      const end = start + word.length;
+      for (let i = start; i < end; i++) {
+        const span = await lookupDictionarySpan(text, i);
+        expect(span).toMatchObject({ matchedWord: word, start, end });
+        expect(span?.characters.map(c => c.character).join('')).toBe(word);
+      }
+      start = end;
+    }
+  }
+  expect(fetchAsset.mock.calls).toEqual([['chrome-extension://test/dictionary/entries.json.gz']]);
+});

@@ -430,3 +430,28 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     expect(await getTranslationCacheCount()).toBe(0);
   });
 });
+
+it('requires opt-in for automatic online routing and remembers revocation', async () => {
+  vi.useFakeTimers();
+  const env = setupSidePanelHarness();
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+  const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
+  mode.value = 'google_first';
+  mode.dispatchEvent(new Event('change'));
+  const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+  expect(consent.checked).toBe(false);
+  consent.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: true, pageTranslationMode: 'google_first'});
+  document.querySelector<HTMLTextAreaElement>('#inp-translate-source')!.value = '台灣';
+  document.getElementById('btn-translate-local')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'TRANSLATE_PAGE_TEXT', mode: 'auto_local', text: '台灣', allowRemoteFallback: false
+  }));
+  consent.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: false});
+});

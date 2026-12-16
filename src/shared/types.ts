@@ -204,7 +204,9 @@ export interface ExtensionSettings {
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
-  pageTranslationMode?: 'auto_local' | 'local_only';
+  pageTranslationMode?: 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+  pageOnlineConsent?: boolean;
+  localOnlySites?: string[];
   pageTranslationCacheEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
@@ -284,7 +286,7 @@ export function pickWebLearningPublicSettings(
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
-    pageTranslationMode: s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local',
+    pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
     siteReadingModes:
       s.siteReadingModes && typeof s.siteReadingModes === 'object'
         ? { ...s.siteReadingModes }
@@ -632,6 +634,11 @@ export type RuntimeMessage =
       mode?: PageTranslationMode;
       allowRemoteFallback?: boolean;
       bypassCache?: boolean;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_PROGRESS';
+      provider: string;
+      requestId: string;
     }
   | {
       type: 'CANCEL_PAGE_TRANSLATION';

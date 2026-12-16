@@ -72,6 +72,7 @@ import {
   type TranslationResult
 } from './gemini';
 import {
+  cancelActiveTranslations,
   cancelPageTranslationRequest,
   checkLocalTranslatorAvailability,
   clearPageTranslationCache,
@@ -447,6 +448,11 @@ onTranslationModeChanged((mode) => {
 void chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
 
 chrome.storage?.onChanged?.addListener((changes, area) => {
+  const change = changes.mbt_settings_v1;
+  if (area === 'local' && change && ['pageOnlineConsent', 'localOnlySites', 'siteBlacklist', 'pageTranslationMode']
+    .some(key => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key]))) {
+    cancelActiveTranslations();
+  }
   if (area !== 'local' || !changes.mbt_notebooklm_payload_v1?.newValue) return;
   void chrome.tabs.query({}).then(tabs => {
     for (const tab of tabs) {
@@ -465,6 +471,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   if (
     message.type.startsWith('OFFSCREEN_') ||
     message.type.startsWith('SIDEPANEL_') ||
+    message.type === 'PAGE_TRANSLATION_PROGRESS' ||
     message.type === 'PAGE_TRANSLATION_REQUESTED' ||
     message.type === 'DICTIONARY_DETAILS_REQUESTED'
   ) {
@@ -999,8 +1006,15 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'TRANSLATE_PAGE_TEXT': {
+        const site = normalizeSiteHostname(sender.tab?.url || sender.url || '') ||
+          normalizeSiteHostname((await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.url || '');
         const settings = await getSettings();
-        const result = await coordinatePageTranslation(message, settings);
+        const result = await coordinatePageTranslation(message, settings, site ?? '', provider => {
+          const update = { type: 'PAGE_TRANSLATION_PROGRESS', requestId: message.requestId, provider };
+          const sent = sender.tab?.id ? chrome.tabs.sendMessage(sender.tab.id, update)
+            : chrome.runtime.sendMessage(update);
+          sent.catch(() => {});
+        });
         sendResponse(result);
         break;
       }

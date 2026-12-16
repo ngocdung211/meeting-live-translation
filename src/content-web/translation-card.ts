@@ -8,6 +8,7 @@ import {
   type RectSnapshot
 } from '../shared/dictionary-popup';
 import {
+  watchTranslationProgress,
   formatPageTranslationError,
   validatePageTranslationText,
   type PageTranslationResult
@@ -611,7 +612,7 @@ export class TranslationCard {
     }
 
     const seq = ++this.requestSeq;
-    const requestId = `web-tr-${seq}`;
+    const requestId = `web-tr-${crypto.randomUUID()}`;
     this.activeRequestId = requestId;
 
     this.loadingEl.textContent =
@@ -620,11 +621,14 @@ export class TranslationCard {
           ? 'Translating via Gemini (Remote Fallback)…'
           : 'Đang dịch qua Gemini (Từ xa)…'
         : en
-          ? 'Translating on-device…'
-          : 'Đang dịch trên thiết bị…';
+          ? 'Translating…'
+          : 'Đang dịch…';
     this.loadingEl.hidden = false;
     this.reposition();
 
+    const stop = watchTranslationProgress(requestId, provider => {
+      if (this.activeRequestId === requestId) this.loadingEl.textContent = provider + '…';
+    });
     try {
       const result = await this.hooks.translatePageText({
         requestId,
@@ -639,7 +643,7 @@ export class TranslationCard {
 
       if (result.ok) {
         this.currentTranslatedText = result.translatedText;
-        this.providerEl.textContent = result.providerLabel;
+        this.providerEl.textContent = result.providerLabel + (result.fromCache ? ' · Cache' : '');
         this.providerEl.hidden = false;
         this.outputEl.textContent = result.translatedText;
         this.outputEl.hidden = false;
@@ -669,6 +673,8 @@ export class TranslationCard {
       this.errorEl.hidden = false;
       this.retryButton.hidden = false;
       this.reposition();
+    } finally {
+      stop();
     }
   }
 

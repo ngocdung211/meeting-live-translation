@@ -2,7 +2,7 @@ import type { UiLocale } from './types';
 
 export const PAGE_TRANSLATION_MAX_CHARS = 5000;
 
-export type PageTranslationProvider = 'local_translator' | 'gemini';
+export type PageTranslationProvider = 'local_translator' | 'gemini' | 'google';
 
 export type LocalTranslatorAvailability =
   | 'available'
@@ -219,8 +219,9 @@ export function formatPageTranslationProviderLabel(
   if (provider === 'local_translator') {
     return en ? 'Local Translator (On-device)' : 'Local Translator (Trên thiết bị)';
   }
+  if (provider === 'google') return 'Google Translate';
   const suffix = model ? ` · ${model}` : '';
-  return en ? `Gemini (Remote Fallback${suffix})` : `Gemini (Dịch từ xa${suffix})`;
+  return `Gemini${suffix}`;
 }
 
 export function formatPageTranslationError(
@@ -257,8 +258,8 @@ export function formatPageTranslationError(
         : 'Cần xác nhận rõ ràng của bạn trước khi gửi văn bản lên Gemini.';
     case 'OFFLINE':
       return en
-        ? 'You appear to be offline. Remote translation cannot reach Gemini right now.'
-        : 'Thiết bị đang ngoại tuyến. Không thể kết nối Gemini lúc này.';
+        ? 'You appear to be offline. Reconnect or select Local Only.'
+        : 'Thiết bị đang ngoại tuyến. Hãy kết nối lại hoặc chọn chỉ dịch trên thiết bị.';
     case 'MISSING_API_KEY':
       return en
         ? 'No Gemini API Key configured. Add your key in Live Captions → Settings before using Remote Fallback.'
@@ -488,4 +489,13 @@ export async function translateWithLocalTranslator(
       // Ignore cleanup errors
     }
   }
+}
+
+export function watchTranslationProgress(requestId: string, update: (provider: string) => void): () => void {
+  const messages = globalThis.chrome?.runtime?.onMessage;
+  const listener = (msg: import('./types').RuntimeMessage) => {
+    if (msg.type === 'PAGE_TRANSLATION_PROGRESS' && msg.requestId === requestId) update(msg.provider);
+  };
+  messages?.addListener?.(listener);
+  return () => messages?.removeListener?.(listener);
 }

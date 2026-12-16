@@ -18,6 +18,7 @@ import {
   saveSettings,
   setPendingDictionaryDetails,
   setPendingPageTranslation,
+  setSiteBlacklist,
   setTranslationMode
 } from '../shared/storage';
 import {
@@ -30,11 +31,13 @@ import {
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
+  normalizeSiteHostname,
   PinyinPosition,
   ReadingMode,
   RuntimeMessage,
   SavedNotebookInfo,
   SOURCE_LANGUAGES,
+  SpeechLang,
   TARGET_LANGUAGES,
   TranscriptSegment,
   TranslationEngineMode,
@@ -58,6 +61,7 @@ import {
   renderVocabularyList,
   showVocabularyNotice
 } from './vocabulary-view';
+import { listChineseVoices } from '../shared/speech';
 import { MicCaptureState, MicGroqController } from './mic-capture';
 import { TranslateTabController } from './translate-view';
 
@@ -287,7 +291,30 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Thử lại',
     btnExplain: 'Giải thích',
     secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
+    secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
+    lblWebLearningEnabled: 'Bật chế độ học & đọc trên web (Reading Mode)',
+    lblWebHoverLookup: 'Tra từ khi giữ Alt/Option + di chuột',
+    lblWebSelectionLookup: 'Hiện nút tra từ / dịch khi bôi đen văn bản',
+    secSiteBlacklist: 'DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)',
+    lblBlacklistHost: 'Tên miền cần chặn',
+    blacklistPlaceholder: 'Nhập tên miền hoặc URL (vd: example.com)',
+    btnAddBlacklist: 'Chặn',
+    btnRemoveBlacklist: 'Bỏ chặn',
+    blacklistEmpty: 'Chưa có trang web nào bị chặn.',
+    blacklistInvalid: 'Hãy nhập tên miền hoặc URL HTTP(S) hợp lệ (không hỗ trợ trang nội bộ trình duyệt).',
+    secSpeech: 'PHÁT ÂM TIẾNG TRUNG',
+    lblSpeechLang: 'Giọng chuẩn',
+    speechLangTw: 'Đài Loan (zh-TW)',
+    speechLangCn: 'Đại lục (zh-CN)',
+    lblSpeechVoice: 'Giọng đọc',
+    speechVoiceAuto: 'Tự động theo hệ thống',
+    lblSpeechRate: 'Tốc độ đọc',
+    speechVoiceMissingHint:
+      'Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.',
     lblPageTranslationCache: 'Lưu bộ nhớ đệm dịch trang (IndexedDB)',
+    lblPageTranslationMode: 'Chế độ dịch trang',
+    pageModeAutoLocal: 'Ưu tiên trên thiết bị (+ Gemini khi cần)',
+    pageModeLocalOnly: 'Chỉ trên thiết bị (không gửi từ xa)',
     lblClearTranslationCache: 'Xoá bộ nhớ đệm dịch trang',
     btnClearTranslationCache: 'Xoá đệm',
     geminiVaultNotice:
@@ -451,7 +478,30 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Retry',
     btnExplain: 'Explain',
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
+    secWebReading: 'WEB READING & LOOKUP',
+    lblWebLearningEnabled: 'Enable web reading & learning (Reading Mode)',
+    lblWebHoverLookup: 'Hover Lookup (hold Alt/Option + hover)',
+    lblWebSelectionLookup: 'Selection Lookup trigger on text selection',
+    secSiteBlacklist: 'SITE BLACKLIST',
+    lblBlacklistHost: 'Hostname to blacklist',
+    blacklistPlaceholder: 'Enter hostname or URL (e.g. example.com)',
+    btnAddBlacklist: 'Block',
+    btnRemoveBlacklist: 'Remove',
+    blacklistEmpty: 'No blacklisted sites yet.',
+    blacklistInvalid: 'Enter a valid HTTP(S) URL or hostname (browser-protected pages are unsupported).',
+    secSpeech: 'CHINESE SPEECH',
+    lblSpeechLang: 'Preferred accent',
+    speechLangTw: 'Taiwan (zh-TW)',
+    speechLangCn: 'Mainland (zh-CN)',
+    lblSpeechVoice: 'Voice',
+    speechVoiceAuto: 'System automatic',
+    lblSpeechRate: 'Speech rate',
+    speechVoiceMissingHint:
+      'No Chinese TTS voice was detected on this device; the browser will use its default fallback when speaking.',
     lblPageTranslationCache: 'Enable page translation cache (IndexedDB)',
+    lblPageTranslationMode: 'Page translation mode',
+    pageModeAutoLocal: 'Local-first (+ optional Gemini fallback)',
+    pageModeLocalOnly: 'On-device only (never send remotely)',
     lblClearTranslationCache: 'Clear page translation cache',
     btnClearTranslationCache: 'Clear cache',
     geminiVaultNotice:
@@ -1262,6 +1312,7 @@ async function initSidePanel(): Promise<void> {
     renderVocabularyTabState(closeLookup);
     renderCurrentSiteBar();
     populateSettingsForm(next);
+    translateController?.syncSettingsState();
     updateLiveStatusBar();
     renderLivePreview();
     renderTranscript(true);
@@ -1389,6 +1440,11 @@ function applyUiLocale(locale: UiLocale): void {
   const nbUrlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement | null;
   if (nbUrlInp) nbUrlInp.placeholder = dict.nbUrlPlaceholder;
 
+  const blacklistInp = document.getElementById('inp-blacklist-host') as HTMLInputElement | null;
+  if (blacklistInp && dict.blacklistPlaceholder) {
+    blacklistInp.placeholder = dict.blacklistPlaceholder;
+  }
+
   const sentSel = document.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
   if (sentSel) {
     const isEn = locale === 'en';
@@ -1400,8 +1456,16 @@ function applyUiLocale(locale: UiLocale): void {
     });
   }
 
+  const cacheStatusEl = document.getElementById('translation-cache-status');
+  if (cacheStatusEl && document.getElementById('tab-settings')?.classList.contains('active')) {
+    refreshTranslationCacheStats().catch(() => {});
+  }
   updateLiveStatusBar();
   renderCurrentSiteBar();
+  if (settings) {
+    populateSpeechVoiceOptions(settings);
+    renderSiteBlacklist(settings);
+  }
 }
 
 function populateLanguageDropdowns(s: ExtensionSettings): void {
@@ -1514,6 +1578,8 @@ function setupTabs(closeCaptionLookup: () => void): void {
     panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
     if (target === 'export') {
       updateExportButtonsState();
+    } else if (target === 'settings') {
+      refreshTranslationCacheStats().catch(() => {});
     }
   };
 
@@ -2142,6 +2208,8 @@ function setupSettingsActions(): void {
   const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement;
   const opacityInp = document.getElementById('inp-opacity') as HTMLInputElement;
   const opacityLbl = document.getElementById('lbl-opacity') as HTMLSpanElement;
+  const speechRateRng = document.getElementById('rng-speech-rate') as HTMLInputElement | null;
+  const speechRateLbl = document.getElementById('lbl-speech-rate') as HTMLSpanElement | null;
 
   const wordGapRng = document.getElementById('rng-word-gap') as HTMLInputElement;
   const wordGapLbl = document.getElementById('lbl-word-gap') as HTMLSpanElement;
@@ -2373,6 +2441,14 @@ function setupSettingsActions(): void {
     const opVal = Number(opacityInp.value || 0.88);
     opacityLbl.textContent = `${Math.round(opVal * 100)}%`;
 
+    const rawSpeechRate = Number(speechRateRng?.value || 1);
+    const speechRateVal = Number.isFinite(rawSpeechRate)
+      ? Math.min(2, Math.max(0.5, rawSpeechRate))
+      : 1.0;
+    if (speechRateLbl) {
+      speechRateLbl.textContent = formatSpeechRateLabel(speechRateVal);
+    }
+
     const gapVal = Number(wordGapRng.value ?? 11);
     wordGapLbl.textContent = String(gapVal);
 
@@ -2432,9 +2508,34 @@ function setupSettingsActions(): void {
       overlayHeight: Number(
         (document.getElementById('inp-box-height') as HTMLInputElement).value || DEFAULT_OVERLAY_HEIGHT
       ),
+      pageTranslationMode:
+        (document.getElementById('sel-page-translation-mode') as HTMLSelectElement | null)
+          ?.value === 'local_only'
+          ? 'local_only'
+          : 'auto_local',
       pageTranslationCacheEnabled: Boolean(
         (document.getElementById('chk-page-translation-cache') as HTMLInputElement | null)?.checked
-      )
+      ),
+      webLearningEnabled:
+        (document.getElementById('chk-web-learning-enabled') as HTMLInputElement | null)?.checked ??
+        true,
+      webHoverLookupEnabled:
+        (document.getElementById('chk-web-hover-lookup') as HTMLInputElement | null)?.checked ??
+        true,
+      webSelectionLookupEnabled:
+        (document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null)?.checked ??
+        true,
+      vocabCaptureSourceUrl: Boolean(
+        (document.getElementById('chk-settings-vocab-capture-url') as HTMLInputElement | null)
+          ?.checked
+      ),
+      speechLang: ((document.getElementById('sel-speech-lang') as HTMLSelectElement | null)
+        ?.value === 'zh-CN'
+        ? 'zh-CN'
+        : 'zh-TW') as SpeechLang,
+      speechVoiceURI:
+        (document.getElementById('sel-speech-voice') as HTMLSelectElement | null)?.value || '',
+      speechRate: speechRateVal
     };
     saveSettings(next).catch(() => {});
   };
@@ -2466,7 +2567,15 @@ function setupSettingsActions(): void {
     'inp-bg-color',
     'inp-opacity',
     'inp-box-height',
-    'chk-page-translation-cache'
+    'sel-page-translation-mode',
+    'chk-page-translation-cache',
+    'chk-web-learning-enabled',
+    'chk-web-hover-lookup',
+    'chk-web-selection-lookup',
+    'chk-settings-vocab-capture-url',
+    'sel-speech-lang',
+    'sel-speech-voice',
+    'rng-speech-rate'
   ];
 
   controlIds.forEach((id) => {
@@ -2476,6 +2585,154 @@ function setupSettingsActions(): void {
       el.addEventListener('input', bindSave);
     }
   });
+
+  if (typeof window !== 'undefined' && window.speechSynthesis?.addEventListener) {
+    window.speechSynthesis.addEventListener('voiceschanged', () => {
+      if (settings) populateSpeechVoiceOptions(settings);
+    });
+  }
+
+  const blacklistInp = document.getElementById('inp-blacklist-host') as HTMLInputElement | null;
+  const blacklistAddBtn = document.getElementById('btn-add-blacklist');
+  const blacklistStatusEl = document.getElementById('blacklist-status');
+
+  const addBlacklistHost = async () => {
+    const raw = blacklistInp?.value || '';
+    const host = normalizeSiteHostname(raw);
+    if (!host) {
+      if (blacklistStatusEl) {
+        blacklistStatusEl.textContent = t('blacklistInvalid');
+        blacklistStatusEl.classList.remove('hidden');
+      }
+      return;
+    }
+    blacklistStatusEl?.classList.add('hidden');
+    if (blacklistInp) blacklistInp.value = '';
+    const next = await setSiteBlacklist(host, true);
+    settings = next;
+    if (activeSiteState.supported && activeSiteState.hostname === host) {
+      activeSiteState = {
+        ...activeSiteState,
+        blacklisted: true,
+        readingMode: 'off'
+      };
+      renderCurrentSiteBar();
+    }
+    renderSiteBlacklist(next);
+  };
+
+  blacklistAddBtn?.addEventListener('click', () => {
+    addBlacklistHost().catch(() => {});
+  });
+  blacklistInp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addBlacklistHost().catch(() => {});
+    }
+  });
+}
+
+function renderSiteBlacklist(s: ExtensionSettings): void {
+  const listEl = document.getElementById('site-blacklist-list');
+  if (!listEl) return;
+  const normalizedHosts = Array.from(
+    new Set(
+      (s.siteBlacklist || [])
+        .map((entry) => normalizeSiteHostname(entry))
+        .filter((entry): entry is string => Boolean(entry))
+    )
+  );
+  listEl.innerHTML = '';
+
+  if (normalizedHosts.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'blacklist-empty';
+    emptyEl.textContent = t('blacklistEmpty');
+    listEl.appendChild(emptyEl);
+    return;
+  }
+
+  for (const host of normalizedHosts) {
+    const row = document.createElement('div');
+    row.className = 'blacklist-item';
+
+    const hostSpan = document.createElement('span');
+    hostSpan.className = 'blacklist-host';
+    hostSpan.textContent = host;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-xs blacklist-remove-btn';
+    removeBtn.dataset.host = host;
+    removeBtn.textContent = t('btnRemoveBlacklist');
+    removeBtn.addEventListener('click', async () => {
+      const next = await setSiteBlacklist(host, false);
+      settings = next;
+      if (activeSiteState.supported && activeSiteState.hostname === host) {
+        activeSiteState = {
+          ...activeSiteState,
+          blacklisted: false,
+          readingMode: getReadingModeForHost(next, host)
+        };
+        renderCurrentSiteBar();
+      }
+      renderSiteBlacklist(next);
+    });
+
+    row.append(hostSpan, removeBtn);
+    listEl.appendChild(row);
+  }
+}
+
+function formatSpeechRateLabel(rate: number): string {
+  const rounded = Math.round(rate * 100) / 100;
+  return `${Number.isInteger(rounded * 10) ? rounded.toFixed(1) : String(rounded)}x`;
+}
+
+async function refreshTranslationCacheStats(): Promise<void> {
+  const statusEl = document.getElementById('translation-cache-status');
+  if (!statusEl) return;
+  const res = await chrome.runtime
+    .sendMessage({ type: 'GET_PAGE_TRANSLATION_CACHE_STATS' })
+    .catch(() => null);
+  if (res?.ok && typeof res.count === 'number') {
+    const isEn = settings?.uiLocale === 'en';
+    statusEl.textContent = isEn
+      ? `Cached translations: ${res.count}`
+      : `Đã lưu trong bộ nhớ đệm: ${res.count} mục`;
+  }
+}
+
+function populateSpeechVoiceOptions(s: ExtensionSettings): void {
+  const voiceSel = document.getElementById('sel-speech-voice') as HTMLSelectElement | null;
+  const hintEl = document.getElementById('speech-voice-hint');
+  if (!voiceSel) return;
+
+  const voices = listChineseVoices();
+  const desired = (s.speechVoiceURI || '').trim();
+  voiceSel.innerHTML = '';
+
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.textContent = t('speechVoiceAuto');
+  voiceSel.appendChild(autoOpt);
+
+  for (const voice of voices) {
+    const opt = document.createElement('option');
+    opt.value = voice.voiceURI || voice.name;
+    opt.textContent = `${voice.name} (${voice.lang})`;
+    voiceSel.appendChild(opt);
+  }
+
+  if (desired && !Array.from(voiceSel.options).some((opt) => opt.value === desired)) {
+    const savedOpt = document.createElement('option');
+    savedOpt.value = desired;
+    savedOpt.textContent = desired;
+    voiceSel.appendChild(savedOpt);
+  }
+
+  voiceSel.value = desired;
+  hintEl?.classList.toggle('hidden', voices.length > 0);
 }
 
 const CAPTION_FONT_SIZES = [
@@ -2604,14 +2861,43 @@ function populateSettingsForm(s: ExtensionSettings): void {
   rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
   (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
+  const pageModeSel = document.getElementById(
+    'sel-page-translation-mode'
+  ) as HTMLSelectElement | null;
+  if (pageModeSel) {
+    pageModeSel.value = s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local';
+  }
   const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
   if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);
+  const webLearningChk = document.getElementById(
+    'chk-web-learning-enabled'
+  ) as HTMLInputElement | null;
+  if (webLearningChk) webLearningChk.checked = s.webLearningEnabled !== false;
+  const webHoverChk = document.getElementById('chk-web-hover-lookup') as HTMLInputElement | null;
+  if (webHoverChk) webHoverChk.checked = s.webHoverLookupEnabled !== false;
+  const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;
+  if (webSelChk) webSelChk.checked = s.webSelectionLookupEnabled !== false;
+  const settingsUrlChk = document.getElementById(
+    'chk-settings-vocab-capture-url'
+  ) as HTMLInputElement | null;
+  if (settingsUrlChk) settingsUrlChk.checked = Boolean(s.vocabCaptureSourceUrl);
+  renderSiteBlacklist(s);
+
+  const speechLangSel = document.getElementById('sel-speech-lang') as HTMLSelectElement | null;
+  if (speechLangSel) speechLangSel.value = s.speechLang === 'zh-CN' ? 'zh-CN' : 'zh-TW';
+  populateSpeechVoiceOptions(s);
+  const speechRate = typeof s.speechRate === 'number' && Number.isFinite(s.speechRate)
+    ? Math.min(2, Math.max(0.5, s.speechRate))
+    : 1.0;
+  const speechRateRng = document.getElementById('rng-speech-rate') as HTMLInputElement | null;
+  const speechRateLbl = document.getElementById('lbl-speech-rate');
+  if (speechRateRng) speechRateRng.value = String(speechRate);
+  if (speechRateLbl) speechRateLbl.textContent = formatSpeechRateLabel(speechRate);
   (document.getElementById('inp-groq-api-key') as HTMLInputElement).value = s.groqApiKey || '';
   (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
     s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
-  const hideAi = s.translationMode === 'google_free';
-  geminiGroupEl.classList.toggle('hidden', hideAi);
-  advancedAiGroupEl.classList.toggle('hidden', hideAi);
+  geminiGroupEl.classList.remove('hidden');
+  advancedAiGroupEl.classList.remove('hidden');
 
   (document.getElementById('inp-meeting-context') as HTMLInputElement).value =
     s.meetingContext || '';

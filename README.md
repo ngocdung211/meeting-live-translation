@@ -1,6 +1,6 @@
 # Meeting Live Translation
 
-Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực tiếp, ổn định** trên **Google Meet** (Tiếng Trung kèm Pinyin căn giữa cụm từ, Tiếng Anh, Nhật, Hàn, Việt, Pháp, Đức, Tây Ban Nha, Thái...), hỗ trợ cửa sổ nổi **Picture-in-Picture** khi chuyển tab và gửi 1 chạm vào **Google NotebookLM**.
+Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực tiếp, ổn định** trên **Google Meet** (Tiếng Trung kèm Pinyin căn giữa cụm từ, Tiếng Anh, Nhật, Hàn, Việt, Pháp, Đức, Tây Ban Nha, Thái...), hỗ trợ cửa sổ nổi **Picture-in-Picture**, xuất sang **Google NotebookLM**, và tích hợp bộ công cụ **đọc & học tiếng Trung – Việt ngoại tuyến (offline-first)** trên mọi trang web HTTP(S).
 
 ---
 
@@ -11,24 +11,27 @@ Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực ti�
    - Tự động ẩn phụ đề gốc rối mắt của Meet (và tự khôi phục ngay nếu bạn ẩn khung nổi bằng phím tắt).
    - Kéo thả, đổi kích thước 4 cạnh (tự giữ trọn trong khung hình & nhớ vị trí cho lần họp sau), có nút **`↓ Mới nhất`** khi cuộn lên đọc lại và nút **`⧉ Tách cửa sổ`** (Always-on-top Document PiP).
 2. **Dịch tức thì + Tinh chỉnh ngữ cảnh AI 3 tầng (Gemma 4 31B ⇄ Gemini 3.1 Flash Lite):**
-   - Hiện ngay bản nháp **Google Translate** (~100ms, không chờ `...`), sau đó tự động tinh chỉnh mượt bằng **Gemma 4 31B** (`30 RPM`, `14.4K lượt/ngày`) và tự động chuyển dự phòng sang **Gemini 3.1 Flash Lite** (`250K TPM`) nếu chạm giới hạn tốc độ.
-3. **Side Panel tối ưu cho việc đọc sâu & quản lý nhiều phiên họp:**
-   - Mở thẳng vào tab **Phụ đề**, tự động gộp các câu liên tiếp của cùng người nói thành đoạn văn dài dễ đọc, giữ nguyên vị trí cuộn & focus bàn phím.
-   - Tự đánh tên phiên họp theo ngày giờ & thứ tự tăng dần (`YYYY-MM-DD HH:mm #1`, `#2`...) và cho phép **Đổi tên** từng phiên họp.
-4. **Xuất `.txt` & Gửi 1 chạm sang NotebookLM mặc định:**
-   - Hỗ trợ hướng dẫn gắn **Notebook mặc định** ngay lần đầu sử dụng, tuỳ chọn bật/tắt Pinyin và bản dịch, tự động nạp nguồn và tự đóng hộp thông báo sau vài giây khi hoàn tất (kèm sao chép dự phòng vào Clipboard nếu mạng gián đoạn).
-
-5. **Tra từ và cụm tiếng Trung trong extension:** Bấm vào chữ Hán trong khung Meet, PiP hoặc Side Panel để mở cụm dài nhất gồm tối đa 3 từ liền nhau có trong từ điển và chứa từ bạn bấm. Dùng các nút trong popup để tra riêng từ đã bấm hoặc chọn cụm khác. Nghĩa được đánh số và nhóm theo Pinyin. Một số mục có nhãn từ loại và ví dụ tiếng Việt.
-   - Tra mục từ offline với CC-CEDICT và phần nghĩa tiếng Việt có sẵn. Nếu mục chỉ có nghĩa tiếng Anh, bấm **Dịch các nghĩa sang tiếng Việt** khi có mạng. Từ hoặc cụm không có mục từ sẽ hiện bản dịch Google nếu dịch được. [Nguồn dữ liệu](public/dictionary/SOURCES.md)
-   - Trong **Cài đặt → Tra nghĩa tiếng Trung**, chọn **Bấm**, **Di chuột** hoặc **Tắt**.
+   - Hiện ngay bản nháp **Google Translate** (~100ms), sau đó tự động tinh chỉnh mượt bằng **Gemma 4 31B** và tự động chuyển dự phòng sang **Gemini 3.1 Flash Lite** nếu chạm giới hạn tốc độ.
+3. **Đọc & Tra từ tiếng Trung trên web (Offline-First):**
+   - **Hover Lookup (`Alt` / `Option` + di chuột):** Giữ phím `Alt`/`Option` và trỏ vào chữ Hán trên trang web để mở **Lookup Popup** cho cụm từ dài nhất khớp từ điển tại vị trí con trỏ (di chuột bình thường không làm phiền việc đọc).
+   - **Selection Lookup & Page Translation:** Bôi đen chữ Hán để hiện nút kích hoạt tra từ hoặc dịch đoạn văn ưu tiên trên thiết bị qua Chrome **Local Translator** (tối đa 5.000 ký tự, chỉ gửi Gemini từ xa khi người dùng xác nhận rõ ràng).
+   - **Reading Mode (`Off` / `Pinyin` / `Hán Việt`):** Gắn phiên âm ruby theo từng trang web, hoàn nguyên nguyên vẹn DOM khi tắt và tự động bỏ qua vùng nhập liệu, khối code hoặc các trang trong **Site Blacklist**.
+   - **Từ điển hợp nhất & Từ vựng cá nhân:** Tra offline CC-CEDICT + CVDICT + Wiktionary Việt + Unicode Unihan (bộ thủ, số nét, âm Hán Việt phân biệt rõ với nghĩa tiếng Việt) + ví dụ Tatoeba & từ đồng nghĩa COW; lưu sổ từ vựng trong `IndexedDB` và xuất/nhập JSON, CSV. [Nguồn dữ liệu](public/dictionary/SOURCES.md)
+4. **Side Panel 4 tab & Cài đặt đầy đủ:**
+   - Thanh **Current Site** điều khiển nhanh **Reading Mode** và **Site Blacklist** theo tên miền.
+   - 4 tab cấp cao: **Phụ đề trực tiếp** (kèm Cài đặt & NotebookLM), **Từ điển**, **Dịch trang**, và **Từ vựng**.
+   - Trong **Cài đặt**: bật/tắt độc lập Hover Lookup, Selection Lookup, Reading Mode/Web Learning, giọng đọc `zh-TW`/`zh-CN`, giọng & tốc độ phát âm, chế độ dịch trang, quản lý **Site Blacklist**, bộ nhớ đệm dịch trang (tắt mặc định) và lưu URL nguồn từ vựng (tắt mặc định).
+5. **Xuất `.txt` & Gửi 1 chạm sang NotebookLM mặc định:**
+   - Hỗ trợ gắn **Notebook mặc định**, tuỳ chọn kèm Pinyin/bản dịch, tự động nạp nguồn vào NotebookLM.
 
 ---
 
-## ⌨️ Phím tắt nhanh trên Google Meet (Windows / Linux & MacBook)
+## ⌨️ Phím tắt nhanh
 
-- **Ẩn / Hiện khung phụ đề:** `Alt + S` (hoặc `Ctrl + Shift + S` trên MacBook)
-- **Tách / Đóng cửa sổ nổi PiP:** `Alt + W` (hoặc `Ctrl + Shift + W` trên MacBook)
-- **Bật / Tắt phụ đề gốc Meet:** phím `C` (hoặc bấm trực tiếp nút bật phụ đề trên khung nổi / Side Panel)
+- **Tra từ trên trang web:** Giữ `Alt` (Windows/Linux) hoặc `Option` (macOS) + di chuột vào chữ Hán
+- **Ẩn / Hiện khung phụ đề Meet:** `Alt + S` (hoặc `Ctrl + Shift + S` trên macOS)
+- **Tách / Đóng cửa sổ nổi PiP:** `Alt + W` (hoặc `Ctrl + Shift + W` trên macOS)
+- **Bật / Tắt phụ đề gốc Meet:** phím `C`
 
 ---
 
@@ -40,12 +43,16 @@ Chrome Extension (Manifest V3) hiển thị **phụ đề song ngữ trực ti�
 
 ---
 
-## 🛠 Phát triển & Đóng gói Release
+## 🛠 Phát triển, Kiểm thử & Đóng gói Release
 
 ```bash
 npm install
 npm run typecheck
 npm test
 npm run build
+npm run build:mobile
+npx playwright install chromium   # lần đầu chạy E2E
+npm run test:e2e
 ```
+
 Sau khi chạy `npm run build`, bản đóng gói sẵn sàng đưa lên Chrome Web Store nằm tại `dist/` và `release/meeting-live-translation-v<version>.zip`.

@@ -1,0 +1,348 @@
+import { expect, test, chromium, type BrowserContext } from '@playwright/test';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+const DIST_DIR = path.resolve(process.cwd(), 'dist');
+
+const FIXTURE_HTML = `<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Chinese Reading E2E Fixture</title>
+    <style>
+      body { font-family: system-ui, sans-serif; padding: 32px; line-height: 1.8; font-size: 20px; }
+      #reading-container { max-width: 720px; }
+      .row { margin: 16px 0; }
+      a { color: #0369a1; }
+      button { padding: 6px 12px; font-size: 16px; }
+    </style>
+  </head>
+  <body>
+    <main id="reading-container">
+      <p id="hover-target" class="row">潛力無窮。</p>
+      <p id="short-word" class="row">銀行</p>
+      <p id="passage-text" class="row">台灣的半導體產業發展非常迅速。</p>
+      <div class="row">
+        <a id="preserved-link" href="/next-page">銀行連結</a>
+      </div>
+      <div class="row">
+        <button id="handler-btn" type="button">點擊測試</button>
+      </div>
+    </main>
+    <div class="row">Clicks: <span id="handler-count">0</span></div>
+    <script>
+      let clicks = 0;
+      document.getElementById('handler-btn').addEventListener('click', () => {
+        clicks += 1;
+        document.getElementById('handler-count').textContent = String(clicks);
+      });
+    </script>
+  </body>
+</html>`;
+
+const NEXT_PAGE_HTML = `<!doctype html>
+<html lang="zh-Hant">
+  <head><meta charset="UTF-8" /><title>Next Fixture Page</title></head>
+  <body><p id="arrived">已到達下一頁</p></body>
+</html>`;
+
+function isAllowedLocalUrl(rawUrl: string): boolean {
+  return (
+    rawUrl.startsWith('http://127.0.0.1:') ||
+    rawUrl.startsWith('http://localhost:') ||
+    rawUrl.startsWith('chrome-extension://') ||
+    rawUrl.startsWith('data:') ||
+    rawUrl.startsWith('blob:') ||
+    rawUrl === 'about:blank'
+  );
+}
+
+async function startFixtureServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const reqPath = (req.url || '/').split('?')[0];
+    if (reqPath === '/next-page') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(NEXT_PAGE_HTML);
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(FIXTURE_HTML);
+  });
+
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address();
+  if (!addr || typeof addr === 'string') {
+    throw new Error('Failed to bind local fixture HTTP server');
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      })
+  };
+}
+
+test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
+  let server: { baseUrl: string; close: () => Promise<void> };
+  let context: BrowserContext;
+  let userDataDir: string;
+  let extensionId: string;
+  const remoteRequests: string[] = [];
+
+  test.beforeAll(async () => {
+    if (!fs.existsSync(path.join(DIST_DIR, 'manifest.json'))) {
+      throw new Error(`Built extension missing at ${DIST_DIR}. Run npm run build first.`);
+    }
+
+    server = await startFixtureServer();
+    userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbt-ext-e2e-'));
+
+    context = await chromium.launchPersistentContext(userDataDir, {
+      channel: 'chromium',
+      headless: true,
+      args: [
+        `--disable-extensions-except=${DIST_DIR}`,
+        `--load-extension=${DIST_DIR}`
+      ]
+    });
+
+    await context.route('**/*', async (route) => {
+      const url = route.request().url();
+      if (!isAllowedLocalUrl(url)) {
+        remoteRequests.push(url);
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+
+    context.on('request', (req) => {
+      const url = req.url();
+      if (!isAllowedLocalUrl(url)) {
+        remoteRequests.push(url);
+      }
+    });
+
+    let sw = context.serviceWorkers()[0];
+    if (!sw) {
+      sw = await context.waitForEvent('serviceworker', { timeout: 15_000 });
+    }
+    extensionId = new URL(sw.url()).host;
+  });
+
+  test.beforeEach(() => {
+    remoteRequests.length = 0;
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+    await server?.close();
+    if (userDataDir && fs.existsSync(userDataDir)) {
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('verifies Alt+Hover caret hit-testing, selection trigger, Reading Mode toggle/restore, Side Panel 4-tab navigation, and zero remote traffic', async () => {
+    const page = await context.newPage();
+    await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
+
+    // Wait for content-web.js to mount its Shadow DOM host
+    await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+
+    const lookupPopup = page.locator('#mbt-web-learning-host .mbt-lookup');
+    const selectionTrigger = page.locator('#mbt-web-learning-host .mbt-selection-trigger');
+    const translationCard = page.locator('#mbt-web-learning-host .mbt-tr-card');
+
+    // 1. Ordinary hover WITHOUT Alt must NOT open LookupPopup
+    const hoverTargetBox = await page.evaluate(() => {
+      const p = document.getElementById('hover-target')!;
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 0);
+      range.setEnd(p.firstChild!, 1);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    });
+
+    await page.mouse.move(hoverTargetBox.x, hoverTargetBox.y);
+    await page.waitForTimeout(200);
+    await expect(lookupPopup).toBeHidden();
+
+    // 2. Alt+Hover caret hit-testing opens LookupPopup for longest match ("潛力")
+    await page.keyboard.down('Alt');
+    await page.mouse.move(hoverTargetBox.x + 1, hoverTargetBox.y);
+    await page.mouse.move(hoverTargetBox.x, hoverTargetBox.y);
+    await expect(lookupPopup).toBeVisible({ timeout: 10_000 });
+    await expect(lookupPopup).toContainText('潛力');
+    await expect(lookupPopup).toContainText('qián lì');
+    await expect(lookupPopup).toContainText('tiềm lực');
+
+    // Releasing Alt dismisses unpinned hover LookupPopup
+    await page.keyboard.up('Alt');
+    await expect(lookupPopup).toBeHidden();
+
+    // 3. Selection trigger icon opens LookupPopup on short word and TranslationCard on passage
+    const shortWordBounds = await page.evaluate(() => {
+      const p = document.getElementById('short-word')!;
+      const range = document.createRange();
+      range.selectNodeContents(p.firstChild!);
+      const rect = range.getBoundingClientRect();
+      return {
+        startX: Math.max(0, rect.left - 2),
+        endX: rect.right + 2,
+        y: rect.top + rect.height / 2
+      };
+    });
+
+    await page.mouse.move(shortWordBounds.startX, shortWordBounds.y);
+    await page.mouse.down();
+    await page.mouse.move(shortWordBounds.endX, shortWordBounds.y, { steps: 6 });
+    await page.mouse.up();
+
+    await expect(selectionTrigger).toBeVisible({ timeout: 5_000 });
+    await selectionTrigger.click();
+    await expect(lookupPopup).toBeVisible({ timeout: 10_000 });
+    await expect(lookupPopup).toContainText('銀行');
+    await expect(lookupPopup).toContainText('yín háng');
+    await expect(lookupPopup).toContainText('ngân hàng');
+
+    // Switch from LookupPopup to Page Translation card, then dismiss with Escape
+    await lookupPopup.locator('.mbt-lookup-to-translate').click();
+    await expect(translationCard).toBeVisible({ timeout: 5_000 });
+    await expect(translationCard).toContainText('銀行');
+    await page.keyboard.press('Escape');
+    await expect(translationCard).toBeHidden();
+
+    // Select a longer Chinese passage -> selection trigger opens Page Translation card directly
+    const passageBounds = await page.evaluate(() => {
+      const p = document.getElementById('passage-text')!;
+      const range = document.createRange();
+      range.selectNodeContents(p.firstChild!);
+      const rect = range.getBoundingClientRect();
+      return {
+        startX: Math.max(0, rect.left - 2),
+        endX: rect.right + 2,
+        y: rect.top + rect.height / 2
+      };
+    });
+    await page.mouse.move(passageBounds.startX, passageBounds.y);
+    await page.mouse.down();
+    await page.mouse.move(passageBounds.endX, passageBounds.y, { steps: 8 });
+    await page.mouse.up();
+    await expect(selectionTrigger).toBeVisible({ timeout: 5_000 });
+    await selectionTrigger.click();
+    await expect(translationCard).toBeVisible({ timeout: 5_000 });
+    await expect(translationCard).toContainText('台灣的半導體產業發展非常迅速。');
+    await page.keyboard.press('Escape');
+    await expect(translationCard).toBeHidden();
+
+    // 4. Side Panel four-tab navigation & offline dictionary lookup
+    const sidePanelPage = await context.newPage();
+    await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel.html`, {
+      waitUntil: 'domcontentloaded'
+    });
+
+    const topTabs = sidePanelPage.locator('.top-tab');
+    await expect(topTabs).toHaveCount(4);
+    await expect(sidePanelPage.locator('#top-tab-live')).toHaveAttribute('aria-selected', 'true');
+    await expect(sidePanelPage.locator('#top-panel-live')).toBeVisible();
+
+    await sidePanelPage.locator('#top-tab-dictionary').click();
+    await expect(sidePanelPage.locator('#top-tab-dictionary')).toHaveAttribute('aria-selected', 'true');
+    await expect(sidePanelPage.locator('#top-panel-dictionary')).toBeVisible();
+    await expect(sidePanelPage.locator('#top-panel-live')).toBeHidden();
+
+    // Search Dictionary tab completely offline
+    await sidePanelPage.locator('#inp-dict-search').fill('潛力');
+    await sidePanelPage.locator('#btn-dict-search').click();
+    await expect(sidePanelPage.locator('#dict-details-container')).toContainText('qián lì');
+    await expect(sidePanelPage.locator('#dict-details-container')).toContainText('tiềm lực');
+
+    await sidePanelPage.locator('#top-tab-translate').click();
+    await expect(sidePanelPage.locator('#top-tab-translate')).toHaveAttribute('aria-selected', 'true');
+    await expect(sidePanelPage.locator('#top-panel-translate')).toBeVisible();
+
+    await sidePanelPage.locator('#top-tab-vocabulary').click();
+    await expect(sidePanelPage.locator('#top-tab-vocabulary')).toHaveAttribute('aria-selected', 'true');
+    await expect(sidePanelPage.locator('#top-panel-vocabulary')).toBeVisible();
+
+    await sidePanelPage.locator('#top-tab-live').click();
+    await expect(sidePanelPage.locator('#top-tab-live')).toHaveAttribute('aria-selected', 'true');
+
+    // Verify Settings UI exposes Ticket #10 controls
+    await sidePanelPage.locator('.tab[data-tab="settings"]').click();
+    await expect(sidePanelPage.locator('#chk-web-learning-enabled')).toBeVisible();
+    await expect(sidePanelPage.locator('#chk-web-hover-lookup')).toBeVisible();
+    await expect(sidePanelPage.locator('#chk-web-selection-lookup')).toBeVisible();
+    await expect(sidePanelPage.locator('#sel-speech-lang')).toBeVisible();
+    await expect(sidePanelPage.locator('#sel-speech-voice')).toBeVisible();
+    await expect(sidePanelPage.locator('#rng-speech-rate')).toBeVisible();
+    await expect(sidePanelPage.locator('#sel-page-translation-mode')).toBeVisible();
+    await expect(sidePanelPage.locator('#gemini-vault-notice')).toBeVisible();
+    await expect(sidePanelPage.locator('#site-blacklist-group')).toBeVisible();
+
+    // 5. Reading Mode (Pinyin / Hán Việt / Off) toggle & exact DOM restoration preserving links & event handlers
+    const originalHtml = await page.locator('#reading-container').innerHTML();
+    await page.locator('#handler-btn').click();
+    await expect(page.locator('#handler-count')).toHaveText('1');
+
+    // Toggle Reading Mode -> Pinyin via background runtime message
+    await sidePanelPage.evaluate(async () => {
+      await chrome.runtime.sendMessage({
+        type: 'SET_SITE_READING_MODE',
+        hostname: '127.0.0.1',
+        mode: 'pinyin'
+      });
+    });
+
+    await expect(page.locator('#reading-container ruby[data-mbt-reading="1"]').first()).toBeVisible({
+      timeout: 10_000
+    });
+    const pinyinRtText = await page.locator('#hover-target ruby[data-mbt-reading="1"] rt').allTextContents();
+    expect(pinyinRtText.join(' ')).toContain('qián');
+
+    // Event handler and link remain functional while Reading Mode is active
+    await page.locator('#handler-btn').click();
+    await expect(page.locator('#handler-count')).toHaveText('2');
+    await expect(page.locator('#preserved-link')).toHaveAttribute('href', '/next-page');
+
+    // Switch Reading Mode -> Hán Việt
+    await sidePanelPage.evaluate(async () => {
+      await chrome.runtime.sendMessage({
+        type: 'SET_SITE_READING_MODE',
+        hostname: '127.0.0.1',
+        mode: 'han_viet'
+      });
+    });
+    await expect
+      .poll(async () =>
+        (await page.locator('#hover-target ruby[data-mbt-reading="1"] rt').allTextContents()).join(' ')
+      )
+      .toContain('tiềm');
+
+    // Toggle Reading Mode -> Off and verify exact DOM restoration + preserved link & event handler
+    await sidePanelPage.evaluate(async () => {
+      await chrome.runtime.sendMessage({
+        type: 'SET_SITE_READING_MODE',
+        hostname: '127.0.0.1',
+        mode: 'off'
+      });
+    });
+    await expect(page.locator('#reading-container ruby[data-mbt-reading="1"]')).toHaveCount(0);
+    const restoredHtml = await page.locator('#reading-container').innerHTML();
+    expect(restoredHtml).toBe(originalHtml);
+
+    await page.locator('#handler-btn').click();
+    await expect(page.locator('#handler-count')).toHaveText('3');
+    await page.locator('#preserved-link').click();
+    await expect(page).toHaveURL(`${server.baseUrl}/next-page`);
+    await expect(page.locator('#arrived')).toHaveText('已到達下一頁');
+
+    // 6. Assert zero remote network traffic during dictionary/reading workflows
+    expect(remoteRequests).toEqual([]);
+  });
+});

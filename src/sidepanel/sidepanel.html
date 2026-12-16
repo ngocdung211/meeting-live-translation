@@ -284,7 +284,7 @@
 
           <p id="engine-save-status" class="inline-status hidden" role="status"></p>
 
-          <div id="gemini-config-group" class="sub-box hidden">
+          <div id="gemini-config-group" class="sub-box">
             <label class="sr-only" for="inp-api-key">API Key</label>
             <div class="input-group">
               <input
@@ -309,6 +309,15 @@
       <div id="page-translation-settings-group" class="group">
         <div class="group-title" data-i18n="secPageTranslation">DỊCH TRANG & BỘ NHỚ ĐỆM</div>
         <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-page-translation-mode" data-i18n="lblPageTranslationMode">
+              Chế độ dịch trang
+            </label>
+            <select id="sel-page-translation-mode" class="row-select">
+              <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị (+ Gemini từ xa khi cần)</option>
+              <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
+            </select>
+          </div>
           <label class="row-item clickable" for="chk-page-translation-cache">
             <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
             <input type="checkbox" id="chk-page-translation-cache" />
@@ -322,6 +331,90 @@
           <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
           <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
             Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
+          </p>
+        </section>
+      </div>
+
+      <!-- Group 1c: Web Reading & Lookup Controls -->
+      <div id="web-reading-settings-group" class="group">
+        <div class="group-title" data-i18n="secWebReading">ĐỌC & TRA TỪ TRÊN TRANG WEB</div>
+        <section class="card">
+          <label class="row-item clickable" for="chk-web-learning-enabled">
+            <span class="row-label" data-i18n="lblWebLearningEnabled">Bật chế độ học & đọc trên web (Reading Mode)</span>
+            <input type="checkbox" id="chk-web-learning-enabled" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-web-hover-lookup">
+            <span class="row-label" data-i18n="lblWebHoverLookup">Tra từ khi giữ Alt/Option + di chuột</span>
+            <input type="checkbox" id="chk-web-hover-lookup" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-web-selection-lookup">
+            <span class="row-label" data-i18n="lblWebSelectionLookup">Hiện nút tra từ / dịch khi bôi đen văn bản</span>
+            <input type="checkbox" id="chk-web-selection-lookup" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-settings-vocab-capture-url">
+            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi đánh dấu (tắt mặc định)</span>
+            <input type="checkbox" id="chk-settings-vocab-capture-url" />
+          </label>
+        </section>
+      </div>
+
+      <!-- Group 1c2: Site Blacklist Management -->
+      <div id="site-blacklist-group" class="group">
+        <div class="group-title" data-i18n="secSiteBlacklist">DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)</div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <label class="sr-only" for="inp-blacklist-host" data-i18n="lblBlacklistHost">
+              Tên miền cần chặn
+            </label>
+            <div class="input-group">
+              <input
+                id="inp-blacklist-host"
+                type="text"
+                placeholder="Nhập tên miền hoặc URL (vd: example.com)"
+                autocomplete="off"
+              />
+              <button id="btn-add-blacklist" type="button" class="btn btn-sm" data-i18n="btnAddBlacklist">
+                Chặn
+              </button>
+            </div>
+            <p id="blacklist-status" class="inline-status hidden" role="status"></p>
+            <div id="site-blacklist-list" class="blacklist-list"></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Group 1d: Chinese Speech Settings -->
+      <div id="speech-settings-group" class="group">
+        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
+        <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
+            <select id="sel-speech-lang" class="row-select">
+              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
+              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
+            </select>
+          </div>
+
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
+            <select id="sel-speech-voice" class="row-select">
+              <option value="">Tự động theo hệ thống</option>
+            </select>
+          </div>
+
+          <div class="slider-block">
+            <div class="row-item no-border">
+              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
+              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
+            </div>
+            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
+          </div>
+
+          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
+            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
           </p>
         </section>
       </div>
@@ -442,7 +535,7 @@
 
         <div class="advanced-body">
           <!-- Advanced AI Models -->
-          <div id="advanced-ai-group" class="group hidden">
+          <div id="advanced-ai-group" class="group">
             <div class="group-title" data-i18n="secAiModels">MODEL AI & NGỮ CẢNH</div>
             <section class="card">
               <div class="row-item">

@@ -399,6 +399,40 @@
         </section>
       </div>
 
+      <section class="group" id="reading-appearance">
+        <label class="setting-row">HSK (0–6)
+          <input type="number" data-reading-pref="hsk" min="0" max="6" />
+        </label>
+        <label class="setting-row">
+          <span data-i18n="hidepinyin">Ẩn Pinyin cho từ đã biết</span>
+          <input type="checkbox" data-reading-pref="filterPinyin" />
+        </label>
+        <label class="setting-row">Pinyin (%)
+          <input type="number" data-reading-pref="pinyinSize" min="50" max="150" />
+        </label>
+        <label class="setting-row">Pinyin
+          <input type="color" data-reading-pref="pinyinColor" />
+        </label>
+        <label class="setting-row">
+          <span data-i18n="hidehanViet">Ẩn Hán Việt cho từ đã biết</span>
+          <input type="checkbox" data-reading-pref="filterHanViet" />
+        </label>
+        <label class="setting-row">Hán Việt (%)
+          <input type="number" data-reading-pref="hanVietSize" min="50" max="150" />
+        </label>
+        <label class="setting-row">Hán Việt
+          <input type="color" data-reading-pref="hanVietColor" />
+        </label>
+        <label class="setting-row">
+          <span data-i18n="readingHighlight">Tô màu từ khó</span>
+          <input type="color" data-reading-pref="highlightColor" />
+        </label>
+        <label class="setting-row">
+          <span data-i18n="readingOpacity">Độ đậm (%)</span>
+          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100" />
+        </label>
+      </section>
+
       <!-- Group 1c1: Per-Site Reading Mode Defaults Management -->
       <div id="site-reading-modes-group" class="group">
         <div class="group-header">

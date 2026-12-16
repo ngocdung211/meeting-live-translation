@@ -433,6 +433,21 @@ describe('Settings UI Wiring (Ticket #10)', () => {
   });
 });
 
+it('persists independent reading filters and sizes', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness();
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+  document.querySelector<HTMLInputElement>('[data-reading-pref="filterPinyin"]')!.click();
+  const size = document.querySelector<HTMLInputElement>('[data-reading-pref="hanVietSize"]')!;
+  size.value = '135';
+  size.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({
+    readingAppearance: { filterPinyin: true, filterHanViet: false, pinyinSize: 100, hanVietSize: 135 }
+  });
+});
 it('migrates a masked key once and keeps it saved after a failed test', async () => {
   vi.useFakeTimers();
   const env = setupSettingsHarness({

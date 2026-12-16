@@ -1,4 +1,5 @@
 import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
+import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
 
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
@@ -12,7 +13,6 @@ export interface ReadingAnnotationToken {
   reading?: string;
 }
 export type SpeechLang = 'zh-TW' | 'zh-CN';
-export type SpeechLanguage = SpeechLang;
 
 export interface LanguageOption {
   code: string;
@@ -73,36 +73,7 @@ export function isValidNotebookLMUrl(raw: string): boolean {
   );
 }
 
-/**
- * Extracts a lowercase hostname from an HTTP(S) URL or bare host string.
- * Rejects browser-protected protocols (`chrome:`, `chrome-extension:`, `about:`, `file:`, etc.).
- */
-export function normalizeSiteHostname(rawUrlOrHost: string): string | null {
-  const trimmed = (rawUrlOrHost || '').trim();
-  if (!trimmed) return null;
-  if (trimmed.includes('://') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-      const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
-      return host || null;
-    } catch {
-      return null;
-    }
-  }
-  const hostOnly = trimmed.split('/')[0].split(':')[0].toLowerCase().replace(/\.+$/, '');
-  if (!hostOnly || /\s/.test(hostOnly)) return null;
-  return hostOnly;
-}
-
-export function isHostBlacklisted(
-  settings: Pick<ExtensionSettings, 'siteBlacklist'>,
-  host: string | null
-): boolean {
-  const normalized = host ? normalizeSiteHostname(host) : null;
-  if (!normalized) return false;
-  return (settings.siteBlacklist || []).some((entry) => normalizeSiteHostname(entry) === normalized);
-}
+export { isHostBlacklisted, normalizeSiteHostname };
 
 export function getReadingModeForHost(
   settings: Pick<ExtensionSettings, 'siteReadingModes' | 'siteBlacklist'>,
@@ -194,6 +165,61 @@ export interface ExtensionSettings {
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
 export const DEFAULT_OVERLAY_HEIGHT = 306;
+
+export type WebLearningPublicSettings = Pick<
+  ExtensionSettings,
+  | 'uiLocale'
+  | 'webLearningEnabled'
+  | 'webHoverLookupEnabled'
+  | 'webSelectionLookupEnabled'
+  | 'pageTranslationMode'
+  | 'siteReadingModes'
+  | 'siteBlacklist'
+  | 'speechLang'
+  | 'speechVoiceURI'
+  | 'speechRate'
+  | 'vocabCaptureSourceUrl'
+>;
+
+export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
+  uiLocale: 'vi',
+  webLearningEnabled: true,
+  webHoverLookupEnabled: true,
+  webSelectionLookupEnabled: true,
+  pageTranslationMode: 'auto_local',
+  siteReadingModes: {},
+  siteBlacklist: [],
+  speechLang: 'zh-TW',
+  speechVoiceURI: '',
+  speechRate: 1.0,
+  vocabCaptureSourceUrl: false
+};
+
+/**
+ * Explicitly allowlists public Web Learning settings and guarantees API keys are never exposed.
+ */
+export function pickWebLearningPublicSettings(
+  raw?: Partial<ExtensionSettings> | null
+): WebLearningPublicSettings {
+  const s = raw ?? {};
+  return {
+    uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    webLearningEnabled: s.webLearningEnabled !== false,
+    webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
+    webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
+    pageTranslationMode: s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local',
+    siteReadingModes:
+      s.siteReadingModes && typeof s.siteReadingModes === 'object'
+        ? { ...s.siteReadingModes }
+        : {},
+    siteBlacklist: Array.isArray(s.siteBlacklist) ? [...s.siteBlacklist] : [],
+    speechLang: s.speechLang === 'zh-CN' ? 'zh-CN' : 'zh-TW',
+    speechVoiceURI: typeof s.speechVoiceURI === 'string' ? s.speechVoiceURI : '',
+    speechRate:
+      typeof s.speechRate === 'number' && Number.isFinite(s.speechRate) ? s.speechRate : 1.0,
+    vocabCaptureSourceUrl: Boolean(s.vocabCaptureSourceUrl)
+  };
+}
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLocale: 'vi',
@@ -461,6 +487,13 @@ export type RuntimeMessage =
       type: 'GET_ACTIVE_SITE_STATE';
     }
   | {
+      type: 'GET_WEB_LEARNING_SETTINGS';
+    }
+  | {
+      type: 'WEB_LEARNING_SETTINGS_UPDATED';
+      settings: WebLearningPublicSettings;
+    }
+  | {
       type: 'SET_SITE_READING_MODE';
       hostname: string;
       mode: ReadingMode;
@@ -538,6 +571,10 @@ export type RuntimeMessage =
       type: 'SIDEPANEL_CHECK_TRANSLATOR';
       sourceLanguage?: string;
       targetLanguage?: string;
+    }
+  | {
+      type: 'SIDEPANEL_CANCEL_PAGE_TRANSLATION';
+      requestId: string;
     }
   | {
       type: 'OFFSCREEN_TRANSLATE_PAGE';

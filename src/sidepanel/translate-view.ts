@@ -32,6 +32,8 @@ export class TranslateTabController {
   private requestSeq = 0;
   private activeAbort: AbortController | null = null;
   private activeRemoteRequestId: string | null = null;
+  private readonly backgroundLocalControllers = new Map<string, AbortController>();
+  private readonly cancelledBackgroundRequestIds = new Set<string>();
   private lastMode: 'local' | 'remote' = 'local';
   private lastTranslatedText = '';
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -537,20 +539,51 @@ export class TranslateTabController {
     return { ok: true, ...probe };
   }
 
+  cancelBackgroundLocalTranslate(requestId: string): void {
+    if (!requestId) return;
+    this.cancelledBackgroundRequestIds.add(requestId);
+    if (this.cancelledBackgroundRequestIds.size > 100) {
+      const oldest = this.cancelledBackgroundRequestIds.values().next().value;
+      if (oldest !== undefined) this.cancelledBackgroundRequestIds.delete(oldest);
+    }
+    const controller = this.backgroundLocalControllers.get(requestId);
+    if (controller) {
+      controller.abort();
+      this.backgroundLocalControllers.delete(requestId);
+    }
+  }
+
   async handleBackgroundLocalTranslate(
     requestId: string,
     text: string,
     sourceLanguage?: string,
     targetLanguage = 'vi'
   ): Promise<PageTranslationResult> {
+    if (this.cancelledBackgroundRequestIds.has(requestId)) {
+      return {
+        ok: false,
+        requestId,
+        code: 'CANCELLED',
+        error: formatPageTranslationError('CANCELLED', this.getLocale())
+      };
+    }
+    const controller = new AbortController();
+    this.backgroundLocalControllers.set(requestId, controller);
     const candidates = detectChineseSourceCandidates(text, sourceLanguage);
-    return await translateWithLocalTranslator(getChromeTranslatorApi(), {
-      requestId,
-      text,
-      sourceCandidates: candidates,
-      targetLanguage,
-      allowDownload: false,
-      locale: this.getLocale()
-    });
+    try {
+      return await translateWithLocalTranslator(getChromeTranslatorApi(), {
+        requestId,
+        text,
+        sourceCandidates: candidates,
+        targetLanguage,
+        allowDownload: false,
+        locale: this.getLocale(),
+        signal: controller.signal
+      });
+    } finally {
+      if (this.backgroundLocalControllers.get(requestId) === controller) {
+        this.backgroundLocalControllers.delete(requestId);
+      }
+    }
   }
 }

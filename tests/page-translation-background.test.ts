@@ -217,6 +217,13 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     expect(res.translatedText).toBe('Xin chào thế giới');
     expect(harness.createDocument).not.toHaveBeenCalled();
     expect(sidePanelLocalHandler).toHaveBeenCalledTimes(1);
+
+    await harness.sendToBg({ type: 'CANCEL_PAGE_TRANSLATION', requestId: 'r-sp-cancel' });
+    await Promise.resolve();
+    expect(harness.sendRuntimeMessage).toHaveBeenCalledWith({
+      type: 'SIDEPANEL_CANCEL_PAGE_TRANSLATION',
+      requestId: 'r-sp-cancel'
+    });
   });
 
   it('never silently sends text to Gemini when Local Translator is downloadable or unavailable, and requires explicit consent', async () => {

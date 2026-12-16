@@ -106,6 +106,22 @@ describe('Vocabulary JSON and UTF-8 CSV export & import', () => {
     expect(preview.errorCount).toBe(0);
     expect(preview.validItems).toHaveLength(3);
     expect(preview.validItems[0].meaning).toBe('ngân hàng, "nhà băng"\n(tổ chức tài chính)');
+    expect(preview.validItems[1].meaning).toBe('=HYPERLINK("http://evil.example","Click")');
+    expect(preview.validItems[1].hanViet).toBe('-SUM(A1:A2)');
+    expect(preview.validItems[1].contextSentence).toBe('+1+1');
+    expect(preview.validItems[2].meaning).toBe('@IMPORTXML("http://evil.example","//a")');
+    expect(preview.validItems[2].contextSentence).toBe('=CMD()');
+
+    // Re-importing exported CSV against the original items deduplicates cleanly
+    const reimport = parseAndValidateVocabularyImport(csv, 'csv', [
+      quotedItem,
+      injectionItem,
+      atItem
+    ]);
+    expect(reimport.errorCount).toBe(0);
+    expect(reimport.validItems).toHaveLength(0);
+    expect(reimport.duplicateCount).toBe(3);
+    expect(reimport.canImport).toBe(false);
   });
 
   it('validates imports, previews counts and errors, rejects malformed records, and deduplicates without overwriting', () => {

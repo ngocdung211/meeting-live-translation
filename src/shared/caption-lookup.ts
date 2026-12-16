@@ -3,13 +3,13 @@ import type { CaptionMeaning } from './dictionary-types';
 import {
   LookupPopup,
   snapshotRect,
-  type LookupBookmarkPayload,
   type LookupDetailsPayload,
   type LookupPopupCallbacks,
+  type LookupVocabularyPayload,
   type RectSnapshot
 } from './dictionary-popup';
 
-export type { LookupBookmarkPayload, LookupDetailsPayload, LookupPopupCallbacks };
+export type { LookupDetailsPayload, LookupPopupCallbacks, LookupVocabularyPayload };
 export { LookupPopup };
 
 interface LookupChoice {

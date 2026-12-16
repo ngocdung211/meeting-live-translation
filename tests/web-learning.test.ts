@@ -422,6 +422,68 @@ describe('WebLearningController — gating, Hover Lookup, Selection Lookup & Sta
 
     ctrl.destroy();
   });
+
+  it('populates surrounding before/after context in LookupPopup for contextual disambiguation (US9)', async () => {
+    const xingEntry: DictionaryEntry = {
+      word: '行',
+      traditional: '行',
+      simplified: '行',
+      readings: [
+        { pinyin: 'háng', source: 'cvdict', senses: [{ meaning: 'hàng, dãy' }] },
+        { pinyin: 'xíng', source: 'cvdict', senses: [{ meaning: 'được, ổn' }] }
+      ]
+    };
+    const adapter: WebLearningAdapter = {
+      lookupSpan: vi.fn(async () => makeSpanMatch('行', xingEntry, 2, 3)),
+      lookupWordOffline: vi.fn(async () => xingEntry)
+    };
+
+    const p = document.createElement('p');
+    p.textContent = '這樣行嗎？';
+    document.body.append(p);
+    mockCaretHit(p.firstChild as Text, 2, p);
+
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/ctx',
+      getSettings: () => DEFAULT_SETTINGS,
+      adapter,
+      hoverDelayMs: 0,
+      selectionDelayMs: 0
+    });
+
+    // 1. Alt+Hover at '行' inside '這樣行嗎？'
+    p.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, clientX: 10, clientY: 10 }));
+    await flush();
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    const popup = shadow.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.querySelector('.mbt-lookup-context')?.textContent).toContain('這樣行嗎？ — xíng');
+
+    // Dismiss hover popup, then select just '行' inside the same paragraph
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }));
+    expect(popup.hidden).toBe(true);
+
+    (adapter.lookupSpan as ReturnType<typeof vi.fn>).mockResolvedValueOnce(makeSpanMatch('行', xingEntry, 0, 1));
+    const range = document.createRange();
+    range.setStart(p.firstChild!, 2);
+    range.setEnd(p.firstChild!, 3);
+    range.getClientRects = () =>
+      [{ left: 20, top: 40, right: 40, bottom: 60, width: 20, height: 20 }] as unknown as DOMRectList;
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await flush();
+
+    shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!.click();
+    await flush();
+
+    expect(popup.hidden).toBe(false);
+    expect(popup.querySelector('.mbt-lookup-context')?.textContent).toContain('這樣行嗎？ — xíng');
+
+    ctrl.destroy();
+  });
 });
 
 describe('Background router offline-only lookup contract', () => {
@@ -489,7 +551,7 @@ describe('Background router offline-only lookup contract', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('wires initWebLearning with chrome.storage onSettingsChanged and declares HTTP(S) permissions + content-web.js in manifest.json', async () => {
+  it('wires initWebLearning via GET_WEB_LEARNING_SETTINGS / WEB_LEARNING_SETTINGS_UPDATED without reading chrome.storage.local or exposing API keys', async () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), 'public/manifest.json'), 'utf8')) as {
       host_permissions: string[];
       content_scripts: Array<{ matches: string[]; js: string[] }>;
@@ -502,51 +564,100 @@ describe('Background router offline-only lookup contract', () => {
       )
     ).toBe(true);
 
-    const storage: Record<string, unknown> = {
-      mbt_settings_v1: { ...DEFAULT_SETTINGS, webLearningEnabled: true },
-      mbt_gemma4_clean_v10: true,
-      mbt_overlay_size_v2: true
-    };
-    let onChangedListener: ((changes: Record<string, { newValue?: unknown }>, area: string) => void) | undefined;
+    const storageGetSpy = vi.fn(async () => ({
+      mbt_settings_v1: {
+        ...DEFAULT_SETTINGS,
+        geminiApiKey: 'AIzaSecretShouldNeverLeak',
+        groqApiKey: 'gsk_SecretShouldNeverLeak'
+      }
+    }));
+    const storageAddListenerSpy = vi.fn();
+    let runtimeMessageListener: ((message: RuntimeMessage) => void) | undefined;
+
+    const sendMessageSpy = vi.fn(async (msg: RuntimeMessage) => {
+      if (msg.type === 'GET_WEB_LEARNING_SETTINGS') {
+        return {
+          ok: true,
+          settings: {
+            uiLocale: 'vi',
+            webLearningEnabled: true,
+            webHoverLookupEnabled: true,
+            webSelectionLookupEnabled: true,
+            pageTranslationMode: 'auto_local',
+            siteReadingModes: {},
+            siteBlacklist: [],
+            speechLang: 'zh-TW',
+            speechVoiceURI: '',
+            speechRate: 1.0,
+            vocabCaptureSourceUrl: false,
+            geminiApiKey: 'AIzaSneakyKey',
+            groqApiKey: 'gsk_SneakyKey'
+          }
+        };
+      }
+      return { ok: false };
+    });
 
     vi.stubGlobal('chrome', {
       storage: {
         local: {
-          get: async (keys: string | string[]) =>
-            Object.fromEntries([keys].flat().map((k) => [k, structuredClone(storage[k])])),
-          set: async (fields: Record<string, unknown>) => {
-            Object.assign(storage, structuredClone(fields));
-          },
-          remove: async (key: string) => {
-            delete storage[key];
-          }
+          get: storageGetSpy,
+          set: vi.fn(),
+          remove: vi.fn()
         },
         onChanged: {
-          addListener: (fn: typeof onChangedListener) => {
-            onChangedListener = fn;
-          },
-          removeListener: () => {}
+          addListener: storageAddListenerSpy,
+          removeListener: vi.fn()
         }
       },
       runtime: {
-        sendMessage: async () => ({ ok: false })
+        sendMessage: sendMessageSpy,
+        onMessage: {
+          addListener: (fn: typeof runtimeMessageListener) => {
+            runtimeMessageListener = fn;
+          },
+          removeListener: vi.fn()
+        }
       }
     });
 
     vi.stubGlobal('location', { href: 'https://example.org/article' });
-    const { initWebLearning, destroyWebLearning } = await import('../src/content-web/index');
-    const ctrl = await initWebLearning();
+    const mod = await import('../src/content-web/index');
+    const ctrl = await mod.initWebLearning();
     await flush();
+
+    expect(storageGetSpy).not.toHaveBeenCalled();
+    expect(storageAddListenerSpy).not.toHaveBeenCalled();
+    expect(sendMessageSpy).toHaveBeenCalledWith({ type: 'GET_WEB_LEARNING_SETTINGS' });
     expect(ctrl?.isActive()).toBe(true);
     expect(document.getElementById('mbt-web-learning-host')).not.toBeNull();
 
-    // Disabling master toggle via storage change removes all in-page UI immediately
-    storage.mbt_settings_v1 = { ...DEFAULT_SETTINGS, webLearningEnabled: false };
-    onChangedListener?.({ mbt_settings_v1: { newValue: storage.mbt_settings_v1 } }, 'local');
+    const initialState = mod.getWebLearningSettings();
+    expect(initialState).not.toHaveProperty('geminiApiKey');
+    expect(initialState).not.toHaveProperty('groqApiKey');
+    expect(JSON.stringify(initialState)).not.toContain('AIza');
+    expect(JSON.stringify(initialState)).not.toContain('gsk_');
+
+    // Disabling master toggle via WEB_LEARNING_SETTINGS_UPDATED removes all in-page UI immediately and stays key-free
+    runtimeMessageListener?.({
+      type: 'WEB_LEARNING_SETTINGS_UPDATED',
+      settings: {
+        ...initialState,
+        webLearningEnabled: false,
+        geminiApiKey: 'AIzaMustBeStripped',
+        groqApiKey: 'gsk_MustBeStripped'
+      } as unknown as typeof initialState
+    });
     await flush();
     expect(ctrl?.isActive()).toBe(false);
     expect(document.getElementById('mbt-web-learning-host')).toBeNull();
 
-    destroyWebLearning();
+    const updatedState = mod.getWebLearningSettings();
+    expect(updatedState).not.toHaveProperty('geminiApiKey');
+    expect(updatedState).not.toHaveProperty('groqApiKey');
+    expect(JSON.stringify(updatedState)).not.toContain('AIza');
+    expect(JSON.stringify(updatedState)).not.toContain('gsk_');
+
+    mod.destroyWebLearning();
   });
 });

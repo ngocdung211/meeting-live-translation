@@ -7,7 +7,7 @@ import type {
   DictionarySynonymGroup
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
-import { speakChineseText } from '../shared/speech';
+import { speakWithNotice } from '../shared/speech';
 import type { ExtensionSettings } from '../shared/types';
 
 export interface DictionaryDetailsViewData {
@@ -75,25 +75,12 @@ export function speakChineseWord(
   settings: ExtensionSettings,
   noticeEl: HTMLElement | null
 ): boolean {
-  const showNotice = (msg: string) => {
+  return speakWithNotice(text, settings, (msg) => {
     if (!noticeEl) return;
-    noticeEl.textContent = msg;
-    noticeEl.classList.remove('hidden');
-  };
-  const clearNotice = () => {
-    if (!noticeEl) return;
-    noticeEl.textContent = '';
-    noticeEl.classList.add('hidden');
-  };
-
-  clearNotice();
-  const result = speakChineseText(text, settings, {
-    onErrorWarning: showNotice
-  });
-  if (result.warning) {
-    showNotice(result.warning);
-  }
-  return result.ok;
+    const clean = msg.trim();
+    noticeEl.textContent = clean;
+    noticeEl.classList.toggle('hidden', !clean);
+  }).ok;
 }
 
 function renderReadingBlock(

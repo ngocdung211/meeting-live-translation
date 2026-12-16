@@ -9,7 +9,7 @@ import {
   validatePageTranslationText,
   type PageTranslationResult
 } from '../shared/page-translation';
-import type { ExtensionSettings, PageTranslationMode } from '../shared/types';
+import type { PageTranslationMode, WebLearningPublicSettings } from '../shared/types';
 
 export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card {
@@ -214,7 +214,7 @@ export class TranslationCard {
 
   constructor(
     mount: HTMLElement | ShadowRoot,
-    private readonly getSettings: () => ExtensionSettings,
+    private readonly getSettings: () => WebLearningPublicSettings,
     private readonly hooks: TranslationCardHooks
   ) {
     this.doc = mount.ownerDocument;

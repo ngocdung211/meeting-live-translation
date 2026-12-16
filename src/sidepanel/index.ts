@@ -19,6 +19,7 @@ import {
   setPendingDictionaryDetails,
   setPendingPageTranslation,
   setSiteBlacklist,
+  setSiteReadingMode,
   setTranslationMode
 } from '../shared/storage';
 import {
@@ -174,7 +175,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportJson: 'Xuất JSON',
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
-    lblVocabCaptureUrl: 'Lưu URL trang nguồn khi đánh dấu (tắt mặc định)',
+    lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
     tabSettings: 'Cài đặt',
     tabTranscript: 'Phụ đề',
     tabExport: 'NotebookLM',
@@ -296,6 +297,11 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblWebHoverLookup: 'Tra từ khi giữ Alt/Option + di chuột',
     lblWebSelectionLookup: 'Hiện nút tra từ / dịch khi bôi đen văn bản',
     secSiteBlacklist: 'DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)',
+    secSiteReadingModes: 'CHẾ ĐỘ ĐỌC MẶC ĐỊNH THEO TRANG',
+    btnResetAllReadingModes: 'Đặt lại tất cả',
+    btnResetSiteReadingMode: 'Đặt lại',
+    siteReadingModesEmpty:
+      'Chưa có chế độ đọc mặc định cho trang web nào. Chọn Pinyin hoặc Hán Việt ở thanh trang web phía trên để lưu.',
     lblBlacklistHost: 'Tên miền cần chặn',
     blacklistPlaceholder: 'Nhập tên miền hoặc URL (vd: example.com)',
     btnAddBlacklist: 'Chặn',
@@ -361,7 +367,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportJson: 'Export JSON',
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
-    lblVocabCaptureUrl: 'Save source page URL when bookmarking (off by default)',
+    lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
     tabSettings: 'Settings',
     tabTranscript: 'Captions',
     tabExport: 'NotebookLM',
@@ -483,6 +489,11 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblWebHoverLookup: 'Hover Lookup (hold Alt/Option + hover)',
     lblWebSelectionLookup: 'Selection Lookup trigger on text selection',
     secSiteBlacklist: 'SITE BLACKLIST',
+    secSiteReadingModes: 'PER-SITE READING MODE DEFAULTS',
+    btnResetAllReadingModes: 'Reset all',
+    btnResetSiteReadingMode: 'Reset',
+    siteReadingModesEmpty:
+      'No saved per-site Reading Mode defaults yet. Choose Pinyin or Hán Việt in the Current Site bar above to save one.',
     lblBlacklistHost: 'Hostname to blacklist',
     blacklistPlaceholder: 'Enter hostname or URL (e.g. example.com)',
     btnAddBlacklist: 'Block',
@@ -798,20 +809,32 @@ function setupCurrentSiteBar(): void {
       if (!activeSiteState.supported || !activeSiteState.hostname || activeSiteState.blacklisted) {
         return;
       }
+      const activeHost = activeSiteState.hostname;
       const mode = (btn.dataset.readingMode as ReadingMode) || 'off';
       const res = await chrome.runtime
         .sendMessage({
           type: 'SET_SITE_READING_MODE',
-          hostname: activeSiteState.hostname,
+          hostname: activeHost,
           mode
         })
         .catch(() => null);
       if (res?.ok) {
+        const nextMode: ReadingMode = res.readingMode ?? mode;
         activeSiteState = {
           ...activeSiteState,
-          readingMode: res.readingMode ?? mode,
+          readingMode: nextMode,
           blacklisted: Boolean(res.blacklisted)
         };
+        if (settings) {
+          const nextModes = { ...(settings.siteReadingModes || {}) };
+          if (nextMode === 'off') {
+            delete nextModes[activeHost];
+          } else {
+            nextModes[activeHost] = nextMode;
+          }
+          settings = { ...settings, siteReadingModes: nextModes };
+          renderSiteReadingModes(settings);
+        }
         renderCurrentSiteBar();
       }
     });
@@ -1331,6 +1354,13 @@ async function initSidePanel(): Promise<void> {
         .catch(() => sendResponse(undefined));
       return true;
     }
+    if (
+      (msg.type === 'SIDEPANEL_CANCEL_PAGE_TRANSLATION' || msg.type === 'CANCEL_PAGE_TRANSLATION') &&
+      translateController
+    ) {
+      translateController.cancelBackgroundLocalTranslate(msg.requestId);
+      return false;
+    }
     if (msg.type === 'SIDEPANEL_CHECK_TRANSLATOR' && translateController) {
       translateController
         .handleBackgroundLocalCheck(msg.sourceLanguage, msg.targetLanguage)
@@ -1464,6 +1494,7 @@ function applyUiLocale(locale: UiLocale): void {
   renderCurrentSiteBar();
   if (settings) {
     populateSpeechVoiceOptions(settings);
+    renderSiteReadingModes(settings);
     renderSiteBlacklist(settings);
   }
 }
@@ -2610,11 +2641,11 @@ function setupSettingsActions(): void {
     if (blacklistInp) blacklistInp.value = '';
     const next = await setSiteBlacklist(host, true);
     settings = next;
-    if (activeSiteState.supported && activeSiteState.hostname === host) {
+    if (activeSiteState.supported && activeSiteState.hostname) {
       activeSiteState = {
         ...activeSiteState,
-        blacklisted: true,
-        readingMode: 'off'
+        blacklisted: isHostBlacklisted(next, activeSiteState.hostname),
+        readingMode: getReadingModeForHost(next, activeSiteState.hostname)
       };
       renderCurrentSiteBar();
     }
@@ -2630,6 +2661,117 @@ function setupSettingsActions(): void {
       addBlacklistHost().catch(() => {});
     }
   });
+
+  document.getElementById('btn-reset-all-reading-modes')?.addEventListener('click', () => {
+    saveSettings({ siteReadingModes: {} })
+      .then((next) => {
+        settings = next;
+        if (activeSiteState.supported && activeSiteState.hostname) {
+          activeSiteState = {
+            ...activeSiteState,
+            readingMode: getReadingModeForHost(next, activeSiteState.hostname)
+          };
+          renderCurrentSiteBar();
+        }
+        renderSiteReadingModes(next);
+      })
+      .catch(() => {});
+  });
+}
+
+function renderSiteReadingModes(s: ExtensionSettings): void {
+  const listEl = document.getElementById('site-reading-modes-list');
+  const resetAllBtn = document.getElementById('btn-reset-all-reading-modes') as HTMLButtonElement | null;
+  if (!listEl) return;
+
+  const normalizedMap = new Map<string, Exclude<ReadingMode, 'off'>>();
+  for (const [rawHost, mode] of Object.entries(s.siteReadingModes || {})) {
+    const host = normalizeSiteHostname(rawHost);
+    if (!host || (mode !== 'pinyin' && mode !== 'han_viet')) continue;
+    normalizedMap.set(host, mode);
+  }
+  const entries = Array.from(normalizedMap.entries()).sort(([a], [b]) => a.localeCompare(b));
+  resetAllBtn?.classList.toggle('hidden', entries.length === 0);
+  listEl.innerHTML = '';
+
+  if (entries.length === 0) {
+    const emptyEl = document.createElement('div');
+    emptyEl.className = 'site-reading-empty';
+    emptyEl.textContent = t('siteReadingModesEmpty');
+    listEl.appendChild(emptyEl);
+    return;
+  }
+
+  const isEn = s.uiLocale === 'en';
+  for (const [host, mode] of entries) {
+    const row = document.createElement('div');
+    row.className = 'site-reading-item';
+
+    const hostSpan = document.createElement('span');
+    hostSpan.className = 'site-reading-host';
+    hostSpan.textContent = host;
+
+    const controls = document.createElement('div');
+    controls.className = 'site-reading-controls';
+
+    const modeSelect = document.createElement('select');
+    modeSelect.className = 'mini-select site-reading-select';
+    modeSelect.dataset.host = host;
+    modeSelect.setAttribute(
+      'aria-label',
+      isEn ? `Reading Mode for ${host}` : `Chế độ đọc cho ${host}`
+    );
+
+    const optPinyin = document.createElement('option');
+    optPinyin.value = 'pinyin';
+    optPinyin.textContent = 'Pinyin';
+
+    const optHanViet = document.createElement('option');
+    optHanViet.value = 'han_viet';
+    optHanViet.textContent = t('readingHanViet');
+
+    modeSelect.append(optPinyin, optHanViet);
+    modeSelect.value = mode;
+    modeSelect.addEventListener('change', async () => {
+      const nextMode: ReadingMode = modeSelect.value === 'han_viet' ? 'han_viet' : 'pinyin';
+      const next = await setSiteReadingMode(host, nextMode);
+      settings = next;
+      if (activeSiteState.supported && activeSiteState.hostname === host) {
+        activeSiteState = {
+          ...activeSiteState,
+          readingMode: getReadingModeForHost(next, host)
+        };
+        renderCurrentSiteBar();
+      }
+      renderSiteReadingModes(next);
+    });
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn btn-xs site-reading-reset-btn';
+    resetBtn.dataset.host = host;
+    resetBtn.textContent = t('btnResetSiteReadingMode');
+    resetBtn.setAttribute(
+      'aria-label',
+      isEn ? `Reset Reading Mode for ${host}` : `Đặt lại chế độ đọc cho ${host}`
+    );
+    resetBtn.addEventListener('click', async () => {
+      const next = await setSiteReadingMode(host, 'off');
+      settings = next;
+      if (activeSiteState.supported && activeSiteState.hostname === host) {
+        activeSiteState = {
+          ...activeSiteState,
+          readingMode: getReadingModeForHost(next, host)
+        };
+        renderCurrentSiteBar();
+      }
+      renderSiteReadingModes(next);
+    });
+
+    controls.append(modeSelect, resetBtn);
+    row.append(hostSpan, controls);
+    listEl.appendChild(row);
+  }
 }
 
 function renderSiteBlacklist(s: ExtensionSettings): void {
@@ -2668,11 +2810,11 @@ function renderSiteBlacklist(s: ExtensionSettings): void {
     removeBtn.addEventListener('click', async () => {
       const next = await setSiteBlacklist(host, false);
       settings = next;
-      if (activeSiteState.supported && activeSiteState.hostname === host) {
+      if (activeSiteState.supported && activeSiteState.hostname) {
         activeSiteState = {
           ...activeSiteState,
-          blacklisted: false,
-          readingMode: getReadingModeForHost(next, host)
+          blacklisted: isHostBlacklisted(next, activeSiteState.hostname),
+          readingMode: getReadingModeForHost(next, activeSiteState.hostname)
         };
         renderCurrentSiteBar();
       }
@@ -2881,6 +3023,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
     'chk-settings-vocab-capture-url'
   ) as HTMLInputElement | null;
   if (settingsUrlChk) settingsUrlChk.checked = Boolean(s.vocabCaptureSourceUrl);
+  renderSiteReadingModes(s);
   renderSiteBlacklist(s);
 
   const speechLangSel = document.getElementById('sel-speech-lang') as HTMLSelectElement | null;

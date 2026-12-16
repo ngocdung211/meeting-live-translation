@@ -12,7 +12,7 @@ export interface SpeechOptions {
   onErrorWarning?: (message: string) => void;
 }
 
-type SpeechSettings = Pick<
+export type SpeechSettings = Pick<
   ExtensionSettings,
   'speechLang' | 'speechVoiceURI' | 'speechRate' | 'uiLocale'
 >;
@@ -145,4 +145,19 @@ export function speakChineseText(
     ...(selectedVoice ? { usedVoiceName: selectedVoice.name } : {}),
     ...(warning ? { warning } : {})
   };
+}
+
+export function speakWithNotice(
+  text: string,
+  settings: SpeechSettings,
+  onNotice: (message: string) => void
+): SpeechPlaybackResult {
+  onNotice('');
+  const result = speakChineseText(text, settings, {
+    onErrorWarning: (warning) => onNotice(warning)
+  });
+  if (result.warning) {
+    onNotice(result.warning);
+  }
+  return result;
 }

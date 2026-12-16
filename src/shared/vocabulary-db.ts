@@ -1,3 +1,4 @@
+import { requestToPromise, waitTransaction } from './idb';
 import type { SaveVocabularyInput, VocabularyItem } from './types';
 import {
   buildVocabularyDedupKey,
@@ -72,13 +73,6 @@ function openVocabularyDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB request failed'));
-  });
-}
-
 async function withVocabularyStore<T>(
   mode: IDBTransactionMode,
   fn: (store: IDBObjectStore, tx: IDBTransaction) => Promise<T>
@@ -94,11 +88,7 @@ async function withVocabularyStore<T>(
     tx = db.transaction(VOCABULARY_STORE_NAME, mode);
   }
 
-  const completion = new Promise<void>((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB transaction failed'));
-    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
-  });
+  const completion = waitTransaction(tx);
 
   const store = tx.objectStore(VOCABULARY_STORE_NAME);
   try {

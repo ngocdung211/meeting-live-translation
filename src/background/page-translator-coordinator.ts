@@ -20,6 +20,7 @@ import type {
   RuntimeMessage
 } from '../shared/types';
 import { translatePageTextViaGemini } from './gemini';
+import { openSidePanelWithPending } from './side-panel';
 
 const OFFSCREEN_DOCUMENT_PATH = 'offscreen.html';
 const MAX_CANCELLED_HISTORY = 100;
@@ -91,6 +92,15 @@ export function cancelPageTranslationRequest(requestId: string): void {
       if (hasOffscreen) {
         chrome.runtime
           .sendMessage({ type: 'OFFSCREEN_CANCEL_PAGE_TRANSLATION', requestId })
+          .catch(() => {});
+      }
+    })
+    .catch(() => {});
+  hasExtensionContext('SIDE_PANEL')
+    .then((hasSidePanel) => {
+      if (hasSidePanel) {
+        chrome.runtime
+          .sendMessage({ type: 'SIDEPANEL_CANCEL_PAGE_TRANSLATION', requestId })
           .catch(() => {});
       }
     })
@@ -370,15 +380,6 @@ export async function openTranslateInSidePanel(
   message: Extract<RuntimeMessage, { type: 'OPEN_TRANSLATE_IN_SIDEPANEL' }>,
   senderTabId?: number
 ): Promise<void> {
-  const openPanelPromise = senderTabId
-    ? chrome.sidePanel.open({ tabId: senderTabId }).catch(() => {})
-    : chrome.tabs
-        .query({ active: true, currentWindow: true })
-        .then(([activeTab]) =>
-          activeTab?.id ? chrome.sidePanel.open({ tabId: activeTab.id }).catch(() => {}) : undefined
-        )
-        .catch(() => {});
-
   const payload: PendingPageTranslation = {
     text: (message.text || '').trim(),
     ...(message.sourceLanguage ? { sourceLanguage: message.sourceLanguage } : {}),
@@ -387,11 +388,12 @@ export async function openTranslateInSidePanel(
     createdAt: Date.now()
   };
 
-  await setPendingPageTranslation(payload);
-  await openPanelPromise;
-  await chrome.runtime
-    .sendMessage({ type: 'PAGE_TRANSLATION_REQUESTED', payload })
-    .catch(() => {});
+  await openSidePanelWithPending({
+    senderTabId,
+    payload,
+    persistPending: setPendingPageTranslation,
+    message: { type: 'PAGE_TRANSLATION_REQUESTED', payload }
+  });
 }
 
 export async function getPageTranslationCacheStats(): Promise<{ ok: true; count: number }> {

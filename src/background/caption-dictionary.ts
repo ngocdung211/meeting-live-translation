@@ -1,13 +1,51 @@
 import { convert } from 'pinyin-pro';
 import { formatShortGloss, glossItemKey } from '../shared/inline-gloss';
-import type { DictionaryEntry, DictionaryReading, DictionarySense } from '../shared/dictionary-types';
+import type {
+  CharacterEntry,
+  CharacterRadical,
+  DictionaryEntry,
+  DictionaryReading,
+  DictionaryReadingSource,
+  DictionarySense,
+  DictionarySpanMatch,
+  HanVietCharPart,
+  HanVietReading
+} from '../shared/dictionary-types';
+
+type ReadingTuple = [
+  pinyin: string,
+  definitions: string[],
+  cvdict?: string[]
+];
 
 type DataRow = [
   traditional: string,
   simplified: string,
-  readings: Array<[pinyin: string, definitions: string[]]>,
+  readings: ReadingTuple[],
   vietnamese?: Array<[meaning: string, pos: string | null]>
 ];
+
+type RawCharacterTuple = [
+  mandarin: string,
+  vietnamese: string,
+  rsUnicode: string,
+  totalStrokes: string,
+  definition: string,
+  traditionalVariants?: string,
+  simplifiedVariants?: string
+];
+
+interface DictionaryBundlePayload {
+  v?: number;
+  entries: DataRow[];
+  characters?: Record<string, RawCharacterTuple>;
+}
+
+interface LoadedDictionary {
+  index: Map<string, DataRow[]>;
+  characters: Map<string, RawCharacterTuple>;
+  maxWordLength: number;
+}
 
 const editorial: Record<string, Record<string, DictionarySense[]>> = {
   行: {
@@ -48,9 +86,9 @@ const editorial: Record<string, Record<string, DictionarySense[]>> = {
   }
 };
 
-let dictionary: Promise<Map<string, DataRow[]>> | undefined;
+let dictionary: Promise<LoadedDictionary> | undefined;
 
-function getDictionary(): Promise<Map<string, DataRow[]>> {
+function getDictionary(): Promise<LoadedDictionary> {
   dictionary ??= loadDictionary().catch((error) => {
     dictionary = undefined;
     throw error;
@@ -58,7 +96,7 @@ function getDictionary(): Promise<Map<string, DataRow[]>> {
   return dictionary;
 }
 
-async function loadDictionary(): Promise<Map<string, DataRow[]>> {
+async function loadDictionary(): Promise<LoadedDictionary> {
   const dictionaryUrl =
     typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function'
       ? chrome.runtime.getURL('dictionary/entries.json.gz')
@@ -66,80 +104,476 @@ async function loadDictionary(): Promise<Map<string, DataRow[]>> {
   const response = await fetch(dictionaryUrl);
   if (!response.ok || !response.body) throw new Error('Local dictionary unavailable');
   const decoded = response.body.pipeThrough(new DecompressionStream('gzip'));
-  const rows: DataRow[] = await new Response(decoded).json();
+  const payload: DataRow[] | DictionaryBundlePayload = await new Response(decoded).json();
+  const rows = Array.isArray(payload) ? payload : payload.entries;
+  const rawChars = Array.isArray(payload) ? {} : (payload.characters ?? {});
+
   const index = new Map<string, DataRow[]>();
+  let maxWordLength = 1;
   for (const row of rows) {
     const [traditional, simplified] = row;
     for (const spelling of traditional === simplified ? [traditional] : [traditional, simplified]) {
+      const len = Array.from(spelling).length;
+      if (len > maxWordLength) maxWordLength = len;
       const existing = index.get(spelling);
       if (existing) existing.push(row);
       else index.set(spelling, [row]);
     }
   }
-  return index;
+  const characters = new Map<string, RawCharacterTuple>(Object.entries(rawChars));
+  return { index, characters, maxWordLength };
 }
 
-function toReading(row: DataRow, rawPinyin: string, definitions: string[]): DictionaryReading {
+function normalizeSenseKey(meaning: string): string {
+  return meaning.normalize('NFC').trim().toLowerCase();
+}
+
+function appendDistinctSenses(target: DictionarySense[], incoming: DictionarySense[]): DictionarySense[] {
+  const seen = new Set(target.map((s) => normalizeSenseKey(s.meaning)));
+  const merged = [...target];
+  for (const sense of incoming) {
+    const key = normalizeSenseKey(sense.meaning);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(sense);
+  }
+  return merged;
+}
+
+function filterClassifierDefinitions(definitions: string[]): string[] {
+  const nonClassifiers = definitions.filter(
+    (definition) => !definition.startsWith('CL:') && !definition.startsWith('LT:')
+  );
+  return nonClassifiers.length ? nonClassifiers : definitions;
+}
+
+function toReading(
+  row: DataRow,
+  rawPinyin: string,
+  definitions: string[],
+  cvdictDefs: string[] = []
+): DictionaryReading {
   const normalized = rawPinyin.toLowerCase().replace(/[^a-z0-9ü]+/g, '');
   const edited = Object.entries(editorial[row[0]] ?? {}).find(([key]) =>
     key.replaceAll(' ', '') === normalized
   )?.[1];
   const pinyin = convert(rawPinyin.replaceAll('u:', 'v'), { format: 'numToSymbol' })
-    .replace(/(?<=[a-zü])5(?![\p{L}\p{N}])/gu, '');
-  if (edited) return { pinyin, source: 'editorial', senses: edited, english: definitions };
-  if (row[3]?.length) {
+    .replace(/(?<=[a-zü])5(?![\p{L}\p{N}])/gu, '')
+    .normalize('NFC');
+  const cvdictSenses: DictionarySense[] = filterClassifierDefinitions(cvdictDefs).map((meaning) => ({
+    meaning: meaning.normalize('NFC'),
+    source: 'cvdict'
+  }));
+  const wiktionarySenses: DictionarySense[] = (row[3] ?? []).map(([meaning, pos]) => ({
+    meaning: meaning.normalize('NFC'),
+    pos: pos ?? undefined,
+    source: 'wiktionary'
+  }));
+  const english = definitions.length ? definitions.map((d) => d.normalize('NFC')) : undefined;
+
+  if (edited) {
+    return {
+      pinyin,
+      source: 'editorial',
+      senses: edited.map((s) => ({ ...s, source: 'editorial' as const })),
+      ...(english ? { english } : {})
+    };
+  }
+  if (wiktionarySenses.length) {
     return {
       pinyin,
       source: 'wiktionary',
-      senses: row[3].map(([meaning, pos]) => ({ meaning, pos: pos ?? undefined })),
-      english: definitions
+      senses: appendDistinctSenses(wiktionarySenses, cvdictSenses),
+      ...(english ? { english } : {})
     };
   }
-  const senses = definitions.filter((definition) => !definition.startsWith('CL:'));
-  return { pinyin, source: 'cedict', senses: (senses.length ? senses : definitions).map((meaning) => ({ meaning })) };
+  if (cvdictSenses.length) {
+    return {
+      pinyin,
+      source: 'cvdict',
+      senses: cvdictSenses,
+      ...(english ? { english } : {})
+    };
+  }
+  const senses = filterClassifierDefinitions(definitions).map((meaning) => ({
+    meaning: meaning.normalize('NFC')
+  }));
+  return { pinyin, source: 'cedict', senses };
+}
+
+const HAN_CHAR_RE = /\p{Script=Han}/u;
+
+// Standard 214 Kangxi radical CJK Unified Ideographs (1-indexed via `number - 1`).
+const KANGXI_RADICAL_GLYPHS = Array.from(
+  '一丨丶丿乙亅二亠人儿入八冂冖冫几凵刀力勹匕匚匸十卜卩厂厶又口囗土士夂夊夕大女子宀寸小尢尸屮山巛工己巾干幺广廴廾弋弓彐彡彳心戈戶手支攴文斗斤方无日曰月木欠止歹殳毋比毛氏气水火爪父爻爿片牙牛犬玄玉瓜瓦甘生用田疋疒癶白皮皿目矛矢石示禸禾穴立竹米糸缶网羊羽老而耒耳聿肉臣自至臼舌舛舟艮色艸虍虫血行衣襾見角言谷豆豕豸貝赤走足身車辛辰辵邑酉釆里金長門阜隶隹雨青非面革韋韭音頁風飛食首香馬骨高髟鬥鬯鬲鬼魚鳥鹵鹿麥麻黃黍黑黹黽鼎鼓鼠鼻齊齒龍龜龠'
+);
+
+const CURATED_HAN_VIET: Record<string, string> = {
+  銀行: 'ngân hàng',
+  行為: 'hành vi',
+  行動: 'hành động',
+  學習: 'học tập',
+  中文: 'Trung văn',
+  工作: 'công tác',
+  工作人員: 'công tác nhân viên'
+};
+
+function parseRadical(rsUnicode: string): CharacterRadical | null {
+  const first = rsUnicode.trim().split(/\s+/)[0];
+  if (!first) return null;
+  const match = /^(\d+)('?)\.(\d+)$/.exec(first);
+  if (!match) return null;
+  const number = Number(match[1]);
+  const residualStrokes = Number(match[3]);
+  if (!Number.isFinite(number) || number < 1 || number > KANGXI_RADICAL_GLYPHS.length) return null;
+  return {
+    number,
+    glyph: KANGXI_RADICAL_GLYPHS[number - 1],
+    simplified: match[2] === "'",
+    residualStrokes
+  };
+}
+
+function parseStrokeCount(totalStrokes: string): number | null {
+  const first = totalStrokes.trim().split(/\s+/)[0];
+  if (!first) return null;
+  const parsed = Number(first);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function splitSpaceTokens(raw: string): string[] {
+  const trimmed = raw.normalize('NFC').trim();
+  if (!trimmed) return [];
+  return [...new Set(trimmed.split(/\s+/).filter(Boolean))];
+}
+
+function splitSemicolonMeanings(raw: string): string[] {
+  const trimmed = raw.normalize('NFC').trim();
+  if (!trimmed) return [];
+  return [...new Set(trimmed.split(/\s*;\s*/).map((part) => part.trim()).filter(Boolean))];
+}
+
+function buildCharacterEntry(char: string, loaded: LoadedDictionary): CharacterEntry | undefined {
+  const normalized = char.normalize('NFC');
+  if (Array.from(normalized).length !== 1 || !HAN_CHAR_RE.test(normalized)) return undefined;
+
+  const raw = loaded.characters.get(normalized);
+  const singleRows = loaded.index.get(normalized);
+  if (!raw && !singleRows?.length) return undefined;
+
+  const readings = splitSpaceTokens(raw?.[0] ?? '');
+  let hanViet = splitSpaceTokens(raw?.[1] ?? '');
+  let hanVietSource: CharacterEntry['hanVietSource'] = hanViet.length ? 'unihan' : 'unknown';
+
+  const tradVariants = raw?.[5] ? Array.from(raw[5]) : [];
+  const simpVariants = raw?.[6] ? Array.from(raw[6]) : [];
+
+  if (hanViet.length === 0 && tradVariants.length > 0) {
+    const inherited: string[] = [];
+    for (const variant of tradVariants) {
+      const variantHv = splitSpaceTokens(loaded.characters.get(variant)?.[1] ?? '');
+      for (const hv of variantHv) {
+        if (!inherited.includes(hv)) inherited.push(hv);
+      }
+    }
+    if (inherited.length > 0) {
+      hanViet = inherited;
+      hanVietSource = 'unihan-variant';
+    }
+  }
+
+  const radical = parseRadical(raw?.[2] ?? '');
+  const strokeCount = parseStrokeCount(raw?.[3] ?? '');
+  const english = splitSemicolonMeanings(raw?.[4] ?? '');
+  const meanings: string[] = [];
+
+  if (singleRows?.length) {
+    for (const row of [...singleRows].sort((a, b) => rowRank(a, normalized) - rowRank(b, normalized))) {
+      for (const [rawPinyin, definitions, cvdictDefs] of row[2]) {
+        const reading = toReading(row, rawPinyin, definitions, cvdictDefs);
+        if (!readings.includes(reading.pinyin)) readings.push(reading.pinyin);
+        if (reading.source !== 'cedict') {
+          for (const sense of reading.senses) {
+            if (!meanings.includes(sense.meaning)) meanings.push(sense.meaning);
+          }
+          for (const enDef of reading.english ?? []) {
+            if (!english.includes(enDef)) english.push(enDef);
+          }
+        } else {
+          for (const sense of reading.senses) {
+            if (!english.includes(sense.meaning)) english.push(sense.meaning);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    character: normalized,
+    readings,
+    hanViet,
+    hanVietSource,
+    radical,
+    strokeCount,
+    meanings,
+    english,
+    ...(tradVariants.length ? { traditionalVariants: tradVariants } : {}),
+    ...(simpVariants.length ? { simplifiedVariants: simpVariants } : {}),
+    knownFields: {
+      readings: readings.length > 0,
+      hanViet: hanViet.length > 0,
+      radical: radical !== null,
+      strokeCount: strokeCount !== null,
+      meanings: meanings.length > 0,
+      english: english.length > 0
+    }
+  };
+}
+
+function buildCharactersForText(text: string, loaded: LoadedDictionary): CharacterEntry[] {
+  const entries: CharacterEntry[] = [];
+  const seen = new Set<string>();
+  for (const ch of Array.from(text.normalize('NFC'))) {
+    if (!HAN_CHAR_RE.test(ch) || seen.has(ch)) continue;
+    seen.add(ch);
+    const charEntry = buildCharacterEntry(ch, loaded);
+    if (charEntry) entries.push(charEntry);
+  }
+  return entries;
+}
+
+function buildWordHanViet(
+  matched: string,
+  traditional: string,
+  loaded: LoadedDictionary,
+  charEntries: CharacterEntry[]
+): HanVietReading | undefined {
+  const byChar = new Map(charEntries.map((entry) => [entry.character, entry]));
+  const hanChars = Array.from(matched.normalize('NFC')).filter((ch) => HAN_CHAR_RE.test(ch));
+  if (hanChars.length === 0) return undefined;
+
+  const perChar: HanVietCharPart[] = hanChars.map((ch) => {
+    const entry = byChar.get(ch) ?? buildCharacterEntry(ch, loaded);
+    const readings = entry?.hanViet ?? [];
+    return {
+      character: ch,
+      readings,
+      selected: readings[0] ?? null
+    };
+  });
+
+  const curated = CURATED_HAN_VIET[traditional];
+  if (curated) {
+    return {
+      reading: curated,
+      source: 'curated',
+      label: 'Hán Việt',
+      isTranslation: false,
+      complete: true,
+      perChar
+    };
+  }
+
+  if (perChar.every((part) => part.selected === null)) {
+    return undefined;
+  }
+
+  const complete = perChar.every((part) => part.selected !== null);
+  return {
+    reading: perChar.map((part) => part.selected ?? '?').join(' '),
+    source: 'character-derived',
+    label: 'Hán Việt (ghép theo chữ)',
+    isTranslation: false,
+    complete,
+    perChar
+  };
+}
+
+export async function lookupCharacterEntry(char: string): Promise<CharacterEntry | undefined> {
+  const loaded = await getDictionary();
+  return buildCharacterEntry(char, loaded);
+}
+
+export async function lookupCharactersInText(text: string): Promise<CharacterEntry[]> {
+  const loaded = await getDictionary();
+  return buildCharactersForText(text, loaded);
+}
+
+function buildEntryFromRows(
+  matched: string,
+  rows: DataRow[],
+  loaded: LoadedDictionary,
+  alternatives: string[] = []
+): DictionaryEntry {
+  const sorted = [...rows].sort((a, b) => rowRank(a, matched) - rowRank(b, matched));
+  const readings = new Map<string, DictionaryReading>();
+  for (const row of sorted) {
+    for (const [pinyin, definitions, cvdictDefs] of row[2]) {
+      const reading = toReading(row, pinyin, definitions, cvdictDefs);
+      const existing = readings.get(reading.pinyin);
+      readings.set(reading.pinyin, existing ? mergeReadings(existing, reading) : reading);
+    }
+  }
+  const [traditional, simplified] = sorted[0];
+  const characters = buildCharactersForText(matched, loaded);
+  const hanViet = buildWordHanViet(matched, traditional, loaded, characters);
+  return {
+    word: matched,
+    traditional,
+    simplified,
+    readings: [...readings.values()],
+    ...(hanViet ? { hanViet } : {}),
+    ...(characters.length ? { characters } : {}),
+    ...(alternatives.length ? { alternatives } : {})
+  };
 }
 
 export async function lookupCaptionDictionary(
   word: string,
   candidates: string[] = []
 ): Promise<DictionaryEntry | undefined> {
-  const index = await getDictionary();
-  const matched = [...candidates, word].find((candidate) => index.has(candidate));
-  if (!matched) return;
-  const rows = [...index.get(matched)!].sort((a, b) => rowRank(a, matched) - rowRank(b, matched));
-  const readings = new Map<string, DictionaryReading>();
-  for (const row of rows) {
-    for (const [pinyin, definitions] of row[2]) {
-      const reading = toReading(row, pinyin, definitions);
-      const existing = readings.get(reading.pinyin);
-      readings.set(reading.pinyin, existing ? mergeReadings(existing, reading) : reading);
+  const loaded = await getDictionary();
+  const { index } = loaded;
+  const normalizedWord = word.normalize('NFC');
+  if (!normalizedWord) return;
+
+  const seen = new Set<string>();
+  const orderedInputs: Array<{ text: string; len: number; isAnchor: boolean; order: number }> = [];
+  const rawList = [...candidates.map((c) => c.normalize('NFC')), normalizedWord];
+  for (let i = 0; i < rawList.length; i++) {
+    const text = rawList[i];
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    orderedInputs.push({
+      text,
+      len: Array.from(text).length,
+      isAnchor: text === normalizedWord,
+      order: i
+    });
+  }
+
+  orderedInputs.sort((a, b) => {
+    if (b.len !== a.len) return b.len - a.len;
+    if (a.isAnchor !== b.isAnchor) return a.isAnchor ? -1 : 1;
+    return a.order - b.order;
+  });
+
+  const hits = orderedInputs.filter((item) => index.has(item.text)).map((item) => item.text);
+  if (!hits.length) return;
+  const [matched, ...alternatives] = hits;
+  return buildEntryFromRows(matched, index.get(matched)!, loaded, alternatives);
+}
+
+/**
+ * Resolves the longest dictionary entry spanning the Hanzi character at `anchorOffset`
+ * within a Chinese or mixed-script sentence, preserving shorter alternatives and
+ * falling back to single-character lookup when no multi-character compound matches.
+ */
+export async function lookupDictionarySpan(
+  text: string,
+  anchorOffset: number
+): Promise<DictionarySpanMatch | undefined> {
+  const nfcText = text.normalize('NFC');
+  if (!nfcText || anchorOffset < 0 || anchorOffset >= nfcText.length) return;
+
+  const loaded = await getDictionary();
+  const { index, maxWordLength } = loaded;
+  const codepoints: Array<{ ch: string; utf16Start: number; utf16End: number }> = [];
+  let anchorCpIndex = -1;
+  for (let offset = 0; offset < nfcText.length; ) {
+    const cp = nfcText.codePointAt(offset)!;
+    const ch = String.fromCodePoint(cp);
+    const nextOffset = offset + ch.length;
+    if (anchorOffset >= offset && anchorOffset < nextOffset) {
+      anchorCpIndex = codepoints.length;
+    }
+    codepoints.push({ ch, utf16Start: offset, utf16End: nextOffset });
+    offset = nextOffset;
+  }
+
+  if (anchorCpIndex === -1 || !HAN_CHAR_RE.test(codepoints[anchorCpIndex].ch)) return;
+
+  let runStart = anchorCpIndex;
+  while (runStart > 0 && HAN_CHAR_RE.test(codepoints[runStart - 1].ch)) runStart--;
+  let runEnd = anchorCpIndex + 1;
+  while (runEnd < codepoints.length && HAN_CHAR_RE.test(codepoints[runEnd].ch)) runEnd++;
+
+  const maxSpan = Math.min(maxWordLength, runEnd - runStart);
+  const hits: Array<{ word: string; start: number; end: number }> = [];
+  const seen = new Set<string>();
+
+  for (let length = maxSpan; length >= 1; length--) {
+    for (let left = 0; left < length; left++) {
+      const startIdx = anchorCpIndex - left;
+      const endIdx = startIdx + length;
+      if (startIdx < runStart || endIdx > runEnd) continue;
+      const candidate = codepoints
+        .slice(startIdx, endIdx)
+        .map((c) => c.ch)
+        .join('');
+      if (!seen.has(candidate) && index.has(candidate)) {
+        seen.add(candidate);
+        hits.push({
+          word: candidate,
+          start: codepoints[startIdx].utf16Start,
+          end: codepoints[endIdx - 1].utf16End
+        });
+      }
     }
   }
-  const [traditional, simplified] = rows[0];
-  return { word: matched, traditional, simplified, readings: [...readings.values()] };
+
+  if (hits.length > 0) {
+    const primary = hits[0];
+    const alternatives = hits.slice(1).map((h) => h.word);
+    const entry = buildEntryFromRows(primary.word, index.get(primary.word)!, loaded, alternatives);
+    return {
+      entry,
+      matchedWord: primary.word,
+      start: primary.start,
+      end: primary.end,
+      alternatives,
+      characters: entry.characters ?? []
+    };
+  }
+
+  const anchor = codepoints[anchorCpIndex];
+  const charEntry = buildCharacterEntry(anchor.ch, loaded);
+  if (!charEntry) return;
+  return {
+    entry: undefined,
+    matchedWord: anchor.ch,
+    start: anchor.utf16Start,
+    end: anchor.utf16End,
+    alternatives: [],
+    characters: [charEntry]
+  };
 }
 
 function rowRank(row: DataRow, word: string): number {
   if (row[0] === word) return 0;
   const referenceOnly = row[2].every(([, definitions]) =>
+    definitions.length > 0 &&
     definitions.every((definition) => /^(?:old |archaic )?variant of /.test(definition))
   );
   return referenceOnly ? 2 : 1;
 }
 
 function mergeReadings(first: DictionaryReading, second: DictionaryReading): DictionaryReading {
-  const priority: Record<DictionaryReading['source'], number> = {
+  const priority: Record<DictionaryReadingSource, number> = {
     editorial: 0,
     wiktionary: 1,
-    machine: 2,
-    cedict: 3
+    cvdict: 2,
+    machine: 3,
+    cedict: 4
   };
   const preferred = priority[first.source] <= priority[second.source] ? first : second;
   const alternative = preferred === first ? second : first;
-  const known = new Set(preferred.senses.map(({ meaning }) => meaning));
-  const senses = alternative.source === preferred.source ?
-    [...preferred.senses, ...alternative.senses.filter(({ meaning }) => !known.has(meaning))] :
-    preferred.senses;
+  const senses =
+    preferred.source === 'cedict' && alternative.source === 'cedict'
+      ? appendDistinctSenses(preferred.senses, alternative.senses)
+      : preferred.source !== 'cedict' && alternative.source !== 'cedict'
+        ? appendDistinctSenses(preferred.senses, alternative.senses)
+        : preferred.senses;
   if (preferred.source === 'cedict') return { ...preferred, senses };
   const alternativeEnglish = alternative.source === 'cedict' ?
     alternative.senses.map(({ meaning }) => meaning) : alternative.english ?? [];
@@ -327,7 +761,7 @@ export async function lookupShortGlosses(
     if (
       lang.startsWith('vi') &&
       reading &&
-      (reading.source === 'editorial' || reading.source === 'wiktionary') &&
+      (reading.source === 'editorial' || reading.source === 'wiktionary' || reading.source === 'cvdict') &&
       reading.senses[0]?.meaning
     ) {
       const gloss = formatShortGloss(reading.senses[0].meaning);

@@ -1,6 +1,8 @@
 import {
   localizeDictionaryEntry,
   lookupCaptionDictionary,
+  lookupCharacterEntry,
+  lookupDictionarySpan,
   lookupShortGlosses,
   translateDictionarySenses
 } from './caption-dictionary';
@@ -478,6 +480,26 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         }
         const res = await lookupChineseWordMeaning(message.word, targetLang);
         sendResponse({ ok: true, ...res });
+        break;
+      }
+
+      case 'LOOKUP_SPAN': {
+        const match = await lookupDictionarySpan(message.text, message.anchorOffset).catch(() => undefined);
+        if (match) {
+          sendResponse({ ok: true, match });
+        } else {
+          sendResponse({ ok: false, error: 'Not found' });
+        }
+        break;
+      }
+
+      case 'LOOKUP_CHARACTER': {
+        const character = await lookupCharacterEntry(message.char).catch(() => undefined);
+        if (character) {
+          sendResponse({ ok: true, character });
+        } else {
+          sendResponse({ ok: false, error: 'Character unavailable' });
+        }
         break;
       }
 

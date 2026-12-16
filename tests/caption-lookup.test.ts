@@ -222,6 +222,27 @@ it('displays auto-translated Vietnamese meanings immediately while keeping Engli
   expect(ref?.textContent).toContain('telephone');
 });
 
+it('displays offline CVDICT Vietnamese meanings without machine translation and cites CVDICT source', async () => {
+  const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+  const panel = document.createElement('div');
+  const translate = vi.fn(async () => ['unused']);
+  renderDictionaryEntry(panel, {
+    word: '潛力',
+    traditional: '潛力',
+    simplified: '潜力',
+    readings: [{
+      pinyin: 'qián lì',
+      source: 'cvdict',
+      senses: [{ meaning: 'tiềm năng; năng lực tiềm ẩn' }],
+      english: ['potential; latent capacity']
+    }]
+  }, { before: '', after: '', pinyin: '' }, false, translate);
+
+  expect(panel.textContent).toContain('tiềm năng; năng lực tiềm ẩn');
+  expect(panel.querySelector('button.mbt-lookup-translate')).toBeNull();
+  expect(panel.querySelector('footer')?.textContent).toContain('CVDICT');
+});
+
 it('keeps the popup and clicked token intact when a live segment appends new words', async () => {
   const sendMessage = vi.fn(async () => ({ ok: true, meaning: 'chúng tôi', details: [] }));
   vi.stubGlobal('chrome', { runtime: { sendMessage } });

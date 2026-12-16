@@ -37,14 +37,14 @@ it('keeps independent readings and uses the single word for unknown phrases', as
 
 it('keeps the numbered English senses separate in the optional Vietnamese translation', async () => {
   const { translateDictionarySenses } = await import('../src/background/caption-dictionary');
-  const translate = vi.fn(async () => 'điện thoại\ncuộc gọi điện thoại\nsố điện thoại');
+  const translate = vi.fn(async () => 'tuyến phòng thủ thứ hai\nvị trí hỗ trợ\nhạng hai');
   vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
   vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
-  expect(await translateDictionarySenses('電話', 'diàn huà', translate))
-    .toEqual(['điện thoại', 'cuộc gọi điện thoại', 'số điện thoại']);
-  expect(translate).toHaveBeenCalledWith('telephone\nphone call\nphone number');
+  expect(await translateDictionarySenses('二線', 'èr xiàn', translate))
+    .toEqual(['tuyến phòng thủ thứ hai', 'vị trí hỗ trợ', 'hạng hai']);
+  expect(translate).toHaveBeenCalledWith('second line of defense\nsecondary or supporting position\n(attributive) second-tier');
   translate.mockResolvedValueOnce('chỉ một dòng');
-  await expect(translateDictionarySenses('電話', 'diàn huà', translate)).rejects.toThrow();
+  await expect(translateDictionarySenses('二線', 'èr xiàn', translate)).rejects.toThrow();
 });
 
 it('keeps simplified aliases, variants and language provenance separate', async () => {
@@ -58,9 +58,27 @@ it('keeps simplified aliases, variants and language provenance separate', async 
   expect(island?.readings[0].english).toContain('island');
   expect(island?.readings[0].senses.some(({ meaning }) => meaning === 'island')).toBe(false);
 
-  const spade = await lookupCaptionDictionary('铲');
-  expect(spade?.readings.every((reading) => reading.source === 'cedict')).toBe(true);
+  const secondLine = await lookupCaptionDictionary('二线');
+  expect(secondLine?.readings.every((reading) => reading.source === 'cedict')).toBe(true);
   expect((await lookupCaptionDictionary('什麼'))?.readings.map(({ pinyin }) => pinyin)).toContain('shén me');
+
+  // CVDICT entries resolve offline Vietnamese for both Traditional and Simplified without machine translation
+  const qianliTrad = await lookupCaptionDictionary('潛力');
+  const qianliSimp = await lookupCaptionDictionary('潜力');
+  expect(qianliTrad?.traditional).toBe('潛力');
+  expect(qianliTrad?.simplified).toBe('潜力');
+  expect(qianliTrad?.readings[0].source).toBe('cvdict');
+  expect(qianliTrad?.readings[0].senses.map((s) => s.meaning)).toEqual([
+    'tiềm năng; năng lực tiềm ẩn'
+  ]);
+  expect(qianliSimp?.readings[0].senses).toEqual(qianliTrad?.readings[0].senses);
+
+  const xingzou = await lookupCaptionDictionary('行走');
+  expect(xingzou?.readings[0]).toMatchObject({
+    pinyin: 'xíng zǒu',
+    source: 'cvdict',
+    senses: [{ meaning: 'đi bộ' }]
+  });
 });
 
 it('formats compact 1-3 word glosses within max character budget', async () => {
@@ -77,15 +95,10 @@ it('resolves offline Vietnamese short glosses, batches machine translation, and 
   vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
   vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
 
-  const translateBatch = vi.fn(async (words: string[]) => words.map((w) => (w === '呼吸' ? 'hô hấp' : w)));
+  const translateBatch = vi.fn(async (words: string[]) => words.map((w) => (w === '春風' ? 'gió xuân' : w)));
 
-  // 討論 has offline Vietnamese Wiktionary meaning -> 0 batch calls for it
-  const offlineOnly = await lookupShortGlosses([{ word: '討論', pinyin: 'tǎo lùn' }], 'vi', translateBatch);
-  expect(offlineOnly['討論|tǎo lùn']).toBe('Thảo luận');
-  expect(translateBatch).not.toHaveBeenCalled();
-
-  // 呼吸 only has English CC-CEDICT -> translated once via batch and then cached
-  const mixed = await lookupShortGlosses(
+  // 討論 (Wiktionary) and 呼吸 (CVDICT) have offline Vietnamese meanings -> 0 batch calls
+  const offlineOnly = await lookupShortGlosses(
     [
       { word: '討論', pinyin: 'tǎo lùn' },
       { word: '呼吸', pinyin: 'hū xī' }
@@ -93,21 +106,34 @@ it('resolves offline Vietnamese short glosses, batches machine translation, and 
     'vi',
     translateBatch
   );
+  expect(offlineOnly['討論|tǎo lùn']).toBe('Thảo luận');
+  expect(offlineOnly['呼吸|hū xī']).toBe('thở');
+  expect(translateBatch).not.toHaveBeenCalled();
+
+  // 春風 only has English CC-CEDICT -> translated once via batch and then cached
+  const mixed = await lookupShortGlosses(
+    [
+      { word: '討論', pinyin: 'tǎo lùn' },
+      { word: '春風', pinyin: 'chūn fēng' }
+    ],
+    'vi',
+    translateBatch
+  );
   expect(mixed['討論|tǎo lùn']).toBe('Thảo luận');
-  expect(mixed['呼吸|hū xī']).toBe('hô hấp');
+  expect(mixed['春風|chūn fēng']).toBe('gió xuân');
   expect(translateBatch).toHaveBeenCalledTimes(1);
-  expect(translateBatch).toHaveBeenCalledWith(['呼吸'], 'vi');
+  expect(translateBatch).toHaveBeenCalledWith(['春風'], 'vi');
 
   // Cached hit avoids another batch call
-  const cached = await lookupShortGlosses([{ word: '呼吸', pinyin: 'hū xī' }], 'vi', translateBatch);
-  expect(cached['呼吸|hū xī']).toBe('hô hấp');
+  const cached = await lookupShortGlosses([{ word: '春風', pinyin: 'chūn fēng' }], 'vi', translateBatch);
+  expect(cached['春風|chūn fēng']).toBe('gió xuân');
   expect(translateBatch).toHaveBeenCalledTimes(1);
 
   // If batch translation fails for an uncached CC-CEDICT word, gracefully falls back to English gloss
   clearShortGlossCache();
   const failingBatch = vi.fn(async () => { throw new Error('429'); });
-  const fallback = await lookupShortGlosses([{ word: '呼吸', pinyin: 'hū xī' }], 'vi', failingBatch);
-  expect(fallback['呼吸|hū xī']).toBe('breathe');
+  const fallback = await lookupShortGlosses([{ word: '春風', pinyin: 'chūn fēng' }], 'vi', failingBatch);
+  expect(fallback['春風|chūn fēng']).toBe('spring…');
 });
 
 it('auto-localizes CC-CEDICT dictionary entries to Vietnamese with caching and offline fallback', async () => {
@@ -120,50 +146,275 @@ it('auto-localizes CC-CEDICT dictionary entries to Vietnamese with caching and o
   vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
   vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
 
-  const phone = (await lookupCaptionDictionary('電話'))!;
-  const translate = vi.fn(async () => 'điện thoại\ncuộc gọi điện thoại\nsố điện thoại');
+  const secondLine = (await lookupCaptionDictionary('二線'))!;
+  const translate = vi.fn(async () => 'tuyến phòng thủ thứ hai\nvị trí hỗ trợ\nhạng hai');
 
-  const localized = await localizeDictionaryEntry(phone, 'vi', translate);
+  const localized = await localizeDictionaryEntry(secondLine, 'vi', translate);
   expect(translate).toHaveBeenCalledTimes(1);
-  expect(translate).toHaveBeenCalledWith('telephone\nphone call\nphone number', 'en');
+  expect(translate).toHaveBeenCalledWith(
+    'second line of defense\nsecondary or supporting position\n(attributive) second-tier',
+    'en'
+  );
   expect(localized.readings[0]).toMatchObject({
-    pinyin: 'diàn huà',
+    pinyin: 'èr xiàn',
     source: 'machine',
     senses: [
-      { meaning: 'điện thoại' },
-      { meaning: 'cuộc gọi điện thoại' },
-      { meaning: 'số điện thoại' }
+      { meaning: 'tuyến phòng thủ thứ hai' },
+      { meaning: 'vị trí hỗ trợ' },
+      { meaning: 'hạng hai' }
     ],
-    english: ['telephone', 'phone call', 'phone number']
+    english: ['second line of defense', 'secondary or supporting position', '(attributive) second-tier']
   });
   // Original entry was not mutated
-  expect(phone.readings[0].source).toBe('cedict');
+  expect(secondLine.readings[0].source).toBe('cedict');
 
   // Repeat lookup uses cache without calling translate again
-  const cached = await localizeDictionaryEntry(phone, 'vi', translate);
+  const cached = await localizeDictionaryEntry(secondLine, 'vi', translate);
   expect(translate).toHaveBeenCalledTimes(1);
   expect(cached.readings[0].source).toBe('machine');
 
-  // Skips translation when targetLang is English or reading already has Vietnamese (Wiktionary)
-  await localizeDictionaryEntry(phone, 'en', translate);
+  // Skips translation when targetLang is English or reading already has offline Vietnamese (Wiktionary / CVDICT)
+  await localizeDictionaryEntry(secondLine, 'en', translate);
   const discuss = (await lookupCaptionDictionary('討論'))!;
+  const phone = (await lookupCaptionDictionary('電話'))!;
   await localizeDictionaryEntry(discuss, 'vi', translate);
+  await localizeDictionaryEntry(phone, 'vi', translate);
   expect(translate).toHaveBeenCalledTimes(1);
+  expect(phone.readings[0].source).toBe('cvdict');
 
   // Falls back to direct Chinese translation when English batch mismatches line count
   clearTranslatedSensesCache();
   const fallbackTranslate = vi.fn(async (_text: string, sourceLang: 'en' | 'zh-TW') =>
-    sourceLang === 'en' ? 'chỉ một dòng' : 'điện thoại bàn'
+    sourceLang === 'en' ? 'chỉ một dòng' : 'tuyến hai'
   );
-  const direct = await localizeDictionaryEntry(phone, 'vi', fallbackTranslate);
+  const direct = await localizeDictionaryEntry(secondLine, 'vi', fallbackTranslate);
   expect(direct.readings[0]).toMatchObject({
     source: 'machine',
-    senses: [{ meaning: 'điện thoại bàn' }]
+    senses: [{ meaning: 'tuyến hai' }]
   });
 
   // Keeps offline CC-CEDICT English reading if both fail
   clearTranslatedSensesCache();
-  const offline = await localizeDictionaryEntry(phone, 'vi', async () => { throw new Error('offline'); });
+  const offline = await localizeDictionaryEntry(secondLine, 'vi', async () => { throw new Error('offline'); });
   expect(offline.readings[0].source).toBe('cedict');
-  expect(offline.readings[0].senses[0].meaning).toBe('telephone');
+  expect(offline.readings[0].senses[0].meaning).toBe('second line of defense');
+});
+
+it('resolves longest anchor-spanning match, mixed-script boundaries, homographs, and single-char fallback', async () => {
+  const { lookupCaptionDictionary, lookupDictionarySpan } = await import('../src/background/caption-dictionary');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  // Unsorted candidates still pick the longest exact match
+  const unordered = await lookupCaptionDictionary('行', ['行', '銀行', '在銀行ATM']);
+  expect(unordered?.word).toBe('銀行');
+  expect(unordered?.alternatives).toEqual(['行']);
+
+  // Context-sensitive readings across 銀行/银行 and 行走
+  const bankTrad = await lookupDictionarySpan('我在台灣銀行ATM取款', 4); // anchor on 銀
+  expect(bankTrad?.matchedWord).toBe('銀行');
+  expect(bankTrad?.entry?.traditional).toBe('銀行');
+  expect(bankTrad?.entry?.simplified).toBe('银行');
+  expect(bankTrad?.entry?.readings[0].pinyin).toBe('yín háng');
+  expect(bankTrad?.alternatives).toContain('銀');
+
+  const bankSimp = await lookupDictionarySpan('我在台湾银行ATM取款', 5); // anchor on 行 inside 银行
+  expect(bankSimp?.matchedWord).toBe('银行');
+  expect(bankSimp?.entry?.traditional).toBe('銀行');
+  expect(bankSimp?.entry?.readings[0].pinyin).toBe('yín háng');
+  expect(bankSimp?.alternatives).toContain('行');
+
+  const walk = await lookupDictionarySpan('每天行走10000步', 2); // anchor on 行 inside 行走
+  expect(walk?.matchedWord).toBe('行走');
+  expect(walk?.entry?.readings[0].pinyin).toBe('xíng zǒu');
+  expect(walk?.entry?.readings[0].senses[0].meaning).toBe('đi bộ');
+  expect(walk?.alternatives).toContain('行');
+
+  // Mixed-script boundary: Latin/digits never fuse into Chinese lookup span
+  const potential = await lookupDictionarySpan('這潛力potential', 1); // anchor on 潛
+  expect(potential?.matchedWord).toBe('潛力');
+  expect(potential?.entry?.readings[0].senses[0].meaning).toBe('tiềm năng; năng lực tiềm ẩn');
+
+  const potentialSimp = await lookupDictionarySpan('这潜力potential', 2); // anchor on 力
+  expect(potentialSimp?.matchedWord).toBe('潜力');
+  expect(potentialSimp?.entry?.traditional).toBe('潛力');
+
+  // Single-character fallback when no multi-char entry spans anchor
+  const singleFallback = await lookupDictionarySpan('鱻銀行', 0); // anchor on 鱻
+  expect(singleFallback?.matchedWord).toBe('鱻');
+  expect(singleFallback?.entry?.word).toBe('鱻');
+
+  // Homograph preservation on standalone 行
+  const singleXing = await lookupDictionarySpan('這行嗎', 1);
+  expect(singleXing?.matchedWord).toBe('行');
+  expect(singleXing?.entry?.readings.map((r) => r.pinyin)).toEqual(
+    expect.arrayContaining(['xíng', 'háng', 'héng'])
+  );
+
+  // Unknown non-Hanzi or unmapped PUA anchor
+  expect(await lookupDictionarySpan('hello world', 2)).toBeUndefined();
+  expect(await lookupDictionarySpan('\uE000\uE001', 0)).toBeUndefined();
+});
+
+it('returns Unihan Character Entries with explicit known/unknown field indicators', async () => {
+  const { lookupCharacterEntry } = await import('../src/background/caption-dictionary');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  const qianTrad = await lookupCharacterEntry('潛');
+  expect(qianTrad).toMatchObject({
+    character: '潛',
+    readings: ['qián'],
+    hanViet: ['tiềm'],
+    hanVietSource: 'unihan',
+    radical: { number: 85, glyph: '水', simplified: false, residualStrokes: 12 },
+    strokeCount: 15,
+    knownFields: {
+      readings: true,
+      hanViet: true,
+      radical: true,
+      strokeCount: true,
+      english: true
+    }
+  });
+  expect(qianTrad?.english).toEqual(expect.arrayContaining(['hide', 'hidden, secret, latent']));
+
+  // Simplified character resolves glyph radical/strokes directly and inherits Hán Việt from traditional variant
+  const yinSimp = await lookupCharacterEntry('银');
+  expect(yinSimp).toMatchObject({
+    character: '银',
+    readings: ['yín'],
+    hanViet: ['ngân'],
+    hanVietSource: 'unihan-variant',
+    radical: { number: 167, glyph: '金', simplified: true, residualStrokes: 6 },
+    strokeCount: 11,
+    traditionalVariants: ['銀']
+  });
+
+  // Character with known radical/strokes/pinyin/meaning but missing Unihan Hán Việt
+  const bing = await lookupCharacterEntry('靐');
+  expect(bing).toEqual({
+    character: '靐',
+    readings: ['bìng'],
+    hanViet: [],
+    hanVietSource: 'unknown',
+    radical: { number: 173, glyph: '雨', simplified: false, residualStrokes: 31 },
+    strokeCount: 39,
+    meanings: ['sấm sét'],
+    english: ['thunder'],
+    knownFields: {
+      readings: true,
+      hanViet: false,
+      radical: true,
+      strokeCount: true,
+      meanings: true,
+      english: true
+    }
+  });
+
+  // Unihan-only character with known radical/strokes/pinyin and missing Hán Việt, Vietnamese, and English
+  const rareChar = await lookupCharacterEntry('㑸');
+  expect(rareChar).toEqual({
+    character: '㑸',
+    readings: ['yáo'],
+    hanViet: [],
+    hanVietSource: 'unknown',
+    radical: { number: 9, glyph: '人', simplified: false, residualStrokes: 10 },
+    strokeCount: 12,
+    meanings: [],
+    english: [],
+    knownFields: {
+      readings: true,
+      hanViet: false,
+      radical: true,
+      strokeCount: true,
+      meanings: false,
+      english: false
+    }
+  });
+
+  expect(await lookupCharacterEntry('A')).toBeUndefined();
+  expect(await lookupCharacterEntry('\uE000')).toBeUndefined();
+});
+
+it('labels character-derived Hán Việt explicitly and never presents it as Vietnamese translation', async () => {
+  const { lookupCaptionDictionary, lookupDictionarySpan } = await import('../src/background/caption-dictionary');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  // 潛力 / 潜力: character-derived Hán Việt ('tiềm lực') is distinct from Vietnamese meaning ('tiềm năng; năng lực tiềm ẩn')
+  const qianli = await lookupCaptionDictionary('潜力');
+  expect(qianli?.hanViet).toMatchObject({
+    reading: 'tiềm lực',
+    source: 'character-derived',
+    isTranslation: false,
+    complete: true
+  });
+  expect(qianli?.hanViet?.label).toMatch(/ghép theo chữ|character-derived/i);
+  expect(qianli?.readings[0].senses.map((s) => s.meaning)).not.toContain('tiềm lực');
+
+  // 行走: character-derived Hán Việt ('hàng tẩu') is marked character-derived and never presented as translation ('đi bộ')
+  const xingzou = await lookupCaptionDictionary('行走');
+  expect(xingzou?.hanViet).toMatchObject({
+    reading: 'hàng tẩu',
+    source: 'character-derived',
+    isTranslation: false,
+    complete: true
+  });
+  expect(xingzou?.readings[0].senses.map((s) => s.meaning)).toEqual(['đi bộ']);
+
+  // 銀行: curated word-level Hán Việt
+  const yinhang = await lookupCaptionDictionary('銀行');
+  expect(yinhang?.hanViet).toMatchObject({
+    reading: 'ngân hàng',
+    source: 'curated',
+    isTranslation: false,
+    complete: true
+  });
+
+  // Span lookup on Unihan-only character returns CharacterEntry without fabricating DictionaryEntry
+  const rareSpan = await lookupDictionarySpan('㑸ATM', 0);
+  expect(rareSpan?.entry).toBeUndefined();
+  expect(rareSpan?.matchedWord).toBe('㑸');
+  expect(rareSpan?.characters[0].knownFields.hanViet).toBe(false);
+  expect(rareSpan?.characters[0].knownFields.radical).toBe(true);
+});
+
+it('meets warm offline lookup p95 < 100 ms with zero additional network calls', async () => {
+  const {
+    lookupCaptionDictionary,
+    lookupDictionarySpan,
+    lookupCharacterEntry
+  } = await import('../src/background/caption-dictionary');
+  const fetchMock = vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz')));
+  vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  // Warm load
+  await lookupCaptionDictionary('銀行');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+
+  const queries = [
+    () => lookupCaptionDictionary('潛力'),
+    () => lookupCaptionDictionary('潜力'),
+    () => lookupCaptionDictionary('銀行'),
+    () => lookupCaptionDictionary('银行'),
+    () => lookupCaptionDictionary('行走'),
+    () => lookupDictionarySpan('我在台灣銀行ATM取款', 4),
+    () => lookupDictionarySpan('每天行走10000步', 2),
+    () => lookupDictionarySpan('這潛力potential', 1),
+    () => lookupCharacterEntry('潛'),
+    () => lookupCharacterEntry('银')
+  ];
+
+  const samplesMs: number[] = [];
+  for (let i = 0; i < 200; i++) {
+    const start = performance.now();
+    await queries[i % queries.length]();
+    samplesMs.push(performance.now() - start);
+  }
+  samplesMs.sort((a, b) => a - b);
+  const p95 = samplesMs[Math.floor(samplesMs.length * 0.95)];
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(p95).toBeLessThan(100);
 });

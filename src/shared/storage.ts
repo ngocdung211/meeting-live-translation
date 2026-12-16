@@ -504,3 +504,19 @@ export async function consumePendingPageTranslation(): Promise<PendingPageTransl
   await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
   return pending;
 }
+
+let lastKnownWrite: Promise<unknown> = Promise.resolve();
+
+export function setKnownWord(key: string, known: boolean): Promise<string[]> {
+  // Serialize edits from simultaneous tabs to avoid dropping another word.
+  const update = lastKnownWrite.then(async () => {
+    const words = new Set(await getKnownWords());
+    if (known) words.add(key);
+    else words.delete(key);
+    const next = [...words];
+    await kvSet({ [KNOWN_WORDS_KEY]: next });
+    return next;
+  });
+  lastKnownWrite = update.catch(() => {});
+  return update;
+}

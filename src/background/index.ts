@@ -1,3 +1,5 @@
+import { pickCaptionSettings } from '../shared/content-settings';
+import { toSimplifiedKey } from '../shared/chinese-nlp';
 import {
   annotateReadingTexts,
   localizeDictionaryEntry,
@@ -28,6 +30,8 @@ import {
   generateDefaultSessionTitle,
   getSessionArchive,
   getSettings,
+  getKnownWords,
+  setKnownWord,
   getStoredSession,
   onSettingsChanged,
   onTranslationModeChanged,
@@ -35,6 +39,8 @@ import {
   renameStoredSession,
   saveStoredSession,
   setPendingDictionaryDetails,
+  saveSettings,
+  getPendingNotebookLMPayload,
   setPendingNotebookLMPayload,
   setSiteBlacklist,
   setSiteReadingMode
@@ -238,6 +244,14 @@ async function notifySiteStateUpdated(
   }
 }
 
+function isCaptionPage(url = ''): boolean {
+  return /^https:\/\/(meet\.google\.com|www\.youtube\.com)\//.test(url);
+}
+
+function isNotebookPage(url = ''): boolean {
+  return url.startsWith('https://notebooklm.google.com/') || url.startsWith('https://notebook.google.com/');
+}
+
 async function notifyWebLearningSettingsUpdated(settings: ExtensionSettings): Promise<void> {
   const msg: RuntimeMessage = {
     type: 'WEB_LEARNING_SETTINGS_UPDATED',
@@ -247,6 +261,12 @@ async function notifyWebLearningSettingsUpdated(settings: ExtensionSettings): Pr
     const tabs = await chrome.tabs.query({});
     for (const tab of tabs) {
       if (!tab.id || !tab.url) continue;
+      if (isCaptionPage(tab.url)) {
+        chrome.tabs.sendMessage(tab.id, {
+          type: 'CAPTION_SETTINGS_UPDATED',
+          settings: pickCaptionSettings(settings)
+        }).catch(() => {});
+      }
       if (isSupportedWebUrl(tab.url)) {
         chrome.tabs.sendMessage(tab.id, msg).catch(() => {});
       }
@@ -422,6 +442,19 @@ onTranslationModeChanged((mode) => {
   engineRevision += 1;
   for (const id of liveDebounceTimers.keys()) cancelDraftTimer(id);
   retryUntranslatedSegments().catch(console.warn);
+});
+
+void chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+chrome.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== 'local' || !changes.mbt_notebooklm_payload_v1?.newValue) return;
+  void chrome.tabs.query({}).then(tabs => {
+    for (const tab of tabs) {
+      if (tab.id && isNotebookPage(tab.url)) {
+        chrome.tabs.sendMessage(tab.id, { type: 'NOTEBOOK_PAYLOAD_UPDATED' }).catch(() => {});
+      }
+    }
+  });
 });
 
 onSettingsChanged((nextSettings) => {
@@ -846,6 +879,54 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         break;
       }
 
+      case 'UPDATE_CONTENT_SETTINGS': {
+        const patch = message.patch;
+        const update: Partial<ExtensionSettings> = {};
+        if (isCaptionPage(sender.url)) {
+          if (typeof patch.showFloatingBox === 'boolean') update.showFloatingBox = patch.showFloatingBox;
+          for (const key of ['overlayWidth', 'overlayHeight', 'overlayLeft', 'overlayTop'] as const) {
+            if (patch[key] === null) update[key] = undefined;
+            else if (Number.isFinite(patch[key])) update[key] = patch[key];
+          }
+        } else if (isNotebookPage(sender.url)) {
+          for (const key of ['exportIncludeTranslation', 'exportIncludePinyin'] as const) {
+            if (typeof patch[key] === 'boolean') update[key] = patch[key];
+          }
+          if (Array.isArray(patch.savedNotebooks)) {
+            update.savedNotebooks = patch.savedNotebooks
+              .filter(item => typeof item.id === 'string' && typeof item.title === 'string'
+                && typeof item.url === 'string' && isValidNotebookLMUrl(item.url))
+              .map(({ id, title, url }) => ({ id, title, url }));
+          }
+        }
+        if (!Object.keys(update).length) return sendResponse({ ok: false });
+        await saveSettings(update);
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'CLEAR_NOTEBOOK_PAYLOAD':
+        if (!isNotebookPage(sender.url)) return sendResponse({ ok: false });
+        await setPendingNotebookLMPayload(null);
+        sendResponse({ ok: true });
+        break;
+
+      case 'GET_CAPTION_SETTINGS':
+        if (!isCaptionPage(sender.url)) return sendResponse({ ok: false });
+        sendResponse({ ok: true, settings: pickCaptionSettings(await getSettings()) });
+        break;
+
+      case 'GET_NOTEBOOK_STATE': {
+        if (!isNotebookPage(sender.url)) return sendResponse({ ok: false });
+        const { savedNotebooks = [] } = await getSettings();
+        sendResponse({
+          ok: true,
+          savedNotebooks: savedNotebooks.map(({ id, title, url }) => ({ id, title, url })),
+          payload: await getPendingNotebookLMPayload()
+        });
+        break;
+      }
+
       case 'GET_WEB_LEARNING_SETTINGS': {
         const settings = await getSettings();
         sendResponse({ ok: true, settings: pickWebLearningPublicSettings(settings) });
@@ -934,6 +1015,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
       case 'CLEAR_PAGE_TRANSLATION_CACHE': {
         sendResponse(await clearPageTranslationCache());
+        break;
+      }
+
+      case 'KNOWN_WORDS_LIST':
+        sendResponse({ ok: true, words: await getKnownWords() });
+        break;
+
+      case 'KNOWN_WORD_SET': {
+        if (typeof message.word !== 'string' || !message.word.trim() || typeof message.known !== 'boolean') {
+          sendResponse({ ok: false });
+          break;
+        }
+        const words = await setKnownWord(toSimplifiedKey(message.word.trim()), message.known);
+        sendResponse({ ok: true, words });
         break;
       }
 

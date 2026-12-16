@@ -267,7 +267,11 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
   it('automatically clicks the correct visible Meet confirmation once per appearance', async () => {
     vi.useFakeTimers();
     vi.resetModules();
-    mockChrome();
+    mockChrome({}, ({ type }) => type === 'GET_CAPTION_SETTINGS'
+      ? { ok: true, settings: { showFloatingBox: true, uiLocale: 'vi' } }
+      : { ok: true });
+    // Content scripts have no access to trusted local storage.
+    Reflect.deleteProperty(chrome, 'storage');
     window.history.replaceState({}, '', '/abc-defg-hij');
     document.body.innerHTML = '';
     await import('../src/content-meet/index');

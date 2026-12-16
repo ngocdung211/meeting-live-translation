@@ -1,10 +1,5 @@
 import { buildNotebookLMSource } from '../shared/exporter';
-import {
-  getPendingNotebookLMPayload,
-  getSettings,
-  saveSettings,
-  setPendingNotebookLMPayload
-} from '../shared/storage';
+import { saveSettings } from '../shared/content-settings';
 import { PendingNotebookLMPayload, SavedNotebookInfo } from '../shared/types';
 
 const HOST_ID = 'mbt-notebooklm-helper-host';
@@ -29,7 +24,7 @@ function getCurrentNotebookCleanUrl(): string {
 async function initNotebookLMContent(): Promise<void> {
   scheduleNotebookDiscovery();
 
-  const payload = await getPendingNotebookLMPayload();
+  const { payload } = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
   if (!payload) return;
 
   mountNotebookLMCard(payload);
@@ -56,7 +51,7 @@ export async function runAutoFlowWithFallback(payload: PendingNotebookLMPayload)
       const inserted = await waitForNotebookAndInsert(payload, 9500);
       if (inserted.ok) {
         cardUI?.setSuccess(inserted.message);
-        await setPendingNotebookLMPayload(null);
+        await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
       } else {
         await safeWriteClipboard(payload.content);
         cardUI?.showManualPasteFallback(inserted.message);
@@ -131,7 +126,7 @@ function scheduleNotebookDiscovery(): void {
   const scan = async () => {
     const discovered = scanNotebooksOnPage();
     if (discovered.length === 0) return;
-    const settings = await getSettings();
+    const settings = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
     const map = new Map<string, SavedNotebookInfo>();
     for (const item of settings.savedNotebooks || []) {
       map.set(item.id, item);
@@ -946,7 +941,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
   card.querySelector('.close')?.addEventListener('click', async () => {
     if (dismissTimer) clearTimeout(dismissTimer);
     cardUI = null;
-    await setPendingNotebookLMPayload(null);
+    await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
     host.remove();
   });
 
@@ -988,7 +983,7 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.storage) {
+if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   initNotebookLMContent().catch(() => {});
 
   let lastPath = window.location.pathname;
@@ -999,14 +994,10 @@ if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.sto
     }
   }, 800);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.mbt_notebooklm_payload_v1?.newValue) {
-      const existing = document.getElementById(HOST_ID);
-      if (existing) existing.remove();
-      isAutomating = false;
-      const nextPayload = changes.mbt_notebooklm_payload_v1.newValue as PendingNotebookLMPayload;
-      mountNotebookLMCard(nextPayload);
-      runAutoFlowWithFallback(nextPayload).catch(() => {});
-    }
+  chrome.runtime.onMessage.addListener(message => {
+    if (message.type !== 'NOTEBOOK_PAYLOAD_UPDATED') return;
+    document.getElementById(HOST_ID)?.remove();
+    isAutomating = false;
+    initNotebookLMContent().catch(() => {});
   });
 }

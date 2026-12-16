@@ -1,9 +1,13 @@
+import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
+
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
+export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
 export type SpeechLang = 'zh-TW' | 'zh-CN';
+export type SpeechLanguage = SpeechLang;
 
 export interface LanguageOption {
   code: string;
@@ -64,6 +68,47 @@ export function isValidNotebookLMUrl(raw: string): boolean {
   );
 }
 
+/**
+ * Extracts a lowercase hostname from an HTTP(S) URL or bare host string.
+ * Rejects browser-protected protocols (`chrome:`, `chrome-extension:`, `about:`, `file:`, etc.).
+ */
+export function normalizeSiteHostname(rawUrlOrHost: string): string | null {
+  const trimmed = (rawUrlOrHost || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('://') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+      return host || null;
+    } catch {
+      return null;
+    }
+  }
+  const hostOnly = trimmed.split('/')[0].split(':')[0].toLowerCase().replace(/\.+$/, '');
+  if (!hostOnly || /\s/.test(hostOnly)) return null;
+  return hostOnly;
+}
+
+export function isHostBlacklisted(
+  settings: Pick<ExtensionSettings, 'siteBlacklist'>,
+  host: string | null
+): boolean {
+  const normalized = host ? normalizeSiteHostname(host) : null;
+  if (!normalized) return false;
+  return (settings.siteBlacklist || []).some((entry) => normalizeSiteHostname(entry) === normalized);
+}
+
+export function getReadingModeForHost(
+  settings: Pick<ExtensionSettings, 'siteReadingModes' | 'siteBlacklist'>,
+  host: string | null
+): ReadingMode {
+  const normalized = host ? normalizeSiteHostname(host) : null;
+  if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
+  const mode = settings.siteReadingModes?.[normalized];
+  return mode === 'pinyin' || mode === 'han_viet' ? mode : 'off';
+}
+
 export interface SavedNotebookInfo {
   id: string;
   title: string;
@@ -94,10 +139,8 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
-  webLearningEnabled?: boolean;
   webHoverLookupEnabled?: boolean;
   webSelectionLookupEnabled?: boolean;
-  siteBlacklist?: string[];
   showPinyin: boolean;
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
@@ -136,6 +179,9 @@ export interface ExtensionSettings {
   savedNotebooks?: SavedNotebookInfo[];
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
+  webLearningEnabled: boolean;
+  siteReadingModes: Record<string, ReadingMode>;
+  siteBlacklist: string[];
 }
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
@@ -154,10 +200,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
-  webLearningEnabled: true,
   webHoverLookupEnabled: true,
   webSelectionLookupEnabled: true,
-  siteBlacklist: [],
   showPinyin: true,
   showSentenceTranslation: true,
   showInlineGloss: true,
@@ -191,8 +235,28 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   defaultNotebookUrl: '',
   savedNotebooks: [],
   exportIncludePinyin: false,
-  exportIncludeTranslation: true
+  exportIncludeTranslation: true,
+  webLearningEnabled: true,
+  siteReadingModes: {},
+  siteBlacklist: []
 };
+
+export interface ActiveSiteState {
+  hostname: string | null;
+  url: string;
+  supported: boolean;
+  readingMode: ReadingMode;
+  blacklisted: boolean;
+}
+
+export interface PendingDictionaryDetails {
+  word: string;
+  entry?: DictionaryEntry;
+  characters?: CharacterEntry[];
+  pinyin?: string;
+  contextSentence?: string;
+  createdAt: number;
+}
 
 export interface TranscriptSegment {
   id: string;
@@ -237,13 +301,6 @@ export interface PendingNotebookLMPayload {
   createdAt: number;
 }
 
-export interface PendingDictionaryDetails {
-  word: string;
-  pinyin?: string;
-  contextSentence?: string;
-  createdAt: number;
-}
-
 export type RuntimeMessage =
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
@@ -274,16 +331,6 @@ export type RuntimeMessage =
     }
   | {
       type: 'OPEN_SIDE_PANEL';
-    }
-  | {
-      type: 'OPEN_DICTIONARY_DETAILS';
-      word: string;
-      pinyin?: string;
-      contextSentence?: string;
-    }
-  | {
-      type: 'DICTIONARY_DETAILS_REQUESTED';
-      details: PendingDictionaryDetails;
     }
   | {
       type: 'GENERATE_SUMMARY';
@@ -355,4 +402,44 @@ export type RuntimeMessage =
   | {
       type: 'SEGMENT_TRANSLATED';
       segment: TranscriptSegment;
+    }
+  | {
+      type: 'GET_ACTIVE_SITE_STATE';
+    }
+  | {
+      type: 'SET_SITE_READING_MODE';
+      hostname: string;
+      mode: ReadingMode;
+    }
+  | {
+      type: 'SET_SITE_BLACKLIST';
+      hostname: string;
+      blacklisted: boolean;
+    }
+  | {
+      type: 'SITE_STATE_UPDATED';
+      hostname: string;
+      readingMode: ReadingMode;
+      blacklisted: boolean;
+    }
+  | {
+      type: 'LOOKUP_DICTIONARY_DETAILS';
+      query: string;
+    }
+  | {
+      type: 'OPEN_DICTIONARY_DETAILS';
+      word: string;
+      entry?: DictionaryEntry;
+      pinyin?: string;
+      contextSentence?: string;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_REQUESTED';
+      details: PendingDictionaryDetails;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_OPENED';
+      word: string;
+      entry?: DictionaryEntry;
+      pinyin?: string;
     };

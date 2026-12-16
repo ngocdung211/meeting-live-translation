@@ -897,6 +897,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       case 'UPDATE_CONTENT_SETTINGS': {
         const patch = message.patch;
         const update: Partial<ExtensionSettings> = {};
+        for (const key of ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const) {
+          if (typeof patch[key] === 'boolean') update[key] = patch[key];
+        }
         if (isCaptionPage(sender.url)) {
           if (typeof patch.showFloatingBox === 'boolean') update.showFloatingBox = patch.showFloatingBox;
           for (const key of ['overlayWidth', 'overlayHeight', 'overlayLeft', 'overlayTop'] as const) {

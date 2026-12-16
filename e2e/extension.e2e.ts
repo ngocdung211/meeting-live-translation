@@ -147,6 +147,48 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     }
   });
 
+  test('card wraps offline readings with words and retains contextual pronunciation', async () => {
+    const page = await context.newPage();
+    await page.setViewportSize({width: 290, height: 600});
+    await page.goto(`${server.baseUrl}/fixture.html`);
+    await page.locator('#mbt-web-learning-host').waitFor({state: 'attached'});
+    await page.locator('#passage-text').evaluate(el => {
+      el.textContent = '銀行，銀行，銀行，銀行，銀行，銀行。';
+      window.getSelection()!.selectAllChildren(el);
+    });
+    await page.locator('.mbt-selection-trigger').click();
+    const card = page.locator('.mbt-tr-card');
+    const words = card.locator('[data-pinyin="yín háng"][data-han-viet="ngân hàng"]');
+    await expect(words).toHaveCount(6);
+    expect(await words.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().top)).size)).toBeGreaterThan(1);
+    expect(await words.evaluateAll(nodes => nodes.every(n =>
+      n.getClientRects().length === 1 && getComputedStyle(n, '::before').content.includes('yín háng')
+      && getComputedStyle(n, '::after').content.includes('ngân hàng')))).toBe(true);
+    await card.getByText('Pinyin', {exact: true}).click();
+    await expect(card.locator('[data-pinyin]')).toHaveCount(0);
+    await expect(card.locator('[data-han-viet]')).toHaveCount(6);
+    await card.getByText('Pinyin', {exact: true}).click();
+    await card.locator('.mbt-tr-characters').click();
+    await expect(card.locator('[data-pinyin="háng"]')).toHaveCount(6);
+    await card.locator('.mbt-tr-characters').click();
+    await expect(words).toHaveCount(6);
+    const lookup = page.locator('.mbt-lookup');
+    await words.first().dblclick();
+    await card.getByText('Hán Việt', {exact: true}).click();
+    await expect(card.locator('[data-han-viet]')).toHaveCount(0);
+    await expect(card.locator('[data-pinyin]')).toHaveCount(6);
+    await expect(lookup).toBeHidden();
+    await card.getByText('Hán Việt', {exact: true}).click();
+    await words.first().click();
+    await expect(lookup).toBeVisible();
+    await lookup.locator('.mbt-lookup-save-vocab').click();
+    await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
+    await lookup.locator('.mbt-lookup-close').click();
+    await expect(card).toBeVisible();
+    expect(remoteRequests).toEqual([]);
+    await page.close();
+  });
+
   test('card appearance persists and respects narrow screens and keyboard focus', async () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);

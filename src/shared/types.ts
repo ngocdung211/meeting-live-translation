@@ -139,6 +139,8 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
+  webHoverLookupEnabled?: boolean;
+  webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
@@ -180,6 +182,7 @@ export interface ExtensionSettings {
   webLearningEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
+  vocabCaptureSourceUrl: boolean;
 }
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
@@ -198,6 +201,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
+  webHoverLookupEnabled: true,
+  webSelectionLookupEnabled: true,
   showPinyin: true,
   showSentenceTranslation: true,
   showInlineGloss: true,
@@ -234,8 +239,42 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludeTranslation: true,
   webLearningEnabled: true,
   siteReadingModes: {},
-  siteBlacklist: []
+  siteBlacklist: [],
+  vocabCaptureSourceUrl: false
 };
+
+export interface VocabularyItem {
+  id: string;
+  dedupKey: string;
+  word: string;
+  traditional: string;
+  simplified: string;
+  pinyin: string;
+  hanViet: string;
+  meaning: string;
+  contextSentence: string;
+  sourceUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SaveVocabularyInput {
+  word: string;
+  traditional?: string;
+  simplified?: string;
+  pinyin?: string;
+  hanViet?: string;
+  meaning?: string;
+  contextSentence?: string;
+  sourceUrl?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface VocabularyImportError {
+  row: number;
+  message: string;
+}
 
 export interface ActiveSiteState {
   hostname: string | null;
@@ -344,6 +383,7 @@ export type RuntimeMessage =
       word: string;
       candidates?: string[];
       targetLang?: string;
+      offlineOnly?: boolean;
     }
   | {
       type: 'LOOKUP_SPAN';
@@ -437,4 +477,42 @@ export type RuntimeMessage =
       word: string;
       entry?: DictionaryEntry;
       pinyin?: string;
+    }
+  | {
+      type: 'VOCABULARY_LIST';
+      query?: string;
+    }
+  | {
+      type: 'VOCABULARY_SAVE';
+      item: SaveVocabularyInput;
+    }
+  | {
+      type: 'VOCABULARY_CHECK';
+      word: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_REMOVE';
+      id?: string;
+      dedupKey?: string;
+      word?: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_EXPORT';
+      format: 'json' | 'csv';
+    }
+  | {
+      type: 'VOCABULARY_IMPORT';
+      format: 'json' | 'csv';
+      content: string;
+    }
+  | {
+      type: 'VOCABULARY_UPDATED';
     };

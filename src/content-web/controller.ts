@@ -1,0 +1,777 @@
+import {
+  clampPopupPosition,
+  getViewportBounds,
+  LookupPopup,
+  snapshotRect,
+  type LookupPopupCallbacks,
+  type RectSnapshot
+} from '../shared/dictionary-popup';
+import type {
+  CharacterEntry,
+  DictionaryEntry,
+  DictionaryReading,
+  DictionarySpanMatch
+} from '../shared/dictionary-types';
+import { shouldEnableWebLearning } from '../shared/site-blacklist';
+import type { ExtensionSettings } from '../shared/types';
+import {
+  extractContextSentence,
+  HAN_CHAR_RE,
+  hitTestChineseAtPoint,
+  type CaretHitResult
+} from './caret-hit-test';
+import { isExcludedWebTarget } from './exclusions';
+
+export const WEB_LEARNING_HOST_ID = 'mbt-web-learning-host';
+
+const TRIGGER_STYLES = `
+  .mbt-selection-trigger {
+    all: initial;
+    box-sizing: border-box;
+    position: fixed;
+    z-index: 2147483647;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid #0284c7;
+    background: #0f172a;
+    color: #f8fafc;
+    font: 600 12px/1.2 system-ui, sans-serif;
+    box-shadow: 0 6px 18px rgba(2, 6, 23, 0.32);
+    cursor: pointer;
+    user-select: none;
+  }
+  .mbt-selection-trigger[hidden] { display: none; }
+  .mbt-selection-trigger:hover { background: #0369a1; }
+  .mbt-selection-trigger:focus-visible { outline: 2px solid #38bdf8; outline-offset: 2px; }
+  @media (prefers-color-scheme: light) {
+    .mbt-selection-trigger {
+      background: #ffffff;
+      color: #0f172a;
+      border-color: #0369a1;
+    }
+    .mbt-selection-trigger:hover { background: #e0f2fe; }
+  }
+`;
+
+export interface WebLearningAdapter {
+  lookupSpan: (text: string, anchorOffset: number) => Promise<DictionarySpanMatch | null>;
+  lookupWordOffline: (word: string) => Promise<DictionaryEntry | CharacterEntry | null>;
+  translateSenses?: (word: string, pinyin: string) => Promise<string[]>;
+}
+
+export interface WebLearningControllerOptions {
+  doc?: Document;
+  win?: Window;
+  url?: string;
+  getSettings: () => ExtensionSettings;
+  adapter?: WebLearningAdapter;
+  popupCallbacks?: LookupPopupCallbacks;
+  hoverDelayMs?: number;
+  closeDelayMs?: number;
+  selectionDelayMs?: number;
+}
+
+interface PendingSelection {
+  text: string;
+  firstHanOffset: number;
+  rect: RectSnapshot;
+  range: Range;
+  contextSentence: string;
+}
+
+function isDictionaryEntry(value: DictionaryEntry | CharacterEntry | null): value is DictionaryEntry {
+  return Boolean(value && 'readings' in value && Array.isArray(value.readings));
+}
+
+function characterToDictionaryEntry(char: CharacterEntry | undefined, en: boolean): DictionaryEntry | null {
+  if (!char) return null;
+  const meanings = char.meanings.length > 0 ? char.meanings : char.english;
+  const source: DictionaryReading['source'] = char.meanings.length > 0 ? 'cvdict' : 'cedict';
+  const fallbackMeaning =
+    char.hanViet.length > 0
+      ? `Hán Việt: ${char.hanViet.join(', ')}`
+      : en
+        ? 'No offline definition available'
+        : 'Chưa có nghĩa ngoại tuyến';
+
+  const pinyinList = char.readings.length > 0 ? char.readings : [''];
+  const readings: DictionaryReading[] = pinyinList.map((pinyin) => ({
+    pinyin,
+    source,
+    senses: (meanings.length > 0 ? meanings : [fallbackMeaning]).map((meaning) => ({ meaning }))
+  }));
+
+  return {
+    word: char.character,
+    traditional: char.traditionalVariants?.[0] || char.character,
+    simplified: char.simplifiedVariants?.[0] || char.character,
+    readings,
+    ...(char.hanViet.length > 0
+      ? {
+          hanViet: {
+            reading: char.hanViet[0],
+            source: 'character-derived',
+            label: 'Hán Việt (ghép theo chữ)',
+            isTranslation: false,
+            complete: true,
+            perChar: [
+              {
+                character: char.character,
+                readings: char.hanViet,
+                selected: char.hanViet[0]
+              }
+            ]
+          }
+        }
+      : {}),
+    characters: [char]
+  };
+}
+
+function getSelectionRect(range: Range): RectSnapshot {
+  const rects = typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
+  for (let i = rects.length - 1; i >= 0; i -= 1) {
+    const r = rects[i];
+    if (r.width > 0 || r.height > 0) {
+      return snapshotRect(r);
+    }
+  }
+  return snapshotRect(range.getBoundingClientRect());
+}
+
+function extractSelectionContext(range: Range, selectedText: string): string {
+  const containerText = range.startContainer?.textContent;
+  if (typeof containerText === 'string' && containerText.length > selectedText.length) {
+    return extractContextSentence(containerText, range.startOffset) || selectedText.slice(0, 140);
+  }
+  return selectedText.slice(0, 140);
+}
+
+export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
+  return {
+    async lookupSpan(text: string, anchorOffset: number): Promise<DictionarySpanMatch | null> {
+      const response = await chrome.runtime.sendMessage({
+        type: 'LOOKUP_SPAN',
+        text,
+        anchorOffset
+      });
+      if (response?.ok && response.match) {
+        return response.match as DictionarySpanMatch;
+      }
+      return null;
+    },
+    async lookupWordOffline(word: string): Promise<DictionaryEntry | CharacterEntry | null> {
+      const response = await chrome.runtime.sendMessage({
+        type: 'LOOKUP_WORD',
+        word,
+        offlineOnly: true
+      });
+      if (response?.ok && Array.isArray(response.readings)) {
+        return response as DictionaryEntry;
+      }
+      if (response?.ok && response.character) {
+        return response.character as CharacterEntry;
+      }
+      return null;
+    },
+    async translateSenses(word: string, pinyin: string): Promise<string[]> {
+      const response = await chrome.runtime.sendMessage({
+        type: 'TRANSLATE_DICTIONARY_SENSES',
+        word,
+        pinyin
+      });
+      if (!response?.ok || !Array.isArray(response.senses)) {
+        throw new Error('Translation unavailable');
+      }
+      return response.senses;
+    }
+  };
+}
+
+export class WebLearningController {
+  private readonly doc: Document;
+  private readonly win: Window;
+  private readonly url: string;
+  private readonly getSettings: () => ExtensionSettings;
+  private readonly adapter: WebLearningAdapter;
+  private readonly popupCallbacks: LookupPopupCallbacks;
+  private readonly hoverDelayMs: number;
+  private readonly closeDelayMs: number;
+  private readonly selectionDelayMs: number;
+
+  private active = false;
+  private destroyed = false;
+  private listeners: AbortController | null = null;
+  private hostEl: HTMLElement | null = null;
+  private shadow: ShadowRoot | null = null;
+  private selectionTrigger: HTMLButtonElement | null = null;
+  private popup: LookupPopup | null = null;
+
+  private altKeyHeld = false;
+  private lastPointer: { x: number; y: number } | null = null;
+  private hoverTimer?: number;
+  private closeTimer?: number;
+  private selectionTimer?: number;
+
+  private activeRequestId = 0;
+  private openedBy: 'hover' | 'selection' | null = null;
+  private activeHoverKey = '';
+  private activeSpanRange: Range | null = null;
+  private lastAnchorRect: RectSnapshot | null = null;
+  private pendingSelection: PendingSelection | null = null;
+
+  constructor(options: WebLearningControllerOptions) {
+    this.doc = options.doc ?? document;
+    this.win = options.win ?? this.doc.defaultView ?? window;
+    this.url = options.url ?? this.win.location?.href ?? '';
+    this.getSettings = options.getSettings;
+    this.adapter = options.adapter ?? createRuntimeWebLearningAdapter();
+    this.popupCallbacks = options.popupCallbacks ?? {};
+    this.hoverDelayMs = options.hoverDelayMs ?? 80;
+    this.closeDelayMs = options.closeDelayMs ?? 200;
+    this.selectionDelayMs = options.selectionDelayMs ?? 80;
+
+    if (shouldEnableWebLearning(this.getSettings(), this.url)) {
+      this.activate();
+    }
+  }
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  updateSettings(nextSettings: ExtensionSettings): void {
+    if (this.destroyed) return;
+    const shouldBeActive = shouldEnableWebLearning(nextSettings, this.url);
+    if (!shouldBeActive) {
+      this.deactivate();
+      return;
+    }
+    if (!this.active) {
+      this.activate();
+      return;
+    }
+    if (nextSettings.webHoverLookupEnabled === false) {
+      this.win.clearTimeout(this.hoverTimer);
+      if (this.popup?.isOpen() && this.openedBy === 'hover' && !this.popup.isPinned()) {
+        this.activeRequestId += 1;
+        this.popup.close(false);
+      }
+    }
+    if (nextSettings.webSelectionLookupEnabled === false) {
+      this.win.clearTimeout(this.selectionTimer);
+      this.hideSelectionTrigger();
+    }
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.deactivate();
+  }
+
+  private activate(): void {
+    if (this.active || this.destroyed) return;
+    this.active = true;
+
+    const existing = this.doc.getElementById(WEB_LEARNING_HOST_ID);
+    if (existing) existing.remove();
+
+    const host = this.doc.createElement('div');
+    host.id = WEB_LEARNING_HOST_ID;
+    host.setAttribute('data-mbt-extension-ui', 'true');
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const style = this.doc.createElement('style');
+    style.textContent = TRIGGER_STYLES;
+
+    const trigger = this.doc.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'mbt-selection-trigger';
+    trigger.hidden = true;
+    trigger.textContent = '查';
+
+    // Preserve native page text selection when pressing the floating selection trigger.
+    const preserveSelection = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    trigger.addEventListener('pointerdown', preserveSelection);
+    trigger.addEventListener('mousedown', preserveSelection);
+    trigger.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.onSelectionTriggerClick();
+    });
+
+    shadow.append(style, trigger);
+    (this.doc.documentElement || this.doc.body).append(host);
+
+    this.hostEl = host;
+    this.shadow = shadow;
+    this.selectionTrigger = trigger;
+    this.popup = new LookupPopup(shadow, this.getSettings, this.popupCallbacks, {
+      isEventInsideTarget: (event) => {
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        return Boolean(this.selectionTrigger && path.includes(this.selectionTrigger));
+      },
+      getAnchorRect: () => this.resolveAnchorRect(),
+      onMouseEnterPopup: () => this.win.clearTimeout(this.closeTimer),
+      onMouseLeavePopup: () => this.scheduleHoverClose(),
+      onClosed: () => this.resetLookupState()
+    });
+
+    this.listeners = new AbortController();
+    const signal = this.listeners.signal;
+    this.doc.addEventListener('mousemove', this.onMouseMove, { signal, passive: true });
+    this.doc.addEventListener('mouseup', this.onMouseUp, { signal, passive: true });
+    this.doc.addEventListener('selectionchange', this.onSelectionChange, { signal });
+    this.win.addEventListener('keydown', this.onKeyDown, { signal });
+    this.win.addEventListener('keyup', this.onKeyUp, { signal });
+    this.win.addEventListener('blur', this.onWindowBlur, { signal });
+    this.doc.addEventListener(
+      'scroll',
+      () => {
+        if (this.selectionTrigger && !this.selectionTrigger.hidden && this.pendingSelection) {
+          this.positionSelectionTrigger(getSelectionRect(this.pendingSelection.range));
+        }
+      },
+      { capture: true, passive: true, signal }
+    );
+  }
+
+  private deactivate(): void {
+    this.active = false;
+    this.activeRequestId += 1;
+    this.altKeyHeld = false;
+    this.lastPointer = null;
+    this.win.clearTimeout(this.hoverTimer);
+    this.win.clearTimeout(this.closeTimer);
+    this.win.clearTimeout(this.selectionTimer);
+    this.listeners?.abort();
+    this.listeners = null;
+
+    this.popup?.dispose();
+    this.popup = null;
+    this.selectionTrigger = null;
+    this.shadow = null;
+    this.hostEl?.remove();
+    this.hostEl = null;
+    this.resetLookupState();
+    this.pendingSelection = null;
+  }
+
+  private resetLookupState(): void {
+    this.win.clearTimeout(this.closeTimer);
+    this.openedBy = null;
+    this.activeHoverKey = '';
+    this.activeSpanRange = null;
+    this.lastAnchorRect = null;
+  }
+
+  private resolveAnchorRect(): RectSnapshot | null {
+    if (this.activeSpanRange && this.activeSpanRange.startContainer.isConnected) {
+      const liveRect = snapshotRect(this.activeSpanRange.getBoundingClientRect());
+      if (liveRect.width > 0 || liveRect.height > 0) {
+        this.lastAnchorRect = liveRect;
+      }
+    }
+    return this.lastAnchorRect;
+  }
+
+  private isEventInsideHost(target: EventTarget | null): boolean {
+    if (!this.hostEl || !(target instanceof Node)) return false;
+    return target === this.hostEl || this.hostEl.contains(target);
+  }
+
+  private readonly onMouseMove = (event: MouseEvent): void => {
+    if (!this.active) return;
+    if (this.popup?.isHovering() || this.isEventInsideHost(event.target)) return;
+
+    this.lastPointer = { x: event.clientX, y: event.clientY };
+    this.altKeyHeld = event.altKey;
+
+    if (
+      !event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      this.getSettings().webHoverLookupEnabled === false
+    ) {
+      this.win.clearTimeout(this.hoverTimer);
+      if (this.popup?.isOpen() && this.openedBy === 'hover' && !this.popup.isPinned()) {
+        if (!event.altKey) {
+          this.activeRequestId += 1;
+          this.popup.close(false);
+        } else {
+          this.scheduleHoverClose();
+        }
+      }
+      return;
+    }
+
+    if (this.popup?.isPinned()) return;
+
+    this.scheduleHoverHitTest(event.clientX, event.clientY);
+  };
+
+  private scheduleHoverHitTest(clientX: number, clientY: number): void {
+    this.win.clearTimeout(this.hoverTimer);
+    const run = () => {
+      if (
+        !this.active ||
+        !this.altKeyHeld ||
+        this.popup?.isHovering() ||
+        this.popup?.isPinned() ||
+        this.getSettings().webHoverLookupEnabled === false
+      ) {
+        return;
+      }
+      const hit = hitTestChineseAtPoint(this.doc, clientX, clientY);
+      if (!hit) {
+        this.activeHoverKey = '';
+        this.scheduleHoverClose();
+        return;
+      }
+      const hoverKey = `${hit.charOffset}:${hit.text}`;
+      if (hoverKey === this.activeHoverKey && this.popup?.isOpen()) {
+        this.win.clearTimeout(this.closeTimer);
+        return;
+      }
+      this.win.clearTimeout(this.closeTimer);
+      this.activeHoverKey = hoverKey;
+      void this.performHoverLookup(hit);
+    };
+
+    if (this.hoverDelayMs <= 0) {
+      run();
+    } else {
+      this.hoverTimer = this.win.setTimeout(run, this.hoverDelayMs);
+    }
+  }
+
+  private scheduleHoverClose(): void {
+    this.win.clearTimeout(this.closeTimer);
+    if (!this.popup?.isOpen() || this.openedBy !== 'hover' || this.popup.isPinned() || this.popup.isHovering()) {
+      return;
+    }
+    this.closeTimer = this.win.setTimeout(() => {
+      if (this.popup?.isOpen() && this.openedBy === 'hover' && !this.popup.isPinned() && !this.popup.isHovering()) {
+        this.activeRequestId += 1;
+        this.popup.close(false);
+      }
+    }, this.closeDelayMs);
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.active) return;
+    if (event.key === 'Alt' && !event.repeat && !event.ctrlKey && !event.metaKey) {
+      this.altKeyHeld = true;
+      if (
+        this.lastPointer &&
+        !this.popup?.isHovering() &&
+        !this.popup?.isPinned() &&
+        this.getSettings().webHoverLookupEnabled !== false
+      ) {
+        this.scheduleHoverHitTest(this.lastPointer.x, this.lastPointer.y);
+      }
+    }
+  };
+
+  private readonly onKeyUp = (event: KeyboardEvent): void => {
+    if (!this.active) return;
+    if (event.key === 'Alt' || !event.altKey) {
+      this.altKeyHeld = false;
+      this.win.clearTimeout(this.hoverTimer);
+      if (this.openedBy === 'hover' && !this.popup?.isPinned() && !this.popup?.isHovering()) {
+        this.activeRequestId += 1;
+        this.popup?.close(false);
+      }
+    } else if (event.shiftKey || event.key === 'Shift') {
+      this.scheduleSelectionEvaluation();
+    }
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.altKeyHeld = false;
+    this.win.clearTimeout(this.hoverTimer);
+    if (this.openedBy === 'hover' && !this.popup?.isPinned()) {
+      this.activeRequestId += 1;
+      this.popup?.close(false);
+    }
+  };
+
+  private readonly onMouseUp = (event: MouseEvent): void => {
+    if (!this.active || this.isEventInsideHost(event.target)) return;
+    this.scheduleSelectionEvaluation(0);
+  };
+
+  private readonly onSelectionChange = (): void => {
+    if (!this.active) return;
+    this.scheduleSelectionEvaluation(this.selectionDelayMs);
+  };
+
+  private scheduleSelectionEvaluation(delayMs = this.selectionDelayMs): void {
+    this.win.clearTimeout(this.selectionTimer);
+    if (delayMs <= 0) {
+      this.evaluateSelection();
+    } else {
+      this.selectionTimer = this.win.setTimeout(() => this.evaluateSelection(), delayMs);
+    }
+  }
+
+  private evaluateSelection(): void {
+    if (!this.active || this.getSettings().webSelectionLookupEnabled === false) {
+      this.hideSelectionTrigger();
+      return;
+    }
+    const activeEl = this.doc.activeElement;
+    if (activeEl && isExcludedWebTarget(activeEl, this.win)) {
+      this.hideSelectionTrigger();
+      return;
+    }
+    const sel = this.doc.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      this.hideSelectionTrigger();
+      return;
+    }
+    if (
+      isExcludedWebTarget(sel.anchorNode, this.win) ||
+      isExcludedWebTarget(sel.focusNode, this.win)
+    ) {
+      this.hideSelectionTrigger();
+      return;
+    }
+
+    const rawText = sel.toString().trim();
+    if (!rawText || rawText.length > 5000 || !HAN_CHAR_RE.test(rawText)) {
+      this.hideSelectionTrigger();
+      return;
+    }
+
+    const range = sel.getRangeAt(0);
+    const rect = getSelectionRect(range);
+    const firstHanOffset = rawText.search(HAN_CHAR_RE);
+    this.pendingSelection = {
+      text: rawText,
+      firstHanOffset: firstHanOffset >= 0 ? firstHanOffset : 0,
+      rect,
+      range: range.cloneRange(),
+      contextSentence: extractSelectionContext(range, rawText)
+    };
+    this.showSelectionTrigger(rect);
+  }
+
+  private showSelectionTrigger(rect: RectSnapshot): void {
+    if (!this.selectionTrigger) return;
+    const en = this.getSettings().uiLocale === 'en';
+    const label = en ? 'Look up selected Chinese text' : 'Tra nghĩa đoạn chữ Hán đã chọn';
+    this.selectionTrigger.setAttribute('aria-label', label);
+    this.selectionTrigger.title = label;
+    this.selectionTrigger.hidden = false;
+    this.positionSelectionTrigger(rect);
+  }
+
+  private positionSelectionTrigger(rect: RectSnapshot): void {
+    if (!this.selectionTrigger || this.selectionTrigger.hidden) return;
+    const bounds = getViewportBounds(this.win, this.doc);
+    const width = this.selectionTrigger.offsetWidth || 34;
+    const height = this.selectionTrigger.offsetHeight || 26;
+    const anchor = {
+      ...rect,
+      left: rect.right > rect.left ? rect.right + 4 : rect.left
+    };
+    const pos = clampPopupPosition(anchor, width, height, bounds, 6);
+    this.selectionTrigger.style.left = `${pos.left}px`;
+    this.selectionTrigger.style.top = `${pos.top}px`;
+  }
+
+  private hideSelectionTrigger(): void {
+    this.pendingSelection = null;
+    if (this.selectionTrigger) {
+      this.selectionTrigger.hidden = true;
+    }
+  }
+
+  private onSelectionTriggerClick(): void {
+    const snapshot = this.pendingSelection;
+    if (!snapshot || !this.active) return;
+    this.hideSelectionTrigger();
+    void this.performSelectionLookup(snapshot);
+  }
+
+  private async performHoverLookup(hit: CaretHitResult): Promise<void> {
+    if (!this.popup) return;
+    const reqId = ++this.activeRequestId;
+    const popupReqId = this.popup.nextRequestId();
+    const en = this.getSettings().uiLocale === 'en';
+
+    this.openedBy = 'hover';
+    this.activeSpanRange = null;
+    this.lastAnchorRect = hit.anchorRect;
+    this.popup.openShell(hit.anchorRect, false);
+    this.popup.setHeadword(hit.text[hit.anchorOffset] || '', '', hit.contextSentence);
+    this.popup.showLoading(en);
+
+    try {
+      const match = await this.adapter.lookupSpan(hit.text, hit.anchorOffset);
+      if (this.isStale(reqId, popupReqId)) return;
+      if (!match) {
+        this.popup.close(false);
+        return;
+      }
+
+      const spanRange = hit.createSpanRange(match.start, match.end);
+      if (spanRange) {
+        this.activeSpanRange = spanRange;
+        const rect = snapshotRect(spanRange.getBoundingClientRect());
+        if (rect.width > 0 || rect.height > 0) {
+          this.lastAnchorRect = rect;
+        }
+      }
+
+      this.renderSpanMatch(match, hit.contextSentence, reqId, popupReqId);
+    } catch {
+      if (this.isStale(reqId, popupReqId)) return;
+      this.popup.showError(en);
+    }
+  }
+
+  private async performSelectionLookup(selection: PendingSelection): Promise<void> {
+    if (!this.popup) return;
+    const reqId = ++this.activeRequestId;
+    const popupReqId = this.popup.nextRequestId();
+    const en = this.getSettings().uiLocale === 'en';
+
+    this.openedBy = 'selection';
+    this.activeHoverKey = '';
+    this.activeSpanRange = selection.range;
+    this.lastAnchorRect = selection.rect;
+    this.popup.openShell(selection.rect, false);
+    const previewWord = selection.text.slice(selection.firstHanOffset, selection.firstHanOffset + 4);
+    this.popup.setHeadword(previewWord, '', selection.contextSentence);
+    this.popup.showLoading(en);
+
+    try {
+      const match = await this.adapter.lookupSpan(selection.text, selection.firstHanOffset);
+      if (this.isStale(reqId, popupReqId)) return;
+      if (!match) {
+        this.popup.showError(en);
+        return;
+      }
+
+      this.renderSpanMatch(match, selection.contextSentence, reqId, popupReqId);
+    } catch {
+      if (this.isStale(reqId, popupReqId)) return;
+      this.popup.showError(en);
+    }
+  }
+
+  private isStale(reqId: number, popupReqId: number): boolean {
+    return (
+      this.destroyed ||
+      !this.active ||
+      !this.popup ||
+      reqId !== this.activeRequestId ||
+      !this.popup.isCurrentRequest(popupReqId)
+    );
+  }
+
+  private renderSpanMatch(
+    match: DictionarySpanMatch,
+    contextSentence: string,
+    reqId: number,
+    popupReqId: number
+  ): void {
+    if (!this.popup) return;
+    const en = this.getSettings().uiLocale === 'en';
+    const entry = match.entry ?? characterToDictionaryEntry(match.characters[0], en);
+    if (!entry) {
+      this.popup.showError(en);
+      return;
+    }
+
+    this.renderAlternativeChips(
+      [match.matchedWord, ...match.alternatives.slice(0, 4)],
+      match.matchedWord,
+      contextSentence
+    );
+    this.showResolvedEntry(entry, contextSentence);
+
+    if (this.isStale(reqId, popupReqId)) return;
+    this.popup.reposition();
+  }
+
+  private renderAlternativeChips(
+    words: string[],
+    activeWord: string,
+    contextSentence: string
+  ): void {
+    if (!this.popup) return;
+    const uniqueWords = Array.from(new Set(words.filter(Boolean)));
+    this.popup.optionsContainer.replaceChildren();
+    if (uniqueWords.length <= 1) return;
+
+    for (const word of uniqueWords) {
+      const button = this.doc.createElement('button');
+      button.type = 'button';
+      button.textContent = word;
+      button.setAttribute('aria-pressed', String(word === activeWord));
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-pressed') === 'true') return;
+        void this.selectAlternativeWord(word, uniqueWords, contextSentence);
+      });
+      this.popup.optionsContainer.append(button);
+    }
+  }
+
+  private async selectAlternativeWord(
+    word: string,
+    allWords: string[],
+    contextSentence: string
+  ): Promise<void> {
+    if (!this.popup) return;
+    const reqId = ++this.activeRequestId;
+    const popupReqId = this.popup.nextRequestId();
+    const en = this.getSettings().uiLocale === 'en';
+
+    this.renderAlternativeChips(allWords, word, contextSentence);
+    this.popup.setHeadword(word, '', contextSentence);
+    this.popup.showLoading(en);
+
+    try {
+      const resolved = await this.adapter.lookupWordOffline(word);
+      if (this.isStale(reqId, popupReqId)) return;
+      const entry = isDictionaryEntry(resolved)
+        ? resolved
+        : characterToDictionaryEntry(resolved ?? undefined, en);
+      if (!entry) {
+        this.popup.showError(en);
+        return;
+      }
+      this.showResolvedEntry(entry, contextSentence);
+    } catch {
+      if (this.isStale(reqId, popupReqId)) return;
+      this.popup.showError(en);
+    }
+  }
+
+  private showResolvedEntry(entry: DictionaryEntry, contextSentence: string): void {
+    if (!this.popup) return;
+    const en = this.getSettings().uiLocale === 'en';
+    const primaryPinyin = entry.readings[0]?.pinyin ?? '';
+    this.popup.setHeadword(entry.word, primaryPinyin, contextSentence);
+    this.popup.showDictionaryEntry(
+      entry,
+      { before: '', after: '', pinyin: primaryPinyin },
+      en,
+      (pinyin) =>
+        this.adapter.translateSenses
+          ? this.adapter.translateSenses(entry.word, pinyin)
+          : Promise.reject(new Error('Translation unavailable'))
+    );
+  }
+}

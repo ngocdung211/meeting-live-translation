@@ -1,0 +1,126 @@
+const EXTENSION_HOST_SELECTOR = [
+  '#mbt-overlay-host',
+  '#mbt-notebooklm-helper-host',
+  '#mbt-web-learning-host',
+  '[data-mbt-extension-ui="true"]'
+].join(', ');
+
+const YOUTUBE_CAPTION_SELECTOR = [
+  '.ytp-caption-window-container',
+  '.caption-window',
+  '.ytp-caption-segment',
+  '.caption-visual-line'
+].join(', ');
+
+const MEET_CAPTION_ARIA_KEYWORDS = [
+  'caption',
+  'captions',
+  'phụ đề',
+  'phu de',
+  '字幕',
+  'subtítulo',
+  'subtitulo',
+  'sous-titre',
+  'untertitel',
+  '자막',
+  'คำบรรยาย'
+];
+
+const NON_CONTENT_SELECTOR = [
+  'input',
+  'textarea',
+  'select',
+  'option',
+  '[contenteditable="true"]',
+  '[contenteditable=""]',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="combobox"]',
+  'code',
+  'pre',
+  'kbd',
+  'samp',
+  'script',
+  'style',
+  'noscript',
+  'template',
+  'svg',
+  'canvas',
+  'video',
+  'audio',
+  'iframe',
+  'object',
+  'embed',
+  'rt',
+  'rp',
+  '[hidden]',
+  '[aria-hidden="true"]'
+].join(', ');
+
+function isElementHiddenByStyle(el: Element, win?: Window): boolean {
+  const targetWin = win ?? el.ownerDocument?.defaultView;
+  if (!targetWin || typeof targetWin.getComputedStyle !== 'function') return false;
+  let current: Element | null = el;
+  while (current && current.nodeType === Node.ELEMENT_NODE) {
+    try {
+      const style = targetWin.getComputedStyle(current);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse'
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function isInsideMeetCaptionRegion(el: Element): boolean {
+  if (el.closest('[data-mbt-hidden="1"], [data-mbt-caption-surface="true"]')) {
+    return true;
+  }
+  const region = el.closest('[role="region"], [role="log"]');
+  if (!region) return false;
+  const label = (region.getAttribute('aria-label') || '').toLowerCase();
+  return MEET_CAPTION_ARIA_KEYWORDS.some((kw) => label.includes(kw));
+}
+
+/**
+ * Returns true when `node` belongs to extension UI, Meet/YouTube live Caption Surfaces,
+ * editable inputs, code blocks, ruby phonetic annotations, or hidden DOM.
+ */
+export function isExcludedWebTarget(node: Node | null, win?: Window): boolean {
+  if (!node) return true;
+
+  const root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+  if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
+    return isExcludedWebTarget(root.host, win);
+  }
+
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  if (!el) return true;
+
+  if (el.closest(EXTENSION_HOST_SELECTOR)) return true;
+  if (el.closest(YOUTUBE_CAPTION_SELECTOR)) return true;
+  if (isInsideMeetCaptionRegion(el)) return true;
+  if (el.closest(NON_CONTENT_SELECTOR)) return true;
+  if (isElementHiddenByStyle(el, win)) return true;
+
+  return false;
+}
+
+/**
+ * Returns true if `el` itself or any ancestor is an extension host or live Caption Surface
+ * (used when walking block subtrees without discarding ordinary page elements).
+ */
+export function isExtensionOrCaptionContainer(el: Element): boolean {
+  return Boolean(
+    el.closest(EXTENSION_HOST_SELECTOR) ||
+      el.closest(YOUTUBE_CAPTION_SELECTOR) ||
+      isInsideMeetCaptionRegion(el)
+  );
+}

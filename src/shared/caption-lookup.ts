@@ -350,6 +350,10 @@ export class CaptionLookup {
 
   private buildContextSentence(choice: LookupChoice): string {
     const scope = this.resolveAnchorItem();
+    const explicitSource = scope?.dataset.sourceText || scope?.dataset.copySource;
+    if (explicitSource?.trim()) {
+      return explicitSource.trim();
+    }
     if (scope) {
       const tokens = Array.from(scope.querySelectorAll<HTMLElement>(CONTEXT_TOKEN))
         .map((node) => tokenWord(node))

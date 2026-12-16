@@ -1,3 +1,4 @@
+import { recordTranslation } from '../shared/translation-history';
 import {
   detectChineseSourceCandidates,
   formatPageTranslationError,
@@ -287,6 +288,12 @@ export async function coordinatePageTranslation(
         await setCachedPageTranslation({ sourceText: text, sourceLanguage: last.sourceLanguage,
           targetLanguage, provider, translatedText: last.translatedText, model: last.model
         }, { enabled: true }).catch(() => {});
+      }
+      if (signal.aborted) return failure('CANCELLED');
+      if (!explain) {
+        // Keep site restrictions on replay without storing the page URL.
+        const restricted = message.mode === 'local_only' || isHostnameBlacklisted(hostname, settings.localOnlySites);
+        await recordTranslation(text, last.translatedText, restricted).catch(() => {});
       }
       if (signal.aborted) return failure('CANCELLED');
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };

@@ -140,6 +140,38 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('records only opted-in translations, retaining the newest 500 without URLs or cache dependence', async () => {
+  const network = vi.fn();
+  const env = await createBackgroundHarness({
+    fetchImpl: network,
+    initialSettings: { pageTranslationCacheEnabled: false, pageTranslationMode: 'auto_local', pageOnlineConsent: true },
+    sidePanelOpen: true,
+    sidePanelLocalHandler: () => ({ ok: true, translatedText: 'Đài Loan', providerLabel: 'Local' })
+  });
+  const translate = (i: number) => env.sendToBg({
+    type: 'TRANSLATE_PAGE_TEXT', requestId: String(i), text: '台灣' + i
+  });
+  const { readHistory } = await import('../src/shared/translation-history');
+  await translate(0);
+  expect(await readHistory()).toEqual([]);
+  env.store.translationHistoryEnabled = true;
+  for (let i = 1; i <= 501; i++) await translate(i);
+  env.store.translationHistoryEnabled = false;
+  await translate(502);
+  const entries = await readHistory();
+  expect(entries).toHaveLength(500);
+  expect(entries).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: '台灣2', result: 'Đài Loan', time: expect.any(Number) })
+  ]));
+  expect(entries[0].source).toBe('台灣501');
+  expect(JSON.stringify(entries)).not.toContain('wikipedia');
+  expect(await getTranslationCacheCount()).toBe(0);
+  Object.assign(env.store.mbt_settings_v1 as object, { pageOnlineConsent: false, pageTranslationMode: 'google_first' });
+  await env.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'retry', text: entries[0].source,
+    mode: 'auto_local', allowRemoteFallback: false, bypassCache: true });
+  expect(network).not.toHaveBeenCalled();
+});
+
 describe('Background Page Translation routing, Offscreen & Live Caption isolation', () => {
   it('declares offscreen permission in manifest.json', () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), 'public/manifest.json'), 'utf8')) as {

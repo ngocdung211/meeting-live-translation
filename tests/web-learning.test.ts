@@ -157,6 +157,11 @@ describe('WebLearningController — gating, Hover Lookup, Selection Lookup & Sta
     const popup = shadow.querySelector<HTMLElement>('.mbt-lookup')!;
     expect(popup.hidden).toBe(true);
 
+    const highlights = new Map<string, Set<Range>>();
+    vi.stubGlobal('CSS', { ...CSS, highlights });
+    vi.stubGlobal('Highlight', class extends Set<Range> {
+      constructor(range: Range) { super([range]); }
+    });
     // Hover with Alt held opens longest matching word
     p.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, clientX: 10, clientY: 10 }));
     await vi.advanceTimersByTimeAsync(60);
@@ -165,6 +170,8 @@ describe('WebLearningController — gating, Hover Lookup, Selection Lookup & Sta
     expect(popup.hidden).toBe(false);
     expect(popup.querySelector('strong')?.textContent).toBe('潛力');
     expect(popup.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('tiềm lực');
+
+    expect([...highlights.get('mbt-phrase') ?? []].map(String)).toEqual(['潛力']);
 
     // Alternative word chip switches entry offline
     const altBtn = Array.from(popup.querySelectorAll<HTMLButtonElement>('.mbt-lookup-options button'))
@@ -178,6 +185,9 @@ describe('WebLearningController — gating, Hover Lookup, Selection Lookup & Sta
     // Releasing Alt dismisses unpinned hover popup
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }));
     expect(popup.hidden).toBe(true);
+
+    expect(highlights.size).toBe(0);
+    vi.unstubAllGlobals();
 
     // Re-open with Alt+Hover, move pointer into popup, then release Alt -> stays open!
     p.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, clientX: 10, clientY: 10 }));

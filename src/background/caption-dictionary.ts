@@ -1,3 +1,4 @@
+import { editorialPhrases } from './editorial-phrases';
 import { convert, pinyin, pinyin as toSentencePinyin } from 'pinyin-pro';
 import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { formatShortGloss, glossItemKey } from '../shared/inline-gloss';
@@ -128,6 +129,11 @@ async function loadDictionary(): Promise<LoadedDictionary> {
   const decoded = response.body.pipeThrough(new DecompressionStream('gzip'));
   const payload: DataRow[] | DictionaryBundlePayload = await new Response(decoded).json();
   const rows = Array.isArray(payload) ? payload : payload.entries;
+  // Append so the bundle's example and synonym row references stay stable.
+  for (const [traditional, simplified, pinyin, meaning] of editorialPhrases) {
+    rows.push([traditional, simplified, [[pinyin, []]]]);
+    editorial[traditional] = { [pinyin]: [{ meaning }] };
+  }
   const rawChars = Array.isArray(payload) ? {} : (payload.characters ?? {});
   const examples = Array.isArray(payload) ? [] : (payload.examples ?? []);
   const rawExampleRefs = Array.isArray(payload) ? {} : (payload.exampleRefs ?? {});

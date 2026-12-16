@@ -74,7 +74,7 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
       copyText
     };
 
-    const settings = {...DEFAULT_SETTINGS};
+    const settings = {...DEFAULT_SETTINGS, pageOnlineConsent: true};
     const ctrl = new WebLearningController({
       url: 'https://example.org/news',
       getSettings: () => settings,
@@ -157,9 +157,26 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     await flush();
     expect(translatePageText).toHaveBeenCalledTimes(2);
 
+    const explain = study.querySelector<HTMLButtonElement>('.mbt-tr-explain')!;
+    explain.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    expect(translatePageText).toHaveBeenCalledTimes(2);
+    translatePageText.mockImplementationOnce(async req => ({
+      ok: true, requestId: req.requestId, sourceText: req.text, provider: 'gemini',
+      sourceLanguage: 'zh-Hant', targetLanguage: 'vi', providerLabel: 'Gemini',
+      translatedText: 'Ngữ pháp'
+    }));
+    explain.click();
+    await flush();
+    expect(translatePageText.mock.calls[2][0].explain).toBe(true);
+    expect(study.textContent).toContain('Ngữ pháp');
+    expect(card.querySelector('.mbt-tr-output')?.textContent).toContain('Ngành bán dẫn');
+    explain.click();
+
     // Escape closes unpinned card
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(card.hidden).toBe(true);
+    await flush();
+    expect(study.textContent).not.toContain('Ngành bán dẫn');
 
     ctrl.destroy();
   });

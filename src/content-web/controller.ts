@@ -82,6 +82,7 @@ export interface WebLearningAdapter {
     requestId: string;
     text: string;
     mode?: PageTranslationMode;
+    explain?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
@@ -291,6 +292,7 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
         requestId: req.requestId,
         text: req.text,
         mode: req.mode,
+        explain: req.explain,
         allowRemoteFallback: req.allowRemoteFallback
       })) as PageTranslationResult | undefined;
       if (response && typeof response.ok === 'boolean') {

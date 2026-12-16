@@ -712,3 +712,42 @@ describe('WebLearningController & initWebLearning — live Reading Mode & Lookup
     destroyWebLearning();
   });
 });
+
+it('filters familiar readings independently across scripts and restores cached readings on undo', async () => {
+  document.body.innerHTML = '<a>銀行银行愛</a>';
+  const link = document.querySelector('a')!;
+  const annotate = vi.fn(async () => [['銀行', '银行', '愛'].map(text => ({
+    text, reading: 'py', hanViet: 'hv'
+  }))]);
+  const reader = new ReadingModeAnnotator({ annotate });
+  const prefs = { hsk: 1, filterPinyin: true, filterHanViet: false };
+  await reader.setMode('both', prefs, ['银行']);
+  expect(link.querySelectorAll('rt')).toHaveLength(3);
+  expect(link.querySelector('[data-reading=pinyin]')).toBeNull();
+  await reader.setMode('both', prefs, []);
+  expect(link.querySelectorAll('rt')).toHaveLength(5);
+  await reader.setMode('both', { ...prefs, hsk: 3, filterPinyin: false, filterHanViet: true });
+  expect(link.querySelectorAll('rt')).toHaveLength(3);
+  expect(link.querySelector('[data-reading=han-viet]')).toBeNull();
+  expect(annotate).toHaveBeenCalledTimes(1);
+  reader.destroy();
+  expect(link.textContent).toBe('銀行银行愛');
+});
+
+it('styles difficult readings separately with bounded sizes and highlight opacity', async () => {
+  document.body.textContent = '銀行';
+  const reader = new ReadingModeAnnotator({
+    annotate: async () => [[{ text: '銀行', reading: 'yín háng', hanViet: 'ngân hàng' }]]
+  });
+  await reader.setMode('both', {
+    hsk: 2, pinyinSize: 160, hanVietSize: 40, highlightOpacity: 50,
+    highlightColor: '#ff0000', pinyinColor: '#123456', hanVietColor: '#abcdef'
+  });
+  const [above, below] = document.querySelectorAll('rt');
+  expect(above.style.fontSize).toBe('0.93em');
+  expect(below.style.fontSize).toBe('0.31em');
+  expect(above.style.color).toBeTruthy();
+  expect(below.style.color).not.toBe(above.style.color);
+  expect(document.querySelector('ruby')!.style.backgroundColor).toBeTruthy();
+  reader.destroy();
+});

@@ -13,6 +13,36 @@ export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode,
   return ACTIVE_READING_MODES.some((value) => value === mode);
 }
 
+export interface ReadingAppearance {
+  hsk?: number;
+  filterPinyin?: boolean;
+  filterHanViet?: boolean;
+  pinyinSize?: number;
+  hanVietSize?: number;
+  pinyinColor?: string;
+  hanVietColor?: string;
+  highlightColor?: string;
+  highlightOpacity?: number;
+}
+
+export function normalizeReadingAppearance(value: ReadingAppearance = {}) {
+  const bound = (n: number | undefined, min: number, max: number, fallback: number) =>
+    Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n!))) : fallback;
+  const color = (input?: string) => typeof input === 'string' && /^#[a-f0-9]{6}$/i.test(input)
+    ? input : '';
+  return {
+    hsk: bound(value.hsk, 0, 6, 0),
+    filterPinyin: value.filterPinyin === true,
+    filterHanViet: value.filterHanViet === true,
+    pinyinSize: bound(value.pinyinSize, 50, 150, 100),
+    hanVietSize: bound(value.hanVietSize, 50, 150, 100),
+    pinyinColor: color(value.pinyinColor),
+    hanVietColor: color(value.hanVietColor),
+    highlightColor: color(value.highlightColor) || '#ffcc00',
+    highlightOpacity: bound(value.highlightOpacity, 0, 100, 0)
+  };
+}
+
 export interface ReadingAnnotationToken {
   text: string;
   reading?: string;
@@ -124,6 +154,7 @@ export interface ExtensionSettings {
   showFloatingBox: boolean;
   sentenceShortcut?: 'alt_shift' | 'ctrl_shift' | 'off';
   webHoverLookupEnabled?: boolean;
+  readingAppearance?: ReadingAppearance;
   cardWidth?: number;
   cardIconSize?: number;
   cardChineseSize?: number;
@@ -185,6 +216,7 @@ export type WebLearningPublicSettings = Pick<
   | 'webLearningEnabled'
   | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
+  | 'readingAppearance'
   | 'cardWidth'
   | 'cardIconSize'
   | 'cardChineseSize'
@@ -232,6 +264,7 @@ export function pickWebLearningPublicSettings(
     webLearningEnabled: s.webLearningEnabled !== false,
     sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
+    ...(s.readingAppearance && { readingAppearance: normalizeReadingAppearance(s.readingAppearance) }),
     cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
     cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
     cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),

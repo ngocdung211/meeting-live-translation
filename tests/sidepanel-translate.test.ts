@@ -461,3 +461,46 @@ it('requires opt-in for automatic online routing and remembers revocation', asyn
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: false});
 });
+
+it('reopens local history, filters, copies and retranslates with current consent, and removes entries', async () => {
+  const env = setupSidePanelHarness();
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('Translator', {
+    availability: async () => 'available',
+    create: async () => ({ translate: async (text: string) => 'vi-' + text })
+  });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  const get = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+  get('#translation-history summary').click();
+  await vi.waitFor(() => expect(get('#history-enabled')?.hasAttribute('disabled')).toBe(false));
+  get('#history-enabled').click();
+  await vi.waitFor(() => expect(env.store.translationHistoryEnabled).toBe(true));
+  for (const text of ['台灣', '今天']) {
+    (get('#inp-translate-source') as HTMLTextAreaElement).value = text;
+    get('#btn-translate-local').click();
+    await vi.waitFor(() => expect(get('#history-list').textContent).toContain(text));
+  }
+  get('#translation-history summary').click();
+  await vi.waitFor(() => expect(get('#history-list').children).toHaveLength(0));
+  get('#translation-history summary').click();
+  await vi.waitFor(() => expect(get('#history-list').children).toHaveLength(2));
+  const search = get('#history-search') as HTMLInputElement;
+  search.value = '台灣';
+  search.dispatchEvent(new Event('input'));
+  await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('今天'));
+  get('[data-history-copy]').click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('vi-台灣'));
+  get('[data-history-retry]').click();
+  await vi.waitFor(() => expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'TRANSLATE_PAGE_TEXT', text: '台灣', allowRemoteFallback: false, bypassCache: true
+  })));
+  get('[data-history-delete]').click();
+  await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('台灣'));
+  search.value = '';
+  search.dispatchEvent(new Event('input'));
+  await vi.waitFor(() => expect(get('#history-list').textContent).toContain('今天'));
+  get('#history-clear').click();
+  await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('今天'));
+});

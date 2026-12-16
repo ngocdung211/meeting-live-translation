@@ -1,3 +1,5 @@
+import { setupHistory } from './history-view';
+import { recordTranslation } from '../shared/translation-history';
 import { annotateWords, knownReadings, readingVisibility } from '../shared/learning-readings';
 import {
   watchTranslationProgress,
@@ -43,6 +45,11 @@ export class TranslateTabController {
 
   constructor(private readonly deps: TranslateTabDeps) {
     this.wireEvents();
+    setupHistory(this.isEn(), this.deps.copyText, (source, localOnly) => {
+      this.getEl<HTMLTextAreaElement>('inp-translate-source')!.value = source;
+      this.updateCharCounter();
+      void this.runRemoteTranslation(true, false, localOnly);
+    });
     this.updateCharCounter();
     this.syncSettingsState();
     void this.refreshAvailability();
@@ -356,6 +363,7 @@ export class TranslateTabController {
         if (cached) {
           this.activeAbort = null;
           this.setBusy(false);
+          void recordTranslation(validation.text, cached.translatedText, true).catch(() => {});
           this.renderSuccess({
             ok: true,
             requestId,
@@ -419,6 +427,7 @@ export class TranslateTabController {
           { enabled: true }
         );
       }
+      void recordTranslation(result.sourceText, result.translatedText, true).catch(() => {});
       this.renderSuccess({...result, providerLabel: result.providerLabel + ' · ' + (Date.now() - started) + ' ms'});
       void this.refreshAvailability();
       return;
@@ -449,8 +458,8 @@ export class TranslateTabController {
     }
   }
 
-  async runRemoteTranslation(bypassCache = false, explicit = true): Promise<void> {
-    if (this.deps.getSettings().pageTranslationMode === 'local_only') {
+  async runRemoteTranslation(bypassCache = false, explicit = true, localOnly = false): Promise<void> {
+    if (explicit && this.deps.getSettings().pageTranslationMode === 'local_only') {
       return;
     }
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
@@ -495,7 +504,7 @@ export class TranslateTabController {
         text: validation.text,
         sourceLanguage: this.deps.getSettings().sourceLang,
         targetLanguage: 'vi',
-        mode: explicit ? 'remote_fallback' : 'auto_local',
+        mode: localOnly ? 'local_only' : explicit ? 'remote_fallback' : 'auto_local',
         allowRemoteFallback: explicit,
         bypassCache
       })) as PageTranslationResult | undefined;

@@ -2012,3 +2012,29 @@ input.box-height-field {
   content: attr(data-han-viet);
   font-size: var(--translate-hv);
 }
+
+#translation-history summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+#translation-history label,
+#history-list article {
+  display: block;
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+#history-list article {
+  border-bottom: 1px solid currentColor;
+  content-visibility: auto;
+}
+
+#history-list button {
+  margin: 4px 4px 0 0;
+}
+
+#history-search {
+  min-width: 0;
+  flex: 1;
+}

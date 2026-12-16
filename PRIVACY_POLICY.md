@@ -24,6 +24,7 @@ The following capabilities execute **100% locally on your device** with **zero r
   - **Security Limitation:** Browser extension storage (`chrome.storage.local`) is **not** a hardware-backed or encrypted secret vault. Any API key you enter is stored locally in `chrome.storage.local` on your device and is accessed only inside the privileged extension background worker (and Side Panel settings/Mic UI for Groq), never injected into webpage DOMs or content scripts.
 - **Vocabulary & Translation Cache (`IndexedDB`):**
   - Personal **Vocabulary Items** are stored in extension-origin `IndexedDB`.
+  - **Translation History** is off by default. Enabling it in Side Panel Translate saves the last 500 source texts, translations, timestamps and Local Only flags in a separate local IndexedDB database. Page URLs are omitted. Turning it off stops recording. Delete one entry or clear all in the same panel. Retranslation uses current provider permissions.
   - The optional **Page Translation Cache** (`pageTranslationCacheEnabled`) is **disabled by default**. When opted in, it stores bounded local translation cache entries in `IndexedDB` and can be cleared at any time in **Settings → Page Translation & Cache**.
 
 You can remove your API keys, clear cached translations, delete vocabulary items or meeting sessions, or disable web learning / blacklist any site at any time in the Side Panel, or remove all stored data by uninstalling the extension.

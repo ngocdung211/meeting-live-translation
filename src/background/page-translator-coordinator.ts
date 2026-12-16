@@ -1,3 +1,4 @@
+import { recordTranslation } from '../shared/translation-history';
 import {
   detectChineseSourceCandidates,
   formatPageTranslationError,
@@ -284,6 +285,8 @@ export async function coordinatePageTranslation(
           targetLanguage, provider, translatedText: last.translatedText, model: last.model
         }, { enabled: true }).catch(() => {});
       }
+      if (signal.aborted) return failure('CANCELLED');
+      await recordTranslation(text, last.translatedText, localOnly).catch(() => {});
       if (signal.aborted) return failure('CANCELLED');
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };
     }

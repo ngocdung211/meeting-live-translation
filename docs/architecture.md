@@ -31,3 +31,7 @@ Reading Mode, thẻ dịch, tab Dịch và phụ đề dùng chung ngưỡng HSK
 - **PWA di động:** Có điểm vào và quy trình build riêng (`npm run build:mobile`), dùng chung các mô-đun nền tảng ở `src/shared/`. [Điểm vào Mobile](../src/mobile/index.ts) · [Build PWA](../scripts/build-mobile.mjs)
 - **Kiểm thử đơn vị & tích hợp (Vitest):** `npm test` chạy toàn bộ bộ kiểm thử `tests/*.test.ts` trong môi trường `happy-dom` / Node + `fake-indexeddb` cho phụ đề, từ điển, từ vựng, dịch trang, **Reading Mode**, **Hover Lookup**, **Selection Lookup**, và bảng Cài đặt/Side Panel.
 - **Kiểm thử E2E extension (Playwright):** `npm run test:e2e` nạp extension đã build tại `dist/` vào Chromium với fixture HTML cục bộ để xác minh `Alt+Hover` caret hit-testing, selection trigger icon, **Reading Mode** bật/tắt giữ nguyên liên kết & event handler, điều hướng 4 tab **Side Panel**, và không phát sinh lưu lượng mạng từ xa trong quy trình từ điển offline. [Cấu hình Playwright](../playwright.config.ts) · [Bộ kiểm thử E2E](../e2e/extension.e2e.ts)
+
+### Lịch sử dịch
+
+[Bộ điều phối](../src/background/page-translator-coordinator.ts) và [bảng dịch cục bộ](../src/sidepanel/translate-view.ts) ghi bản dịch thành công vào [IndexedDB riêng](../src/shared/translation-history.ts) khi bật lưu lịch sử. Mỗi giao dịch chỉ giữ 500 mục mới nhất, không lưu URL. [Bảng lịch sử](../src/sidepanel/history-view.ts) hỗ trợ tìm, sao chép, xóa và gửi yêu cầu dịch lại qua bộ điều phối để kiểm tra quyền hiện tại.

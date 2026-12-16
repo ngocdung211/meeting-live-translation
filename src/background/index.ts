@@ -1013,7 +1013,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           const sent = sender.tab?.id ? chrome.tabs.sendMessage(sender.tab.id, update)
             : chrome.runtime.sendMessage(update);
           sent.catch(() => {});
-        });
+        }, sender.url === chrome.runtime.getURL('sidepanel.html'));
         sendResponse(result);
         break;
       }

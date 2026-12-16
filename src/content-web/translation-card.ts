@@ -247,6 +247,7 @@ export class TranslationCard {
   private readonly sourceEl: HTMLElement;
   private readonly loadingEl: HTMLElement;
   private readonly outputEl: HTMLElement;
+  private readonly speechNotice: HTMLElement;
   private readonly errorEl: HTMLElement;
   private readonly copyButton: HTMLButtonElement;
   private readonly retryButton: HTMLButtonElement;
@@ -390,13 +391,20 @@ export class TranslationCard {
     this.speakButton = this.doc.createElement('button');
     this.speakButton.type = 'button';
     this.speakButton.className = 'mbt-tr-speak';
-    const speak = () => speakChineseText(this.currentSourceText, this.getSettings(), {win: this.win});
-    this.speakButton.addEventListener('click', speak);
+    this.speechNotice = this.doc.createElement('div');
+    this.speechNotice.setAttribute('role', 'status');
+    const speak = (text: string) => {
+      const result = speakChineseText(text, this.getSettings(), {
+        win: this.win,
+        onErrorWarning: message => { this.speechNotice.textContent = message; }
+      });
+      this.speechNotice.textContent = result.warning ?? '';
+    };
+    this.speakButton.addEventListener('click', () => speak(this.currentSourceText));
     this.sourceEl.addEventListener('dblclick', event => {
       this.win.clearTimeout(this.lookupTimer);
       const unit = (event.target as Element).closest('.mbt-tr-unit');
-      if (unit) speakChineseText(unit.textContent!, this.getSettings(), {win: this.win});
-      else speak();
+      speak(unit?.textContent || this.currentSourceText);
     });
     this.saveButton = this.doc.createElement('button');
     this.saveButton.type = 'button';
@@ -443,6 +451,7 @@ export class TranslationCard {
       this.loadingEl,
       this.outputEl,
       this.errorEl,
+      this.speechNotice,
       actions,
       this.study
     );
@@ -699,6 +708,7 @@ export class TranslationCard {
 
     this.providerEl.hidden = true;
     this.outputEl.hidden = true;
+    this.speechNotice.textContent = '';
     this.errorEl.hidden = true;
     this.copyButton.hidden = true;
     this.retryButton.hidden = true;

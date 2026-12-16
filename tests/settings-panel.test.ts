@@ -164,7 +164,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     const voiceListeners: Array<() => void> = [];
     let voices: Array<{ lang: string; voiceURI: string; name: string; default?: boolean }> = [];
     vi.stubGlobal('speechSynthesis', {
-      getVoices: () => voices,
+      getVoices: () => voices.map(v => ({ localService: true, ...v })),
       addEventListener: (type: string, cb: () => void) => {
         if (type === 'voiceschanged') voiceListeners.push(cb);
       },

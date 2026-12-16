@@ -374,6 +374,8 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     );
 
     // Now test unavailable -> zero implicit Gemini call, user explicitly clicks Remote Fallback
+    document.getElementById('btn-translate-clear')?.click();
+    (document.getElementById('inp-translate-source') as HTMLTextAreaElement).value = '手動輸入';
     availStatus = 'unavailable';
     document.getElementById('btn-translate-local')?.click();
     await vi.advanceTimersByTimeAsync(0);
@@ -494,7 +496,7 @@ it('reopens local history, filters, copies and retranslates with current consent
   await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('vi-台灣'));
   get('[data-history-retry]').click();
   await vi.waitFor(() => expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
-    type: 'TRANSLATE_PAGE_TEXT', text: '台灣', allowRemoteFallback: false, bypassCache: true
+    type: 'TRANSLATE_PAGE_TEXT', mode: 'auto_local', text: '台灣', allowRemoteFallback: false, bypassCache: true
   })));
   get('[data-history-delete]').click();
   await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('台灣'));
@@ -503,4 +505,32 @@ it('reopens local history, filters, copies and retranslates with current consent
   await vi.waitFor(() => expect(get('#history-list').textContent).toContain('今天'));
   get('#history-clear').click();
   await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('今天'));
+});
+
+it('keeps unattributed history local across retry and language pack download', async () => {
+  const env = setupSidePanelHarness();
+  Object.assign(env.store.mbt_settings_v1 as object, { pageOnlineConsent: true });
+  env.store.translationHistoryEnabled = true;
+  vi.stubGlobal('Translator', {
+    availability: async () => 'downloadable',
+    create: async () => ({ translate: async () => 'local result' })
+  });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  const { recordTranslation, readHistory } = await import('../src/shared/translation-history');
+  await recordTranslation('歷史', 'old', false);
+  const click = (selector: string) => document.querySelector<HTMLElement>(selector)!.click();
+  click('#translation-history summary');
+  await vi.waitFor(() => expect(document.querySelector('[data-history-retry]')).toBeTruthy());
+  for (const button of ['[data-history-retry]', '#btn-translate-error-retry']) {
+    env.sendMessage.mockClear();
+    click(button);
+    await vi.waitFor(() => expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'TRANSLATE_PAGE_TEXT', mode: 'local_only'
+    })));
+  }
+  click('#btn-translate-download');
+  await vi.waitFor(async () => expect((await readHistory())[0]).toMatchObject({
+    result: 'local result', localOnly: true
+  }));
 });

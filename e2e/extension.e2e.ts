@@ -163,6 +163,46 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     });
   }
 
+  for (const scope of ['global', 'site']) {
+    test(`Local Only (${scope}) blocks online providers with consent and keeps pinned cards open`, async () => {
+      const worker = context.serviceWorkers()[0];
+      const previous = await worker.evaluate(async scope => {
+        const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({ mbt_settings_v1: {
+          ...settings, pageOnlineConsent: true,
+          pageTranslationMode: scope === 'global' ? 'local_only' : 'google_first',
+          localOnlySites: scope === 'site' ? ['127.0.0.1'] : []
+        } });
+        return settings;
+      }, scope);
+      const page = await context.newPage();
+      try {
+        await page.goto(`${server.baseUrl}/fixture.html`);
+        await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached' });
+        await page.locator('#passage-text').evaluate(el => window.getSelection()!.selectAllChildren(el));
+        await page.locator('.mbt-selection-trigger').click();
+        const card = page.locator('.mbt-tr-card');
+        await expect(card.locator('.mbt-tr-loading')).toBeHidden();
+        await expect(card.locator('.mbt-tr-remote-btn')).toBeHidden();
+        const pin = card.locator('.mbt-tr-pin');
+        await pin.click();
+        await expect(pin).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Escape');
+        await expect(card).toBeVisible();
+        await pin.click();
+        await page.keyboard.press('Escape');
+        await expect(card).toBeHidden();
+        expect(remoteRequests).toEqual([]);
+      } finally {
+        await page.close();
+        await worker.evaluate(async settings => {
+          if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
+          else await chrome.storage.local.remove('mbt_settings_v1');
+        }, previous);
+      }
+    });
+  }
+
   test('Study analyzes and saves words offline without changing the source', async () => {
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/fixture.html`);

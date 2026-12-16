@@ -296,7 +296,7 @@ describe('Side Panel Vocabulary tab', () => {
     vi.stubGlobal('speechSynthesis', {
       speak: speakMock,
       cancel: vi.fn(),
-      getVoices: () => voices
+      getVoices: () => voices.map(v => ({ localService: true, ...v }))
     });
     vi.stubGlobal(
       'SpeechSynthesisUtterance',

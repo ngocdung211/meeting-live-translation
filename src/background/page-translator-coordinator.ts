@@ -175,7 +175,8 @@ export async function coordinatePageTranslation(
   message: Extract<RuntimeMessage, { type: 'TRANSLATE_PAGE_TEXT' }>,
   settings: ExtensionSettings,
   hostname = '',
-  progress?: (provider: string) => void
+  progress?: (provider: string) => void,
+  manual = false
 ): Promise<PageTranslationResult> {
   const locale = settings.uiLocale || 'vi';
   const requestId = message.requestId || `pt-${Date.now()}`;
@@ -292,8 +293,8 @@ export async function coordinatePageTranslation(
       if (signal.aborted) return failure('CANCELLED');
       if (!explain) {
         // Keep site restrictions on replay without storing the page URL.
-        const restricted = message.mode === 'local_only' || isHostnameBlacklisted(hostname, settings.localOnlySites);
-        await recordTranslation(text, last.translatedText, restricted).catch(() => {});
+        const restricted = !manual || localOnly;
+        await recordTranslation(text, last.translatedText, restricted, manual).catch(() => {});
       }
       if (signal.aborted) return failure('CANCELLED');
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };

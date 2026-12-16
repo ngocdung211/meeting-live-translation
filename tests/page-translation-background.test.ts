@@ -160,6 +160,7 @@ it('records only opted-in translations, retaining the newest 500 without URLs or
   await translate(502);
   const entries = await readHistory();
   expect(entries).toHaveLength(500);
+  expect(entries[0].localOnly).toBe(true);
   expect(entries).toEqual(expect.arrayContaining([
     expect.objectContaining({ source: '台灣2', result: 'Đài Loan', time: expect.any(Number) })
   ]));

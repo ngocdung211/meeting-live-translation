@@ -10,12 +10,14 @@ import { testGroqApiKey } from '../shared/groq-whisper';
 import {
   computeChronologicalSessionTitles,
   consumePendingDictionaryDetails,
+  consumePendingPageTranslation,
   formatLocalDateYYYYMMDD,
   formatLocalTimeHHMM,
   getSettings,
   onSettingsChanged,
   saveSettings,
   setPendingDictionaryDetails,
+  setPendingPageTranslation,
   setTranslationMode
 } from '../shared/storage';
 import {
@@ -45,6 +47,7 @@ import {
   renderDictionaryDetailsView
 } from './dictionary-view';
 import { MicCaptureState, MicGroqController } from './mic-capture';
+import { TranslateTabController } from './translate-view';
 
 let activeLiveSession: MeetingSession | null = null;
 let archivedSessions: MeetingSession[] = [];
@@ -80,6 +83,7 @@ let activeSiteState: ActiveSiteState = {
 };
 let dictRequestId = 0;
 let lastDictionaryState: DictionaryDetailsViewData | null = null;
+let translateController: TranslateTabController | null = null;
 type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary';
 let activeTopTab: TopTabId = 'live';
 
@@ -254,7 +258,26 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCopied: 'Đã chép',
     btnCopyFail: 'Lỗi — Thử lại',
     btnRetry: 'Thử lại',
-    btnExplain: 'Giải thích'
+    btnExplain: 'Giải thích',
+    secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
+    lblPageTranslationCache: 'Lưu bộ nhớ đệm dịch trang (IndexedDB)',
+    lblClearTranslationCache: 'Xoá bộ nhớ đệm dịch trang',
+    btnClearTranslationCache: 'Xoá đệm',
+    geminiVaultNotice:
+      'Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.',
+    lblTranslateSource: 'Đoạn văn tiếng Trung cần dịch',
+    translateSourcePlaceholder: 'Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)...',
+    btnTranslateLocal: 'Dịch (Trên thiết bị)',
+    btnTranslateRemote: 'Dịch Gemini (Từ xa)',
+    translateDownloadDesc:
+      'Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.',
+    btnTranslateDownload: 'Tải gói ngôn ngữ & Dịch',
+    translateRemoteConsentDesc:
+      'Trình dịch trên thiết bị chưa sẵn sàng. Bạn có muốn gửi đoạn văn này tới Gemini API (sử dụng API Key đã cấu hình) không?',
+    btnTranslateRemoteConfirm: 'Cho phép dịch qua Gemini (Từ xa)',
+    btnOpenSettings: 'Mở Cài đặt',
+    lblTranslateOriginal: 'Văn bản gốc',
+    lblTranslateOutput: 'Bản dịch tiếng Việt'
   },
   en: {
     siteLabel: 'Site:',
@@ -393,7 +416,26 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCopied: 'Copied',
     btnCopyFail: 'Failed — Retry',
     btnRetry: 'Retry',
-    btnExplain: 'Explain'
+    btnExplain: 'Explain',
+    secPageTranslation: 'PAGE TRANSLATION & CACHE',
+    lblPageTranslationCache: 'Enable page translation cache (IndexedDB)',
+    lblClearTranslationCache: 'Clear page translation cache',
+    btnClearTranslationCache: 'Clear cache',
+    geminiVaultNotice:
+      'Security notice: Your API key is stored locally in <code>chrome.storage.local</code> (not a hardware-backed vault) and is only used inside the privileged background worker, never exposed to webpages.',
+    lblTranslateSource: 'Chinese text to translate',
+    translateSourcePlaceholder: 'Enter or paste Chinese text (up to 5,000 Unicode characters)...',
+    btnTranslateLocal: 'Translate (On-device)',
+    btnTranslateRemote: 'Translate via Gemini (Remote)',
+    translateDownloadDesc:
+      'The on-device Chinese–Vietnamese language pack needs a direct button click to download.',
+    btnTranslateDownload: 'Download Language Pack & Translate',
+    translateRemoteConsentDesc:
+      'Local Translator is not ready yet. Do you want to send this text to Gemini API (using your configured API key)?',
+    btnTranslateRemoteConfirm: 'Allow Gemini Remote Fallback',
+    btnOpenSettings: 'Open Settings',
+    lblTranslateOriginal: 'Original text',
+    lblTranslateOutput: 'Vietnamese translation'
   }
 };
 
@@ -900,6 +942,15 @@ async function initSidePanel(): Promise<void> {
   setupTopTabs(closeLookup);
   setupTabs(closeLookup);
   setupDictionaryTab();
+  translateController = new TranslateTabController({
+    getSettings: () => settings || DEFAULT_SETTINGS,
+    copyText: safeCopyText,
+    onActivateTranslateTab: () => switchTopTab('translate', closeLookup),
+    onOpenSettings: () => {
+      switchTopTab('live', closeLookup);
+      document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')?.click();
+    }
+  });
   setupTranscriptActions();
   setupExportActions();
   setupSettingsActions();
@@ -907,6 +958,11 @@ async function initSidePanel(): Promise<void> {
   const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
   if (pendingDetails?.word) {
     openDictionaryDetailsInPanel(pendingDetails, closeLookup);
+  }
+
+  const pendingTranslation = await consumePendingPageTranslation().catch(() => null);
+  if (pendingTranslation?.text) {
+    await translateController.loadPendingTranslation(pendingTranslation);
   }
 
   refreshActiveSiteState().catch(() => {});
@@ -946,6 +1002,7 @@ async function initSidePanel(): Promise<void> {
       populateLanguageDropdowns(next);
       populateSessionSelectors();
       if (lastDictionaryState) renderDictionaryState(lastDictionaryState);
+      translateController?.applyLocale(next.uiLocale || 'vi');
     }
     renderCurrentSiteBar();
     populateSettingsForm(next);
@@ -954,7 +1011,31 @@ async function initSidePanel(): Promise<void> {
     renderTranscript(true);
   });
 
-  chrome.runtime.onMessage.addListener((msg: RuntimeMessage) => {
+  chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+    if (msg.type === 'SIDEPANEL_LOCAL_TRANSLATE' && translateController) {
+      translateController
+        .handleBackgroundLocalTranslate(
+          msg.requestId,
+          msg.text,
+          msg.sourceLanguage,
+          msg.targetLanguage
+        )
+        .then(sendResponse)
+        .catch(() => sendResponse(undefined));
+      return true;
+    }
+    if (msg.type === 'SIDEPANEL_CHECK_TRANSLATOR' && translateController) {
+      translateController
+        .handleBackgroundLocalCheck(msg.sourceLanguage, msg.targetLanguage)
+        .then(sendResponse)
+        .catch(() => sendResponse(undefined));
+      return true;
+    }
+    if (msg.type === 'PAGE_TRANSLATION_REQUESTED') {
+      setPendingPageTranslation(null).catch(() => {});
+      translateController?.loadPendingTranslation(msg.payload).catch(() => {});
+      return false;
+    }
     if (msg.type === 'SEGMENT_TRANSLATED') {
       if (!activeLiveSession) {
         activeLiveSession = {
@@ -1018,7 +1099,7 @@ function applyUiLocale(locale: UiLocale): void {
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n;
     if (key && dict[key]) {
-      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1' || key === 'groqKeyHint') {
+      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1' || key === 'groqKeyHint' || key === 'geminiVaultNotice') {
         el.innerHTML = dict[key];
       } else {
         el.textContent = dict[key];
@@ -1032,6 +1113,11 @@ function applyUiLocale(locale: UiLocale): void {
   const dictSearchInp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
   if (dictSearchInp && dict.dictSearchPlaceholder) {
     dictSearchInp.placeholder = dict.dictSearchPlaceholder;
+  }
+
+  const translateSrcInp = document.getElementById('inp-translate-source') as HTMLTextAreaElement | null;
+  if (translateSrcInp && dict.translateSourcePlaceholder) {
+    translateSrcInp.placeholder = dict.translateSourcePlaceholder;
   }
 
   const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
@@ -1848,6 +1934,17 @@ function setupSettingsActions(): void {
     await chrome.runtime.sendMessage({ type: 'RESET_OVERLAY_POSITION' }).catch(() => {});
   });
 
+  document.getElementById('btn-clear-translation-cache')?.addEventListener('click', async () => {
+    const statusEl = document.getElementById('translation-cache-status');
+    const isEn = settings?.uiLocale === 'en';
+    await chrome.runtime.sendMessage({ type: 'CLEAR_PAGE_TRANSLATION_CACHE' }).catch(() => {});
+    if (statusEl) {
+      statusEl.textContent = isEn
+        ? 'Translation cache cleared (0 entries).'
+        : 'Đã xoá bộ nhớ đệm dịch trang (0 mục).';
+    }
+  });
+
   document.getElementById('btn-preset-dark')?.addEventListener('click', async () => {
     await saveSettings({
       overlayBgColor: '#0f172a',
@@ -2071,6 +2168,9 @@ function setupSettingsActions(): void {
       overlayOpacity: opVal,
       overlayHeight: Number(
         (document.getElementById('inp-box-height') as HTMLInputElement).value || DEFAULT_OVERLAY_HEIGHT
+      ),
+      pageTranslationCacheEnabled: Boolean(
+        (document.getElementById('chk-page-translation-cache') as HTMLInputElement | null)?.checked
       )
     };
     saveSettings(next).catch(() => {});
@@ -2102,7 +2202,8 @@ function setupSettingsActions(): void {
     'inp-vi-color',
     'inp-bg-color',
     'inp-opacity',
-    'inp-box-height'
+    'inp-box-height',
+    'chk-page-translation-cache'
   ];
 
   controlIds.forEach((id) => {
@@ -2240,6 +2341,8 @@ function populateSettingsForm(s: ExtensionSettings): void {
   rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
   (document.getElementById('inp-api-key') as HTMLInputElement).value = s.geminiApiKey || '';
+  const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
+  if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);
   (document.getElementById('inp-groq-api-key') as HTMLInputElement).value = s.groqApiKey || '';
   (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
     s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;

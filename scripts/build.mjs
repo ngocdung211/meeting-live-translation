@@ -36,6 +36,10 @@ fs.copyFileSync(
   path.join(rootDir, 'src/sidepanel/mic-permission.html'),
   path.join(distDir, 'mic-permission.html')
 );
+fs.copyFileSync(
+  path.join(rootDir, 'src/offscreen/offscreen.html'),
+  path.join(distDir, 'offscreen.html')
+);
 
 await Promise.all([
   esbuild.build({
@@ -93,6 +97,14 @@ await Promise.all([
     format: 'iife',
     target: 'chrome120',
     outfile: 'dist/content-web.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/offscreen/offscreen.ts'],
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'chrome120',
+    outfile: 'dist/offscreen.js'
   })
 ]);
 

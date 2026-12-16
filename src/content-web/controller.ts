@@ -12,8 +12,14 @@ import type {
   DictionaryReading,
   DictionarySpanMatch
 } from '../shared/dictionary-types';
+import {
+  countUnicodeCharacters,
+  formatPageTranslationError,
+  PAGE_TRANSLATION_MAX_CHARS,
+  type PageTranslationResult
+} from '../shared/page-translation';
 import { shouldEnableWebLearning } from '../shared/site-blacklist';
-import type { ExtensionSettings } from '../shared/types';
+import type { ExtensionSettings, PageTranslationMode } from '../shared/types';
 import {
   extractContextSentence,
   HAN_CHAR_RE,
@@ -21,6 +27,7 @@ import {
   type CaretHitResult
 } from './caret-hit-test';
 import { isExcludedWebTarget } from './exclusions';
+import { TranslationCard } from './translation-card';
 
 export const WEB_LEARNING_HOST_ID = 'mbt-web-learning-host';
 
@@ -61,6 +68,15 @@ export interface WebLearningAdapter {
   lookupSpan: (text: string, anchorOffset: number) => Promise<DictionarySpanMatch | null>;
   lookupWordOffline: (word: string) => Promise<DictionaryEntry | CharacterEntry | null>;
   translateSenses?: (word: string, pinyin: string) => Promise<string[]>;
+  translatePageText?: (req: {
+    requestId: string;
+    text: string;
+    mode?: PageTranslationMode;
+    allowRemoteFallback?: boolean;
+  }) => Promise<PageTranslationResult>;
+  cancelPageTranslation?: (requestId: string) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  copyText?: (text: string) => Promise<boolean>;
 }
 
 export interface WebLearningControllerOptions {
@@ -188,8 +204,48 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
         throw new Error('Translation unavailable');
       }
       return response.senses;
+    },
+    async translatePageText(req): Promise<PageTranslationResult> {
+      const response = (await chrome.runtime.sendMessage({
+        type: 'TRANSLATE_PAGE_TEXT',
+        requestId: req.requestId,
+        text: req.text,
+        mode: req.mode,
+        allowRemoteFallback: req.allowRemoteFallback
+      })) as PageTranslationResult | undefined;
+      if (response && typeof response.ok === 'boolean') {
+        return response;
+      }
+      return {
+        ok: false,
+        requestId: req.requestId,
+        code: 'REMOTE_ERROR',
+        error: formatPageTranslationError('REMOTE_ERROR', 'vi')
+      };
+    },
+    cancelPageTranslation(requestId: string): void {
+      chrome.runtime.sendMessage({ type: 'CANCEL_PAGE_TRANSLATION', requestId }).catch(() => {});
+    },
+    async openTranslateInSidePanel(req): Promise<void> {
+      await chrome.runtime
+        .sendMessage({
+          type: 'OPEN_TRANSLATE_IN_SIDEPANEL',
+          text: req.text,
+          promptDownload: req.promptDownload
+        })
+        .catch(() => {});
     }
   };
+}
+
+const HAN_CHAR_GLOBAL_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/g;
+const PASSAGE_PUNCT_RE = /[，,。？！?!；;：\n]/;
+
+function isPassageSelection(text: string): boolean {
+  if (countUnicodeCharacters(text) > PAGE_TRANSLATION_MAX_CHARS) return true;
+  if (PASSAGE_PUNCT_RE.test(text)) return true;
+  const hanMatches = text.match(HAN_CHAR_GLOBAL_RE);
+  return (hanMatches?.length ?? 0) > 4;
 }
 
 export class WebLearningController {
@@ -210,6 +266,9 @@ export class WebLearningController {
   private shadow: ShadowRoot | null = null;
   private selectionTrigger: HTMLButtonElement | null = null;
   private popup: LookupPopup | null = null;
+  private switchToTranslateBtn: HTMLButtonElement | null = null;
+  private translationCard: TranslationCard | null = null;
+  private lastSelectionSnapshot: PendingSelection | null = null;
 
   private altKeyHeld = false;
   private lastPointer: { x: number; y: number } | null = null;
@@ -317,12 +376,64 @@ export class WebLearningController {
     this.popup = new LookupPopup(shadow, this.getSettings, this.popupCallbacks, {
       isEventInsideTarget: (event) => {
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
-        return Boolean(this.selectionTrigger && path.includes(this.selectionTrigger));
+        return Boolean(
+          (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
+            (this.translationCard && path.includes(this.translationCard.element))
+        );
       },
       getAnchorRect: () => this.resolveAnchorRect(),
       onMouseEnterPopup: () => this.win.clearTimeout(this.closeTimer),
       onMouseLeavePopup: () => this.scheduleHoverClose(),
       onClosed: () => this.resetLookupState()
+    });
+
+    const footerActions = this.popup.element.querySelector('.mbt-lookup-footer-actions');
+    if (footerActions) {
+      const switchBtn = this.doc.createElement('button');
+      switchBtn.type = 'button';
+      switchBtn.className = 'mbt-lookup-to-translate';
+      switchBtn.hidden = true;
+      switchBtn.addEventListener('click', () => {
+        const snapshot = this.lastSelectionSnapshot;
+        this.popup?.close(false);
+        if (snapshot) {
+          this.openTranslationForSelection(snapshot);
+        }
+      });
+      footerActions.prepend(switchBtn);
+      this.switchToTranslateBtn = switchBtn;
+    }
+
+    this.translationCard = new TranslationCard(shadow, this.getSettings, {
+      isEventInsideTarget: (event) => {
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        return Boolean(
+          (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
+            (this.switchToTranslateBtn && path.includes(this.switchToTranslateBtn))
+        );
+      },
+      getAnchorRect: () => this.resolveAnchorRect(),
+      onSwitchToLookup: () => {
+        const snapshot = this.lastSelectionSnapshot;
+        if (snapshot) {
+          void this.performSelectionLookup(snapshot);
+        }
+      },
+      translatePageText: (req) =>
+        this.adapter.translatePageText
+          ? this.adapter.translatePageText(req)
+          : Promise.resolve({
+              ok: false,
+              requestId: req.requestId,
+              code: 'LOCAL_UNAVAILABLE',
+              error: formatPageTranslationError(
+                'LOCAL_UNAVAILABLE',
+                this.getSettings().uiLocale || 'vi'
+              )
+            }),
+      cancelPageTranslation: (reqId) => this.adapter.cancelPageTranslation?.(reqId),
+      openTranslateInSidePanel: (req) => this.adapter.openTranslateInSidePanel?.(req),
+      copyText: this.adapter.copyText
     });
 
     this.listeners = new AbortController();
@@ -357,12 +468,16 @@ export class WebLearningController {
 
     this.popup?.dispose();
     this.popup = null;
+    this.switchToTranslateBtn = null;
+    this.translationCard?.dispose();
+    this.translationCard = null;
     this.selectionTrigger = null;
     this.shadow = null;
     this.hostEl?.remove();
     this.hostEl = null;
     this.resetLookupState();
     this.pendingSelection = null;
+    this.lastSelectionSnapshot = null;
   }
 
   private resetLookupState(): void {
@@ -371,6 +486,9 @@ export class WebLearningController {
     this.activeHoverKey = '';
     this.activeSpanRange = null;
     this.lastAnchorRect = null;
+    if (this.switchToTranslateBtn) {
+      this.switchToTranslateBtn.hidden = true;
+    }
   }
 
   private resolveAnchorRect(): RectSnapshot | null {
@@ -547,7 +665,7 @@ export class WebLearningController {
     }
 
     const rawText = sel.toString().trim();
-    if (!rawText || rawText.length > 5000 || !HAN_CHAR_RE.test(rawText)) {
+    if (!rawText || !HAN_CHAR_RE.test(rawText)) {
       this.hideSelectionTrigger();
       return;
     }
@@ -600,11 +718,27 @@ export class WebLearningController {
     const snapshot = this.pendingSelection;
     if (!snapshot || !this.active) return;
     this.hideSelectionTrigger();
-    void this.performSelectionLookup(snapshot);
+    this.lastSelectionSnapshot = snapshot;
+    if (isPassageSelection(snapshot.text)) {
+      this.openTranslationForSelection(snapshot);
+    } else {
+      void this.performSelectionLookup(snapshot);
+    }
+  }
+
+  private openTranslationForSelection(selection: PendingSelection): void {
+    if (!this.translationCard) return;
+    this.activeRequestId += 1;
+    this.popup?.close(false);
+    this.lastSelectionSnapshot = selection;
+    this.activeSpanRange = selection.range;
+    this.lastAnchorRect = selection.rect;
+    this.translationCard.openAndTranslate(selection.text, selection.rect);
   }
 
   private async performHoverLookup(hit: CaretHitResult): Promise<void> {
     if (!this.popup) return;
+    this.translationCard?.close();
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
@@ -612,6 +746,7 @@ export class WebLearningController {
     this.openedBy = 'hover';
     this.activeSpanRange = null;
     this.lastAnchorRect = hit.anchorRect;
+    if (this.switchToTranslateBtn) this.switchToTranslateBtn.hidden = true;
     this.popup.openShell(hit.anchorRect, false);
     this.popup.setHeadword(hit.text[hit.anchorOffset] || '', '', hit.contextSentence);
     this.popup.showLoading(en);
@@ -642,15 +777,21 @@ export class WebLearningController {
 
   private async performSelectionLookup(selection: PendingSelection): Promise<void> {
     if (!this.popup) return;
+    this.translationCard?.close();
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
 
     this.openedBy = 'selection';
+    this.lastSelectionSnapshot = selection;
     this.activeHoverKey = '';
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
     this.popup.openShell(selection.rect, false);
+    if (this.switchToTranslateBtn) {
+      this.switchToTranslateBtn.textContent = en ? 'Translate' : 'Dịch đoạn';
+      this.switchToTranslateBtn.hidden = false;
+    }
     const previewWord = selection.text.slice(selection.firstHanOffset, selection.firstHanOffset + 4);
     this.popup.setHeadword(previewWord, '', selection.contextSentence);
     this.popup.showLoading(en);

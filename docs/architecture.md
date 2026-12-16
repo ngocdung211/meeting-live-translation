@@ -12,6 +12,10 @@
 
 Google Translate cung cấp bản dịch nhanh và là chế độ mặc định. Chế độ kết hợp dùng Gemma hoặc Gemini để tinh chỉnh theo ngữ cảnh khi có API key. NotebookLM nhận nội dung của phiên mà người dùng chọn qua luồng xuất. [Cài đặt mặc định](../src/shared/types.ts#L131) · [Dịch Google](../src/background/gemini.ts#L246) · [Dịch AI](../src/background/gemini.ts#L492) · [Định dạng nguồn NotebookLM](../src/shared/exporter.ts#L116) · [Điểm vào NotebookLM](../src/content-notebooklm/index.ts#L29)
 
+## Luồng dịch trang cục bộ (Page Translation)
+
+Dịch đoạn văn trên trang web và trong tab `Translate` của Side Panel ưu tiên Chrome `Translator` API trên thiết bị (giới hạn 5.000 ký tự Unicode, không tự cắt chuỗi). Khi Side Panel đang mở (hoặc cần thao tác bấm nút để tải gói ngôn ngữ `'downloadable'` kèm tiến độ), `Translator` chạy trực tiếp trong Side Panel; khi Side Panel đóng và mô hình đã `'available'`, background điều phối qua tài liệu `offscreen`. Chỉ gửi lên Gemini từ tiến trình nền khi người dùng chọn rõ ràng Remote Fallback (dữ liệu nguồn được bọc như untrusted data, không tự lặp thử có phí, API key không lộ ra content script/DOM), kèm bộ nhớ đệm `IndexedDB` giới hạn dung lượng mặc định tắt và có thể xoá. [Logic & Chrome Translator](../src/shared/page-translation.ts) · [Điều phối nền](../src/background/page-translator-coordinator.ts) · [Tài liệu Offscreen](../src/offscreen/offscreen.ts) · [Bộ nhớ đệm IndexedDB](../src/shared/translation-cache.ts) · [Tab Dịch Side Panel](../src/sidepanel/translate-view.ts) · [Thẻ dịch trên trang](../src/content-web/translation-card.ts) · [Gemini Remote Fallback](../src/background/gemini.ts)
+
 ## Luồng tra từ tiếng Trung
 
 1. Bộ phân tích dùng phân đoạn tiếng Trung, OpenCC và Pinyin để tạo token từ phụ đề gốc. Mỗi bề mặt giữ bố cục đang có, đánh dấu từ có thể tra và gắn nghĩa ngắn gọn (tối đa 1–3 từ / ~12 ký tự) bên dưới các từ khó vượt ngưỡng HSK qua luồng gộp theo lô. [Phân tích token](../src/shared/chinese-nlp.ts#L161) · [Nghĩa ngắn dưới từ](../src/shared/inline-gloss.ts#L1) · [Nguồn Meet/PiP](../src/content-meet/floating-overlay.ts#L1097) · [Nguồn Side Panel](../src/sidepanel/index.ts#L1803)

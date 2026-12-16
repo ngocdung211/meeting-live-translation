@@ -47,6 +47,14 @@ import {
   translateViaGoogleFast,
   type TranslationResult
 } from './gemini';
+import {
+  cancelPageTranslationRequest,
+  checkLocalTranslatorAvailability,
+  clearPageTranslationCache,
+  coordinatePageTranslation,
+  getPageTranslationCacheStats,
+  openTranslateInSidePanel
+} from './page-translator-coordinator';
 
 // Open Side Panel automatically when user clicks the extension icon in Chrome toolbar
 chrome.sidePanel
@@ -379,6 +387,15 @@ onTranslationModeChanged((mode) => {
 });
 
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  if (
+    message.type.startsWith('OFFSCREEN_') ||
+    message.type.startsWith('SIDEPANEL_') ||
+    message.type === 'PAGE_TRANSLATION_REQUESTED' ||
+    message.type === 'DICTIONARY_DETAILS_REQUESTED'
+  ) {
+    return false;
+  }
+
   (async () => {
     switch (message.type) {
       case 'CAPTION_SEGMENT_UPSERT': {
@@ -838,6 +855,44 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         const blacklisted = isHostBlacklisted(nextSettings, hostname);
         await notifySiteStateUpdated(hostname, readingMode, blacklisted);
         sendResponse({ ok: true, hostname, readingMode, blacklisted });
+        break;
+      }
+
+      case 'TRANSLATE_PAGE_TEXT': {
+        const settings = await getSettings();
+        const result = await coordinatePageTranslation(message, settings);
+        sendResponse(result);
+        break;
+      }
+
+      case 'CANCEL_PAGE_TRANSLATION': {
+        cancelPageTranslationRequest(message.requestId);
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'CHECK_LOCAL_TRANSLATOR': {
+        const probe = await checkLocalTranslatorAvailability(
+          message.sourceLanguage,
+          message.targetLanguage || 'vi'
+        );
+        sendResponse({ ok: true, ...probe });
+        break;
+      }
+
+      case 'OPEN_TRANSLATE_IN_SIDEPANEL': {
+        await openTranslateInSidePanel(message, sender.tab?.id);
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'GET_PAGE_TRANSLATION_CACHE_STATS': {
+        sendResponse(await getPageTranslationCacheStats());
+        break;
+      }
+
+      case 'CLEAR_PAGE_TRANSLATION_CACHE': {
+        sendResponse(await clearPageTranslationCache());
         break;
       }
 

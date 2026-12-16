@@ -836,6 +836,7 @@ export class LookupPopup {
     this.currentMeaningText = firstMeaning;
 
     renderDictionaryEntry(this.resultEl, entry, context, en, translate);
+    this.showKnownWords(entry.simplified || entry.word, en);
     void this.syncVocabularySavedState();
     this.reposition();
   }
@@ -874,6 +875,58 @@ export class LookupPopup {
       ? 'Meaning unavailable. Try again.'
       : 'Chưa tra được nghĩa. Hãy thử lại.';
     this.reposition();
+  }
+
+  private showKnownWords(key: string, en: boolean): void {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    // Bind asynchronous updates to this entry's container, even if the pointer moves.
+    const controls = this.doc.createElement('div');
+    const list = this.doc.createElement('details');
+    const summary = this.doc.createElement('summary');
+    list.append(summary);
+    this.resultEl.prepend(controls, list);
+
+    const action = (label: string, word: string, known: boolean, undo = false) => {
+      const button = this.doc.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.onclick = () => void refresh(word, known, undo);
+      return button;
+    };
+
+    const refresh = async (word?: string, known = false, undo = false) => {
+      controls.replaceChildren();
+      list.ontoggle = null;
+      list.replaceChildren(summary);
+      try {
+        const response = await chrome.runtime.sendMessage(word
+          ? { type: 'KNOWN_WORD_SET', word, known }
+          : { type: 'KNOWN_WORDS_LIST' });
+        if (!response?.ok || !Array.isArray(response.words)) throw new Error();
+        const words: string[] = response.words;
+        const marked = words.includes(key);
+        const mark = en ? 'Mark as known' : 'Đánh dấu đã biết';
+        const unmark = en ? 'Unmark known' : 'Bỏ đánh dấu đã biết';
+        controls.append(action(marked ? unmark : mark, key, !marked));
+        if (word && !undo) controls.append(action(en ? 'Undo' : 'Hoàn tác', word, !known, true));
+        summary.textContent = (en ? 'Known Words' : 'Từ đã biết') + ' (' + words.length + ')';
+        // Avoid building a large list on every hover.
+        const populate = () => {
+          if (!list.open) return;
+          list.ontoggle = null;
+          for (const item of words) {
+            list.append(action((en ? 'Remove ' : 'Bỏ ') + item, item, false));
+          }
+        };
+        list.ontoggle = populate;
+        populate();
+        this.reposition();
+      } catch {
+        list.hidden = true;
+        if (word) controls.textContent = en ? 'Could not update known words.' : 'Không thể cập nhật từ đã biết.';
+      }
+    };
+    void refresh();
   }
 
   private async syncVocabularySavedState(): Promise<void> {

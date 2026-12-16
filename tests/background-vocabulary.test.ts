@@ -69,6 +69,23 @@ describe('Background vocabulary message handlers', () => {
     vi.resetModules();
   });
 
+  it('keeps known words across scripts and worker reloads independently of vocabulary', async () => {
+    const first = await startBackgroundWorker();
+    const list = { type: 'KNOWN_WORDS_LIST' };
+    const mark = { type: 'KNOWN_WORD_SET', word: '銀行', known: true };
+    const saved = await first.send({
+      type: 'VOCABULARY_SAVE', item: { word: '銀行', meaning: 'bank', pinyin: 'yín háng' }
+    });
+    expect(saved.saved).toBe(true);
+    expect(await first.send(list)).toMatchObject({ words: [] });
+    expect(await first.send(mark)).toMatchObject({ words: ['银行'] });
+    expect((await first.send({ type: 'VOCABULARY_REMOVE', id: (saved.item as { id: string }).id })).ok).toBe(true);
+    const second = await startBackgroundWorker();
+    Object.assign(second.store, first.store);
+    expect(await second.send(list)).toMatchObject({ words: ['银行'] });
+    expect(await second.send({ ...mark, word: '银行', known: false })).toMatchObject({ words: [] });
+  });
+
   it('saves, checks, lists, removes, and persists VocabularyItems across worker restart while enforcing opt-in sourceUrl', async () => {
     const worker1 = await startBackgroundWorker({ vocabCaptureSourceUrl: false });
 

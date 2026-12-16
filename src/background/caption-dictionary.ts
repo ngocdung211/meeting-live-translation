@@ -399,6 +399,51 @@ export async function lookupCharactersInText(text: string): Promise<CharacterEnt
   return buildCharactersForText(text, loaded);
 }
 
+export interface DictionaryDetailsResult {
+  query: string;
+  entry?: DictionaryEntry;
+  characters: CharacterEntry[];
+  suggestions: string[];
+}
+
+/**
+ * Performs an offline-only dictionary search returning an exact word entry (when found),
+ * all constituent CharacterEntry breakdowns, and sub-word match suggestions for phrases.
+ */
+export async function lookupDictionaryDetails(query: string): Promise<DictionaryDetailsResult> {
+  const normalized = (query || '').normalize('NFC').trim();
+  if (!normalized) {
+    return { query: '', entry: undefined, characters: [], suggestions: [] };
+  }
+
+  const loaded = await getDictionary();
+  const entry = await lookupCaptionDictionary(normalized).catch(() => undefined);
+  const characters = entry?.characters ?? buildCharactersForText(normalized, loaded);
+  const suggestions = new Set<string>(entry?.alternatives ?? []);
+
+  if (!entry && Array.from(normalized).length > 1) {
+    let offset = 0;
+    while (offset < normalized.length) {
+      const cp = normalized.codePointAt(offset)!;
+      const ch = String.fromCodePoint(cp);
+      if (HAN_CHAR_RE.test(ch)) {
+        const span = await lookupDictionarySpan(normalized, offset).catch(() => undefined);
+        if (span?.entry && span.matchedWord !== normalized) {
+          suggestions.add(span.matchedWord);
+        }
+      }
+      offset += ch.length;
+    }
+  }
+
+  return {
+    query: normalized,
+    entry,
+    characters,
+    suggestions: [...suggestions].slice(0, 8)
+  };
+}
+
 function buildEntryFromRows(
   matched: string,
   rows: DataRow[],

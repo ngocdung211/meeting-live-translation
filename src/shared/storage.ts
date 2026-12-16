@@ -2,8 +2,10 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   MeetingSession,
+  normalizeSiteHostname,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
+  ReadingMode,
   SavedVocabItem,
   TranslationEngineMode
 } from './types';
@@ -159,7 +161,12 @@ export async function getSettings(): Promise<ExtensionSettings> {
   }
   return {
     ...DEFAULT_SETTINGS,
-    ...stored
+    ...stored,
+    siteReadingModes:
+      stored.siteReadingModes && typeof stored.siteReadingModes === 'object'
+        ? stored.siteReadingModes
+        : {},
+    siteBlacklist: Array.isArray(stored.siteBlacklist) ? stored.siteBlacklist : []
   };
 }
 
@@ -169,6 +176,47 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
   const nextWrite = lastSettingsWrite.then(async () => {
     const current = await getSettings();
     const next = { ...current, ...partial };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const nextModes = { ...(current.siteReadingModes || {}) };
+    if (mode === 'off') {
+      delete nextModes[host];
+    } else {
+      nextModes[host] = mode;
+    }
+    const next = { ...current, siteReadingModes: nextModes };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const existing = (current.siteBlacklist || [])
+      .map((entry) => normalizeSiteHostname(entry))
+      .filter((entry): entry is string => Boolean(entry));
+    const set = new Set(existing);
+    if (blacklisted) {
+      set.add(host);
+    } else {
+      set.delete(host);
+    }
+    const next = { ...current, siteBlacklist: [...set] };
     await kvSet({ [SETTINGS_KEY]: next });
     return next;
   });
@@ -417,5 +465,12 @@ export async function getPendingDictionaryDetails(): Promise<PendingDictionaryDe
     await kvRemove(DICTIONARY_DETAILS_KEY);
     return null;
   }
+  return details;
+}
+
+export async function consumePendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const details = await getPendingDictionaryDetails();
+  if (!details) return null;
+  await kvRemove(DICTIONARY_DETAILS_KEY);
   return details;
 }

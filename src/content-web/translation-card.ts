@@ -1,3 +1,4 @@
+import { isHostnameBlacklisted } from '../shared/site-blacklist';
 import { knownReadings, readingVisibility } from '../shared/learning-readings';
 import { saveSettings } from '../shared/content-settings';
 import type { AnnotateReadingFn } from './reading-mode';
@@ -218,6 +219,7 @@ export interface TranslationCardHooks {
     requestId: string;
     text: string;
     mode?: PageTranslationMode;
+    explain?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
@@ -228,6 +230,8 @@ export interface TranslationCardHooks {
 export class TranslationCard {
   readonly element: HTMLElement;
   private readonly style: HTMLStyleElement;
+  private readonly explainButton: HTMLButtonElement;
+  private readonly explanation: HTMLElement;
   private readonly study: HTMLDetailsElement;
   private readonly analysis: HTMLElement;
   private readonly summary: HTMLElement;
@@ -403,7 +407,14 @@ export class TranslationCard {
     this.study.append(this.summary, this.speakButton, this.saveButton, this.switchLookupButton);
     this.analysis = this.doc.createElement('div');
     this.analysis.className = 'mbt-tr-analysis';
-    this.study.append(this.analysis);
+    this.explainButton = this.doc.createElement('button');
+    this.explainButton.type = 'button';
+    this.explainButton.className = 'mbt-tr-explain';
+    this.explainButton.addEventListener('click', () => void this.explainSentence());
+    this.explanation = this.doc.createElement('div');
+    this.explanation.setAttribute('role', 'status');
+    this.explanation.style.whiteSpace = 'pre-wrap';
+    this.study.append(this.explainButton, this.explanation, this.analysis);
     this.study.addEventListener('toggle', () => {
       if (this.study.open && !this.analysis.childElementCount) void this.analyzeSentence();
     });
@@ -635,7 +646,43 @@ export class TranslationCard {
     this.switchLookupButton.hidden = !this.hooks.onSwitchToLookup;
   }
 
+  private canExplain(): boolean {
+    const settings = this.getSettings();
+    const host = this.win.location.hostname;
+    return settings.pageOnlineConsent === true && settings.pageTranslationMode !== 'local_only' &&
+      !isHostnameBlacklisted(host, settings.localOnlySites) &&
+      !isHostnameBlacklisted(host, settings.siteBlacklist);
+  }
+
+  private async explainSentence(): Promise<void> {
+    if (this.activeRequestId || !this.canExplain() || !this.openState) return;
+    const requestId = 'explain-' + crypto.randomUUID();
+    this.activeRequestId = requestId;
+    this.explainButton.disabled = true;
+    this.explanation.textContent = 'Gemini…';
+    try {
+      const result = await this.hooks.translatePageText({
+        requestId, text: this.currentSourceText, explain: true
+      });
+      if (this.activeRequestId !== requestId) return;
+      this.explanation.textContent = result.ok
+        ? result.providerLabel + '\n' + result.translatedText : 'Gemini · ' + result.error;
+    } catch {
+      if (this.activeRequestId === requestId) {
+        this.explanation.textContent = formatPageTranslationError('REMOTE_ERROR', this.getSettings().uiLocale);
+      }
+    } finally {
+      if (this.activeRequestId === requestId) {
+        this.activeRequestId = null;
+        this.explainButton.disabled = !this.canExplain();
+        this.reposition();
+      }
+    }
+  }
+
   private cancelInFlight(): void {
+    this.explanation.textContent = '';
+    this.explainButton.hidden = true;
     this.requestSeq += 1;
     if (this.activeRequestId) {
       const reqId = this.activeRequestId;
@@ -701,6 +748,9 @@ export class TranslationCard {
       this.loadingEl.hidden = true;
 
       if (result.ok) {
+        this.explainButton.hidden = false;
+        this.explainButton.disabled = !this.canExplain();
+        this.explainButton.textContent = en ? 'Explain · Gemini' : 'Giải thích · Gemini';
         this.currentTranslatedText = result.translatedText;
         this.providerEl.textContent = result.providerLabel + (result.fromCache ? ' · Cache' : '');
         this.providerEl.hidden = false;

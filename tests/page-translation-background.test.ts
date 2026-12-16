@@ -420,6 +420,8 @@ it.each([{localOnlySites: ['wikipedia.org']}, {siteBlacklist: ['wikipedia.org']}
         geminiApiKey: 'fake', ...restriction }, fetchImpl
     });
     for (const sender of [{url: 'https://zh.wikipedia.org/'}, {url: 'chrome-extension://test/sidepanel.html'}]) {
+      await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'explain', text: '你好',
+        explain: true }, sender);
       await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'site', text: '你好' }, sender);
       await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'force', text: '你好',
         mode: 'remote_fallback', allowRemoteFallback: true }, sender);
@@ -459,4 +461,28 @@ it.each(['ai_first', 'google_first'])('avoids all network requests offline under
   expect(await harness.sendToBg({type: 'TRANSLATE_PAGE_TEXT', requestId: 'offline', text: '你好'}))
     .toMatchObject(mode === 'ai_first' ? {provider: 'local_translator'} : {code: 'OFFLINE'});
   expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+it('explains sarcasm only on request and keeps translation cache separate', async () => {
+  const text = '你是用雞腿換來的駕照嗎？';
+  const prompts: string[] = [];
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: 'ai_first', pageOnlineConsent: true,
+      geminiApiKey: 'fake', pageTranslationCacheEnabled: true },
+    fetchImpl: async (_, init) => {
+      prompts.push(String(init?.body));
+      return Response.json({ candidates: [{ content: { parts: [{ text: prompts.length === 1
+        ? 'Bạn đổi đùi gà lấy bằng lái à?' : 'Đổi đùi gà lấy bằng là cách mỉa mai kỹ năng lái xe.' }] } }] });
+    }
+  });
+  const req = { type: 'TRANSLATE_PAGE_TEXT', text } as const;
+  await harness.sendToBg({ ...req, requestId: 'first' });
+  const result = await harness.sendToBg({ ...req, requestId: 'study', explain: true });
+  expect(result).toMatchObject({ translatedText: expect.stringContaining('mỉa mai') });
+  expect(prompts[0]).not.toContain('slang');
+  expect(prompts[1]).toContain('slang');
+  expect(prompts[1]).toContain(text);
+  expect(await harness.sendToBg({ ...req, requestId: 'again' })).toMatchObject({
+    translatedText: expect.stringContaining('Bạn đổi')
+  });
 });

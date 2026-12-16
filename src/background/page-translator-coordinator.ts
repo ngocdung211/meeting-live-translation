@@ -290,7 +290,11 @@ export async function coordinatePageTranslation(
         }, { enabled: true }).catch(() => {});
       }
       if (signal.aborted) return failure('CANCELLED');
-      await recordTranslation(text, last.translatedText, localOnly).catch(() => {});
+      if (!explain) {
+        // Keep site restrictions on replay without storing the page URL.
+        const restricted = message.mode === 'local_only' || isHostnameBlacklisted(hostname, settings.localOnlySites);
+        await recordTranslation(text, last.translatedText, restricted).catch(() => {});
+      }
       if (signal.aborted) return failure('CANCELLED');
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };
     }

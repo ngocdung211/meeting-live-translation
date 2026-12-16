@@ -363,7 +363,7 @@ export class TranslateTabController {
         if (cached) {
           this.activeAbort = null;
           this.setBusy(false);
-          void recordTranslation(validation.text, cached.translatedText, true).catch(() => {});
+          void recordTranslation(validation.text, cached.translatedText, false).catch(() => {});
           this.renderSuccess({
             ok: true,
             requestId,
@@ -427,7 +427,7 @@ export class TranslateTabController {
           { enabled: true }
         );
       }
-      void recordTranslation(result.sourceText, result.translatedText, true).catch(() => {});
+      void recordTranslation(result.sourceText, result.translatedText, false).catch(() => {});
       this.renderSuccess({...result, providerLabel: result.providerLabel + ' · ' + (Date.now() - started) + ' ms'});
       void this.refreshAvailability();
       return;

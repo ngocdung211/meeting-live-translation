@@ -32,6 +32,7 @@ export interface LookupBookmarkPayload {
   meaning: string;
   hanViet?: string;
   contextSentence?: string;
+  sourceUrl?: string;
   entry?: DictionaryEntry;
 }
 
@@ -47,6 +48,21 @@ export interface LookupPopupCallbacks {
   onBookmark?: (item: LookupBookmarkPayload) => boolean | void | Promise<boolean | void>;
   isBookmarked?: (word: string, pinyin?: string) => boolean | Promise<boolean>;
   speak?: (text: string, settings: ExtensionSettings) => SpeechPlaybackResult;
+  getSourceUrl?: () => string | undefined;
+}
+
+function sanitizeHttpSourceUrl(raw?: string): string | undefined {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined;
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
 }
 
 export function snapshotRect(rect: DOMRect | RectSnapshot): RectSnapshot {
@@ -459,6 +475,7 @@ export class LookupPopup {
   private currentContextSentence = '';
   private currentMeaningText = '';
   private currentEntry?: DictionaryEntry;
+  private savedItemId?: string;
   private lastRect: RectSnapshot | null = null;
 
   constructor(
@@ -660,13 +677,24 @@ export class LookupPopup {
   }
 
   private setBookmarkedState(saved: boolean): void {
+    const en = this.getSettings().uiLocale === 'en';
+    const label = saved
+      ? en
+        ? 'Remove from Vocabulary'
+        : 'Bỏ khỏi sổ từ vựng'
+      : en
+        ? 'Save word'
+        : 'Lưu từ vựng';
     this.bookmarkButton.setAttribute('aria-pressed', String(saved));
     this.bookmarkButton.textContent = saved ? '★' : '☆';
+    this.bookmarkButton.setAttribute('aria-label', label);
+    this.bookmarkButton.title = label;
   }
 
   openShell(rect: RectSnapshot, pinned = false): void {
     this.openState = true;
     this.lastRect = snapshotRect(rect);
+    this.savedItemId = undefined;
     this.setPinned(pinned);
     this.setBookmarkedState(false);
     this.clearNotice();
@@ -681,12 +709,14 @@ export class LookupPopup {
     this.currentContextSentence = contextSentence;
     this.currentEntry = undefined;
     this.currentMeaningText = '';
+    this.savedItemId = undefined;
     this.headword.textContent = word;
     this.pinyinEl.textContent = pinyin;
   }
 
   showLoading(en: boolean): void {
     this.clearNotice();
+    this.savedItemId = undefined;
     this.setBookmarkedState(false);
     this.resultEl.textContent = en ? 'Looking up…' : 'Đang tra nghĩa…';
     this.reposition();
@@ -752,12 +782,34 @@ export class LookupPopup {
   }
 
   private async syncBookmarkState(): Promise<void> {
-    if (!this.callbacks.isBookmarked || !this.currentWord) return;
+    if (!this.currentWord) return;
     const wordSnapshot = this.currentWord;
+    const pinyinSnapshot = this.currentPinyin;
+    const meaningSnapshot = this.currentMeaningText;
     try {
-      const saved = await this.callbacks.isBookmarked(wordSnapshot, this.currentPinyin);
-      if (this.openState && this.currentWord === wordSnapshot) {
-        this.setBookmarkedState(Boolean(saved));
+      if (this.callbacks.isBookmarked) {
+        const saved = await this.callbacks.isBookmarked(wordSnapshot, pinyinSnapshot);
+        if (this.openState && this.currentWord === wordSnapshot) {
+          this.setBookmarkedState(Boolean(saved));
+        }
+        return;
+      }
+      if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+        const res = await chrome.runtime
+          .sendMessage({
+            type: 'VOCABULARY_CHECK',
+            word: wordSnapshot,
+            ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
+            ...(this.currentEntry?.simplified ? { simplified: this.currentEntry.simplified } : {}),
+            pinyin: pinyinSnapshot,
+            meaning: meaningSnapshot
+          })
+          .catch(() => null);
+        if (this.openState && this.currentWord === wordSnapshot && res?.ok) {
+          const item = res.item as { id?: string } | undefined;
+          this.savedItemId = res.saved ? item?.id : undefined;
+          this.setBookmarkedState(Boolean(res.saved));
+        }
       }
     } catch {
       // Ignore bookmark lookup errors so popup remains responsive
@@ -795,7 +847,13 @@ export class LookupPopup {
   }
 
   private async handleBookmark(): Promise<void> {
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
+    const captureSourceUrl = Boolean(settings.vocabCaptureSourceUrl);
+    const sourceUrl = captureSourceUrl
+      ? sanitizeHttpSourceUrl(this.callbacks.getSourceUrl?.() ?? this.win.location?.href)
+      : undefined;
+
     const payload: LookupBookmarkPayload = {
       word: this.currentWord,
       ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
@@ -804,6 +862,7 @@ export class LookupPopup {
       meaning: this.currentMeaningText,
       ...(this.currentEntry?.hanViet?.reading ? { hanViet: this.currentEntry.hanViet.reading } : {}),
       ...(this.currentContextSentence ? { contextSentence: this.currentContextSentence } : {}),
+      ...(sourceUrl ? { sourceUrl } : {}),
       ...(this.currentEntry ? { entry: this.currentEntry } : {})
     };
 
@@ -834,10 +893,55 @@ export class LookupPopup {
       return;
     }
 
+    if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+      const currentlySaved = this.bookmarkButton.getAttribute('aria-pressed') === 'true';
+      try {
+        if (currentlySaved) {
+          const res = await chrome.runtime.sendMessage({
+            type: 'VOCABULARY_REMOVE',
+            ...(this.savedItemId ? { id: this.savedItemId } : {}),
+            word: payload.word,
+            ...(payload.traditional ? { traditional: payload.traditional } : {}),
+            ...(payload.simplified ? { simplified: payload.simplified } : {}),
+            pinyin: payload.pinyin,
+            meaning: payload.meaning
+          });
+          if (!res?.ok) throw new Error('Remove failed');
+          this.savedItemId = undefined;
+          this.setBookmarkedState(false);
+          this.clearNotice();
+        } else {
+          const res = await chrome.runtime.sendMessage({
+            type: 'VOCABULARY_SAVE',
+            item: {
+              word: payload.word,
+              ...(payload.traditional ? { traditional: payload.traditional } : {}),
+              ...(payload.simplified ? { simplified: payload.simplified } : {}),
+              pinyin: payload.pinyin,
+              ...(payload.hanViet ? { hanViet: payload.hanViet } : {}),
+              meaning: payload.meaning,
+              ...(payload.contextSentence ? { contextSentence: payload.contextSentence } : {}),
+              ...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {})
+            }
+          });
+          if (!res?.ok) throw new Error('Save failed');
+          const savedItem = res.item as { id?: string } | undefined;
+          this.savedItemId = savedItem?.id;
+          this.setBookmarkedState(true);
+          this.clearNotice();
+        }
+      } catch {
+        this.setNotice(
+          en ? 'Could not save word right now.' : 'Không thể lưu từ vựng lúc này.'
+        );
+      }
+      return;
+    }
+
     this.setNotice(
       en
-        ? 'Bookmark hook ready (Vocabulary tab coming soon).'
-        : 'Đã ghi nhận thao tác lưu (Sổ từ vựng sắp ra mắt).'
+        ? 'Vocabulary saving requires the extension context.'
+        : 'Lưu từ vựng chỉ hỗ trợ trong tiện ích mở rộng.'
     );
   }
 
@@ -920,6 +1024,7 @@ export class LookupPopup {
     this.currentContextSentence = '';
     this.currentMeaningText = '';
     this.currentEntry = undefined;
+    this.savedItemId = undefined;
     this.element.hidden = true;
     this.hooks.onClosed?.(restoreFocus);
   }

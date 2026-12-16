@@ -416,7 +416,17 @@ describe('Shared LookupPopup controls and interactions', () => {
     await flush();
     const popup2 = document.querySelector<HTMLElement>('.mbt-lookup')!;
     popup2.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!.click();
-    expect(popup2.querySelector<HTMLElement>('.mbt-lookup-notice')?.hidden).toBe(false);
+    await flush();
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'VOCABULARY_SAVE',
+        item: expect.objectContaining({
+          word: '潛力',
+          pinyin: 'qián lì',
+          meaning: 'tiềm năng'
+        })
+      })
+    );
 
     popup2.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
     expect(sendMessage).toHaveBeenCalledWith(
@@ -629,6 +639,144 @@ describe('Shared LookupPopup controls and interactions', () => {
     popup.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(popup.hidden).toBe(true);
     expect(root.activeElement).toBe(token);
+  });
+
+  it('bookmarks from LookupPopup on webpages and Caption Surfaces with variants, Hán Việt, punctuated context, and opt-in sourceUrl', async () => {
+    const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
+      if (msg.type === 'LOOKUP_WORD_GLOSSES') {
+        return { ok: true, glosses: { '潛力|qián lì': 'tiềm năng' } };
+      }
+      if (msg.type === 'LOOKUP_WORD') {
+        return {
+          ok: true,
+          word: '潛力',
+          traditional: '潛力',
+          simplified: '潜力',
+          readings: [{ pinyin: 'qián lì', source: 'cvdict', senses: [{ meaning: 'tiềm năng' }] }],
+          hanViet: {
+            reading: 'tiềm lực',
+            source: 'curated',
+            label: 'Hán Việt',
+            isTranslation: false,
+            complete: true,
+            perChar: []
+          }
+        };
+      }
+      if (msg.type === 'VOCABULARY_CHECK') {
+        return { ok: true, saved: false };
+      }
+      if (msg.type === 'VOCABULARY_SAVE') {
+        return { ok: true, saved: true, duplicate: false, item: { id: 'vocab-1', ...msg.item } };
+      }
+      if (msg.type === 'VOCABULARY_REMOVE') {
+        return { ok: true, removed: true };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    // 1. Caption Surface (FloatingSubtitleOverlay) with default vocabCaptureSourceUrl=false
+    window.history.replaceState({}, '', '/abc-defg-hij');
+    const overlay = new FloatingSubtitleOverlay(DEFAULT_SETTINGS);
+    overlay.setSegments([
+      {
+        id: 'seg-ctx',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Host',
+        sourceText: '這個市場很有潛力！',
+        translatedText: 'Thị trường này rất có tiềm năng!',
+        timestamp: 1,
+        status: 'done',
+        isFinal: true
+      }
+    ]);
+    await flush();
+
+    const root = document.getElementById('mbt-overlay-host')!.shadowRoot!;
+    root.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
+    await flush();
+
+    const popup = root.querySelector<HTMLElement>('.mbt-lookup')!;
+    const bookmarkBtn = popup.querySelector<HTMLButtonElement>('.mbt-lookup-bookmark')!;
+    bookmarkBtn.click();
+    await flush();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'VOCABULARY_SAVE',
+      item: {
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        pinyin: 'qián lì',
+        hanViet: 'tiềm lực',
+        meaning: 'tiềm năng',
+        contextSentence: '這個市場很有潛力！'
+      }
+    });
+    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(bookmarkBtn.textContent).toBe('★');
+
+    // Clicking again unbookmarks by saved id
+    bookmarkBtn.click();
+    await flush();
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'VOCABULARY_REMOVE',
+        id: 'vocab-1',
+        word: '潛力'
+      })
+    );
+    expect(bookmarkBtn.getAttribute('aria-pressed')).toBe('false');
+    overlay.dispose();
+
+    // 2. Webpage LookupPopup with opt-in vocabCaptureSourceUrl=true
+    sendMessage.mockClear();
+    const { LookupPopup } = await import('../src/shared/dictionary-popup');
+    const webPopup = new LookupPopup(
+      document.body,
+      () => ({ ...DEFAULT_SETTINGS, vocabCaptureSourceUrl: true }),
+      { getSourceUrl: () => 'https://zh.wikipedia.org/wiki/潛力' }
+    );
+    webPopup.openShell({ left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20 });
+    webPopup.setHeadword('潛力', 'qián lì', '我們看重潛力。');
+    webPopup.showDictionaryEntry(
+      {
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        readings: [{ pinyin: 'qián lì', source: 'cvdict', senses: [{ meaning: 'tiềm năng' }] }],
+        hanViet: {
+          reading: 'tiềm lực',
+          source: 'curated',
+          label: 'Hán Việt',
+          isTranslation: false,
+          complete: true,
+          perChar: []
+        }
+      },
+      { before: '我們看重', after: '。', pinyin: 'qián lì' },
+      false,
+      async () => []
+    );
+    await flush();
+    webPopup.bookmarkButton.click();
+    await flush();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'VOCABULARY_SAVE',
+      item: {
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        pinyin: 'qián lì',
+        hanViet: 'tiềm lực',
+        meaning: 'tiềm năng',
+        contextSentence: '我們看重潛力。',
+        sourceUrl: 'https://zh.wikipedia.org/wiki/%E6%BD%9B%E5%8A%9B'
+      }
+    });
+    webPopup.dispose();
   });
 });
 

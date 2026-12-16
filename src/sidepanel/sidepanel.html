@@ -319,10 +319,20 @@
               Chế độ dịch trang
             </label>
             <select id="sel-page-translation-mode" class="row-select">
+              <option value="ai_first">AI First · AI → Google → Local</option>
+              <option value="google_first">Google First · Google → AI</option>
               <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị (+ Gemini từ xa khi cần)</option>
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
           </div>
+          <label class="row-item clickable">
+            <span data-i18n="pageOnlineConsent"></span>
+            <input type="checkbox" id="page-online-consent" />
+          </label>
+          <label class="row-item clickable">
+            <span id="local-only-site-label"></span>
+            <input type="checkbox" id="local-only-site" />
+          </label>
           <label class="row-item clickable" for="chk-page-translation-cache">
             <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
             <input type="checkbox" id="chk-page-translation-cache" />

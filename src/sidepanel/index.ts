@@ -174,7 +174,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.',
     translatePanelTitle: 'DỊCH VĂN BẢN NGOẠI TUYẾN',
     translatePanelDesc:
-      'Dịch đoạn văn tiếng Trung sang tiếng Việt ưu tiên bộ dịch trên thiết bị (Local Translator), giữ nguyên riêng tư dữ liệu trang web.',
+      'Dịch tiếng Trung sang tiếng Việt theo chế độ và quyền trong Cài đặt.',
     vocabPanelTitle: 'SỔ TỪ VỰNG CÁ NHÂN',
     vocabPanelDesc:
       'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
@@ -342,7 +342,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.',
     lblPageTranslationCache: 'Lưu bộ nhớ đệm dịch trang (IndexedDB)',
     lblPageTranslationMode: 'Chế độ dịch trang',
-    pageModeAutoLocal: 'Ưu tiên trên thiết bị (+ Gemini khi cần)',
+    pageModeAutoLocal: 'Local First · Local → AI → Google',
+    pageOnlineConsent: 'Cho phép tự động gửi đoạn cần dịch đến Gemini/Gemma và Google Translate theo thứ tự trên, kể cả khi chuyển dịch vụ. Bỏ chọn để thu hồi.',
     pageModeLocalOnly: 'Chỉ trên thiết bị (không gửi từ xa)',
     lblClearTranslationCache: 'Xoá bộ nhớ đệm dịch trang',
     btnClearTranslationCache: 'Xoá đệm',
@@ -350,7 +351,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.',
     lblTranslateSource: 'Đoạn văn tiếng Trung cần dịch',
     translateSourcePlaceholder: 'Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)...',
-    btnTranslateLocal: 'Dịch (Trên thiết bị)',
+    btnTranslateLocal: 'Dịch',
     btnTranslateRemote: 'Dịch Gemini (Từ xa)',
     translateDownloadDesc:
       'Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.',
@@ -383,7 +384,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Enter a Chinese word (Traditional or Simplified) or choose "Open Details" from any Lookup Popup to inspect meanings, Hán Việt, and character breakdowns.',
     translatePanelTitle: 'LOCAL-FIRST PAGE TRANSLATION',
     translatePanelDesc:
-      'Translate Chinese passages to Vietnamese using the on-device Local Translator first while keeping webpage content private.',
+      'Translate Chinese into Vietnamese using the mode and permissions in Settings.',
     vocabPanelTitle: 'PERSONAL VOCABULARY',
     vocabPanelDesc:
       'Save Chinese vocabulary with Pinyin, Hán Việt, Vietnamese definitions, captured context, and JSON/CSV import & export.',
@@ -551,7 +552,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'No Chinese TTS voice was detected on this device; the browser will use its default fallback when speaking.',
     lblPageTranslationCache: 'Enable page translation cache (IndexedDB)',
     lblPageTranslationMode: 'Page translation mode',
-    pageModeAutoLocal: 'Local-first (+ optional Gemini fallback)',
+    pageModeAutoLocal: 'Local First · Local → AI → Google',
+    pageOnlineConsent: 'Allow requested text to go automatically to Gemini/Gemma and Google Translate in the order above, including fallback. Uncheck to revoke.',
     pageModeLocalOnly: 'On-device only (never send remotely)',
     lblClearTranslationCache: 'Clear page translation cache',
     btnClearTranslationCache: 'Clear cache',
@@ -559,7 +561,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Security notice: Your API key is stored locally in <code>chrome.storage.local</code> (not a hardware-backed vault) and is only used inside the privileged background worker, never exposed to webpages.',
     lblTranslateSource: 'Chinese text to translate',
     translateSourcePlaceholder: 'Enter or paste Chinese text (up to 5,000 Unicode characters)...',
-    btnTranslateLocal: 'Translate (On-device)',
+    btnTranslateLocal: 'Translate',
     btnTranslateRemote: 'Translate via Gemini (Remote)',
     translateDownloadDesc:
       'The on-device Chinese–Vietnamese language pack needs a direct button click to download.',
@@ -795,6 +797,14 @@ function renderCurrentSiteBar(): void {
   const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
   const isEn = settings?.uiLocale === 'en';
 
+  const siteOnly = document.querySelector<HTMLInputElement>('#local-only-site');
+  const label = document.getElementById('local-only-site-label');
+  const host = activeSiteState.hostname;
+  if (siteOnly && label) {
+    siteOnly.disabled = !host || !activeSiteState.supported;
+    siteOnly.checked = !!host && !!settings?.localOnlySites?.includes(host);
+    label.textContent = (isEn ? 'Local Only · ' : 'Chỉ trên thiết bị · ') + (host || '—');
+  }
   if (hostEl) {
     hostEl.textContent = activeSiteState.supported && activeSiteState.hostname
       ? activeSiteState.hostname
@@ -2594,11 +2604,6 @@ function setupSettingsActions(): void {
       overlayHeight: Number(
         (document.getElementById('inp-box-height') as HTMLInputElement).value || DEFAULT_OVERLAY_HEIGHT
       ),
-      pageTranslationMode:
-        (document.getElementById('sel-page-translation-mode') as HTMLSelectElement | null)
-          ?.value === 'local_only'
-          ? 'local_only'
-          : 'auto_local',
       pageTranslationCacheEnabled: Boolean(
         (document.getElementById('chk-page-translation-cache') as HTMLInputElement | null)?.checked
       ),
@@ -2670,6 +2675,29 @@ function setupSettingsActions(): void {
     saveSettings({cardTheme: theme.value as ExtensionSettings['cardTheme']}).catch(console.warn);
   });
 
+  const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
+  const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+  mode.onchange = () => {
+    consent.disabled = mode.value === 'local_only';
+    if (consent.disabled) consent.checked = false;
+    saveSettings({
+      pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
+      ...(consent.disabled ? {pageOnlineConsent: false} : {})
+    }).catch(console.warn);
+  };
+  consent.onchange = () => {
+    saveSettings({pageOnlineConsent: consent.checked}).catch(console.warn);
+  };
+  const siteOnly = document.querySelector<HTMLInputElement>('#local-only-site')!;
+  siteOnly.onchange = () => {
+    const host = activeSiteState.hostname;
+    if (!host) return;
+    const sites = new Set(settings.localOnlySites);
+    if (siteOnly.checked) sites.add(host);
+    else sites.delete(host);
+    saveSettings({localOnlySites: [...sites]}).catch(console.warn);
+  };
+
   const controlIds = [
     'sel-source-lang',
     'sel-target-lang',
@@ -2695,7 +2723,6 @@ function setupSettingsActions(): void {
     'inp-bg-color',
     'inp-opacity',
     'inp-box-height',
-    'sel-page-translation-mode',
     'chk-page-translation-cache',
     'chk-web-learning-enabled',
     'sentence-shortcut',
@@ -3106,7 +3133,10 @@ function populateSettingsForm(s: ExtensionSettings): void {
     'sel-page-translation-mode'
   ) as HTMLSelectElement | null;
   if (pageModeSel) {
-    pageModeSel.value = s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local';
+    pageModeSel.value = s.pageTranslationMode ?? 'auto_local';
+    const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+    consent.disabled = pageModeSel.value === 'local_only';
+    consent.checked = !consent.disabled && s.pageOnlineConsent === true;
   }
   const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
   if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);

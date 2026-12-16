@@ -134,8 +134,8 @@ async function createBackgroundHarness(opts: BackgroundHarnessOptions = {}) {
 }
 
 afterEach(async () => {
-  await clearTranslationCache();
   vi.useRealTimers();
+  await clearTranslationCache();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -387,4 +387,76 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     expect(String(fetchSpy.mock.calls[0][0])).toContain('translate.googleapis.com');
     expect(harness.createDocument).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ['ai_first', ['AI', 'Google', 'Local']],
+  ['auto_local', ['Local', 'AI', 'Google']],
+  ['google_first', ['Google', 'AI']],
+  ['local_only', ['Local']]
+] as const)('honors %s through provider failures', async (mode, expected) => {
+  const calls: string[] = [];
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: mode, pageOnlineConsent: true, geminiApiKey: 'fake' },
+    sidePanelOpen: true,
+    sidePanelLocalHandler: () => {
+      calls.push('Local');
+      return { ok: false, code: 'LOCAL_UNAVAILABLE' };
+    },
+    fetchImpl: async url => {
+      calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+      return new Response('', { status: 400 });
+    }
+  });
+  await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'route', text: '台灣' });
+  expect(calls).toEqual(expected);
+});
+
+it.each([{localOnlySites: ['wikipedia.org']}, {siteBlacklist: ['wikipedia.org']}, {pageOnlineConsent: false}])(
+  'blocks online requests from either surface under %j', async restriction => {
+    const fetchImpl = vi.fn();
+    const harness = await createBackgroundHarness({
+      initialSettings: { pageTranslationMode: 'google_first', pageOnlineConsent: true,
+        geminiApiKey: 'fake', ...restriction }, fetchImpl
+    });
+    for (const sender of [{url: 'https://zh.wikipedia.org/'}, {url: 'chrome-extension://test/sidepanel.html'}]) {
+      await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'site', text: '你好' }, sender);
+      await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'force', text: '你好',
+        mode: 'remote_fallback', allowRemoteFallback: true }, sender);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+it.each(['cancel', 'deadline'])('ends the entire AI stage on %s even with an unresponsive provider', async action => {
+  const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+    if (String(url).includes('translate.googleapis.com')) return Response.json([[['Xin chào']]]);
+    return new Promise<Response>(() => {});
+  });
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: 'ai_first', pageOnlineConsent: true, geminiApiKey: 'fake' },
+    fetchImpl
+  });
+  vi.useFakeTimers();
+  const result = harness.sendToBg({type: 'TRANSLATE_PAGE_TEXT', requestId: 'deadline', text: '你好'});
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  if (action === 'cancel') await harness.sendToBg({type: 'CANCEL_PAGE_TRANSLATION', requestId: 'deadline'});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(fetchImpl).toHaveBeenCalledTimes(action === 'cancel' ? 1 : 2);
+  expect(await result).toMatchObject(action === 'cancel' ? {code: 'CANCELLED'} :
+    {provider: 'google', providerLabel: 'Google Translate · 5000 ms'});
+});
+
+it.each(['ai_first', 'google_first'])('avoids all network requests offline under %s', async mode => {
+  vi.stubGlobal('navigator', {onLine: false});
+  const fetchImpl = vi.fn();
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: mode, pageOnlineConsent: true, geminiApiKey: 'fake' },
+    sidePanelOpen: true, sidePanelLocalHandler: () => ({
+      ok: true, provider: 'local_translator', providerLabel: 'Local Translator', translatedText: 'Xin chào'
+    }), fetchImpl
+  });
+  expect(await harness.sendToBg({type: 'TRANSLATE_PAGE_TEXT', requestId: 'offline', text: '你好'}))
+    .toMatchObject(mode === 'ai_first' ? {provider: 'local_translator'} : {code: 'OFFLINE'});
+  expect(fetchImpl).not.toHaveBeenCalled();
 });

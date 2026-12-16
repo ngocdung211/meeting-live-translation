@@ -218,12 +218,16 @@ export async function coordinatePageTranslation(
       error: locale === 'en' ? 'Site blocked.' : 'Trang web đã bị chặn.' };
   }
 
+  const explain = message.explain === true;
+  if (explain && (localOnly || settings.pageOnlineConsent !== true)) {
+    return failure('CONSENT_REQUIRED');
+  }
   // Legacy explicit one-shot Gemini consent never authorizes automatic fallback.
   const explicit = message.mode === 'remote_fallback';
   if (explicit && (localOnly || settings.pageOnlineConsent === false || !message.allowRemoteFallback)) {
     return failure('CONSENT_REQUIRED');
   }
-  const providers: readonly PageTranslationProvider[] = explicit ? ['gemini']
+  const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
     : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[mode] ?? orders.local_only;
   const controller = new AbortController();
   const signal = controller.signal;
@@ -235,7 +239,7 @@ export async function coordinatePageTranslation(
       if (signal.aborted) return failure('CANCELLED');
       const local = provider === 'local_translator';
       progress?.(formatPageTranslationProviderLabel(provider, locale));
-      if (settings.pageTranslationCacheEnabled && !message.bypassCache) {
+      if (!explain && settings.pageTranslationCacheEnabled && !message.bypassCache) {
         for (const language of local ? sourceCandidates : [sourceLanguage]) {
           const cached = await getCachedPageTranslation({
             sourceText: text, sourceLanguage: language, targetLanguage, provider
@@ -256,7 +260,7 @@ export async function coordinatePageTranslation(
           if (!last.ok) localFailure = last;
         } else if (provider === 'gemini') {
           last = await translatePageTextViaGemini(text, settings, {
-            requestId, sourceLanguage, targetLanguage, signal, timeoutMs: 5000
+            requestId, sourceLanguage, targetLanguage, signal, explain, timeoutMs: 5000
           });
         } else {
           const params = new URLSearchParams({ client: 'gtx', sl: 'zh-TW', tl: targetLanguage, dt: 't', q: text });
@@ -279,7 +283,7 @@ export async function coordinatePageTranslation(
         if (last.code === 'CANCELLED') return last;
         continue;
       }
-      if (settings.pageTranslationCacheEnabled && !last.fromCache) {
+      if (!explain && settings.pageTranslationCacheEnabled && !last.fromCache) {
         await setCachedPageTranslation({ sourceText: text, sourceLanguage: last.sourceLanguage,
           targetLanguage, provider, translatedText: last.translatedText, model: last.model
         }, { enabled: true }).catch(() => {});

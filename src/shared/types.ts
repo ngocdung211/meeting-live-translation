@@ -251,6 +251,8 @@ export type WebLearningPublicSettings = Pick<
   | 'cardTheme'
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
+  | 'pageOnlineConsent'
+  | 'localOnlySites'
   | 'siteReadingModes'
   | 'siteBlacklist'
   | 'speechLang'
@@ -304,6 +306,8 @@ export function pickWebLearningPublicSettings(
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
+    pageOnlineConsent: s.pageOnlineConsent === true,
+    localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
     pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
     siteReadingModes:
       s.siteReadingModes && typeof s.siteReadingModes === 'object'
@@ -650,6 +654,7 @@ export type RuntimeMessage =
       sourceLanguage?: string;
       targetLanguage?: string;
       mode?: PageTranslationMode;
+      explain?: boolean;
       allowRemoteFallback?: boolean;
       bypassCache?: boolean;
     }

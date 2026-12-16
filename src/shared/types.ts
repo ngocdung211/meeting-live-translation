@@ -125,6 +125,11 @@ export interface ExtensionSettings {
   showFloatingBox: boolean;
   sentenceShortcut?: 'alt_shift' | 'ctrl_shift' | 'off';
   webHoverLookupEnabled?: boolean;
+  cardWidth?: number;
+  cardIconSize?: number;
+  cardChineseSize?: number;
+  cardVietnameseSize?: number;
+  cardTheme?: 'system' | 'dark' | 'light';
   webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
   showSentenceTranslation: boolean;
@@ -181,6 +186,11 @@ export type WebLearningPublicSettings = Pick<
   | 'webLearningEnabled'
   | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
+  | 'cardWidth'
+  | 'cardIconSize'
+  | 'cardChineseSize'
+  | 'cardVietnameseSize'
+  | 'cardTheme'
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
   | 'siteReadingModes'
@@ -196,6 +206,11 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   webLearningEnabled: true,
   sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
+  cardWidth: 390,
+  cardIconSize: 34,
+  cardChineseSize: 18,
+  cardVietnameseSize: 14,
+  cardTheme: 'system',
   webSelectionLookupEnabled: true,
   pageTranslationMode: 'auto_local',
   siteReadingModes: {},
@@ -218,6 +233,11 @@ export function pickWebLearningPublicSettings(
     webLearningEnabled: s.webLearningEnabled !== false,
     sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
+    cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
+    cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
+    cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),
+    cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
+    cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
     pageTranslationMode: s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local',
     siteReadingModes:
@@ -248,6 +268,11 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showFloatingBox: true,
   sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
+  cardWidth: 390,
+  cardIconSize: 34,
+  cardChineseSize: 18,
+  cardVietnameseSize: 14,
+  cardTheme: 'system',
   webSelectionLookupEnabled: true,
   showPinyin: true,
   showSentenceTranslation: true,

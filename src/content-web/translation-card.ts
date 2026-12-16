@@ -1,3 +1,4 @@
+import { speakChineseText } from '../shared/speech';
 import {
   clampPopupPosition,
   getViewportBounds,
@@ -17,7 +18,7 @@ export const TRANSLATION_CARD_STYLES = `
     box-sizing: border-box;
     position: fixed;
     z-index: 2147483647;
-    width: min(390px, calc(100vw - 16px));
+    width: min(var(--card-width, 390px), calc(100vw - 16px));
     max-height: calc(100vh - 16px);
     overflow: auto;
     overscroll-behavior: contain;
@@ -128,21 +129,37 @@ export const TRANSLATION_CARD_STYLES = `
     color: #ffffff;
   }
   .mbt-tr-actions .mbt-tr-primary:hover { background: #0369a1; }
-  @media (prefers-color-scheme: dark) {
-    .mbt-tr-card {
+  .mbt-tr-card summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
+  .mbt-tr-loading::before {
+    display: inline-block;
+    content: "";
+    width: 0.7em;
+    height: 0.7em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    margin-right: 6px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mbt-tr-loading::before { animation: mbt-spin 1s linear infinite; }
+  }
+  @keyframes mbt-spin { to { transform: rotate(360deg); } }
+  .mbt-tr-card[data-theme="dark"] {
+
+    & {
       background: #0f172a;
       color: #f1f5f9;
       border-color: #334155;
       box-shadow: 0 10px 30px #02061799;
     }
     .mbt-tr-provider { color: #38bdf8; }
-    .mbt-tr-card button {
+    & button {
       color: #f1f5f9;
       background: #1e293b;
       border-color: #475569;
     }
-    .mbt-tr-card button:hover { background: #334155; }
-    .mbt-tr-card button[aria-pressed="true"] {
+    & button:hover { background: #334155; }
+    & button[aria-pressed="true"] {
       border-color: #38bdf8;
       background: #0c4a6e;
       color: #e0f2fe;
@@ -182,6 +199,10 @@ export interface TranslationCardHooks {
 export class TranslationCard {
   readonly element: HTMLElement;
   private readonly style: HTMLStyleElement;
+  private readonly study: HTMLDetailsElement;
+  private readonly summary: HTMLElement;
+  private readonly speakButton: HTMLButtonElement;
+  private readonly saveButton: HTMLButtonElement;
   private readonly titleEl: HTMLElement;
   private readonly providerEl: HTMLElement;
   private readonly pinButton: HTMLButtonElement;
@@ -263,6 +284,7 @@ export class TranslationCard {
 
     this.loadingEl = this.doc.createElement('div');
     this.loadingEl.className = 'mbt-tr-loading';
+    this.loadingEl.setAttribute('role', 'status');
     this.loadingEl.hidden = true;
 
     this.outputEl = this.doc.createElement('div');
@@ -323,9 +345,27 @@ export class TranslationCard {
       this.copyButton,
       this.retryButton,
       this.openPanelButton,
-      this.remoteButton,
-      this.switchLookupButton
+      this.remoteButton
     );
+
+    this.study = this.doc.createElement('details');
+    this.summary = this.doc.createElement('summary');
+    this.speakButton = this.doc.createElement('button');
+    this.speakButton.type = 'button';
+    this.speakButton.className = 'mbt-tr-speak';
+    const speak = () => speakChineseText(this.currentSourceText, this.getSettings(), {win: this.win});
+    this.speakButton.addEventListener('click', speak);
+    this.sourceEl.addEventListener('dblclick', speak);
+    this.saveButton = this.doc.createElement('button');
+    this.saveButton.type = 'button';
+    this.saveButton.className = 'mbt-tr-save';
+    this.saveButton.addEventListener('click', () => void this.saveVocabulary());
+    this.study.append(this.summary, this.speakButton, this.saveButton, this.switchLookupButton);
+    this.element.addEventListener('mousedown', event => {
+      if ((event.target as Element).closest('button,summary')) event.preventDefault();
+    });
+    this.win.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change',
+      () => this.applyAppearance(), {signal: this.listeners.signal});
 
     this.element.append(
       header,
@@ -333,7 +373,8 @@ export class TranslationCard {
       this.loadingEl,
       this.outputEl,
       this.errorEl,
-      actions
+      actions,
+      this.study
     );
     mount.append(this.style, this.element);
 
@@ -376,6 +417,9 @@ export class TranslationCard {
     this.currentTranslatedText = '';
     this.setPinned(false);
     this.syncLabels(en);
+    this.applyAppearance();
+    this.study.open = false;
+    this.saveButton.disabled = false;
     this.sourceEl.textContent = this.currentSourceText;
     this.element.hidden = false;
     this.reposition();
@@ -383,7 +427,38 @@ export class TranslationCard {
     void this.runTranslation('auto_local');
   }
 
+  applyAppearance(): void {
+    const settings = this.getSettings();
+    const systemDark = this.win.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    this.element.dataset.theme = settings.cardTheme && settings.cardTheme !== 'system'
+      ? settings.cardTheme : systemDark ? 'dark' : 'light';
+    this.element.style.setProperty('--card-width', `${settings.cardWidth ?? 390}px`);
+    this.sourceEl.style.fontSize = `${settings.cardChineseSize ?? 18}px`;
+    this.outputEl.style.fontSize = `${settings.cardVietnameseSize ?? 14}px`;
+  }
+
+  private async saveVocabulary(): Promise<void> {
+    const word = this.currentSourceText;
+    const en = this.getSettings().uiLocale === 'en';
+    this.saveButton.disabled = true;
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'VOCABULARY_SAVE',
+        item: { word, meaning: this.currentTranslatedText, pinyin: '' }
+      });
+      if (!response?.ok) throw new Error('Save failed');
+      if (this.currentSourceText === word) this.saveButton.textContent = en ? 'Saved' : 'Đã lưu';
+    } catch {
+      if (this.currentSourceText !== word) return;
+      this.saveButton.disabled = false;
+      this.saveButton.textContent = en ? 'Save failed – retry' : 'Lỗi lưu – thử lại';
+    }
+  }
+
   private syncLabels(en: boolean): void {
+    this.summary.textContent = en ? 'Study' : 'Học thêm';
+    this.speakButton.textContent = en ? 'Pronounce' : 'Phát âm';
+    this.saveButton.textContent = en ? 'Save to Vocabulary' : 'Lưu vào từ vựng';
     this.element.setAttribute('aria-label', en ? 'Page Translation' : 'Dịch đoạn văn');
     this.titleEl.textContent = en ? 'Page Translation' : 'Dịch trang';
     this.closeButton.setAttribute('aria-label', en ? 'Close' : 'Đóng');

@@ -49,7 +49,9 @@ const TRIGGER_STYLES = `
     align-items: center;
     justify-content: center;
     gap: 4px;
-    padding: 4px 9px;
+    padding: 4px;
+    width: 34px;
+    height: 34px;
     border-radius: 999px;
     border: 1px solid #0284c7;
     background: #0f172a;
@@ -375,6 +377,7 @@ export class WebLearningController {
   private activeRequestId = 0;
   private openedBy: 'hover' | 'selection' | null = null;
   private activeHoverKey = '';
+  private highlightStyle?: HTMLStyleElement;
   private activeSpanRange: Range | null = null;
   private lastAnchorRect: RectSnapshot | null = null;
   private pendingSelection: PendingSelection | null = null;
@@ -415,6 +418,8 @@ export class WebLearningController {
       return;
     }
     this.cancelSentenceHover();
+    this.translationCard?.applyAppearance();
+    if (this.pendingSelection) this.showSelectionTrigger(getSelectionRect(this.pendingSelection.range));
     void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
       this.win.clearTimeout(this.hoverTimer);
@@ -454,7 +459,10 @@ export class WebLearningController {
     trigger.type = 'button';
     trigger.className = 'mbt-selection-trigger';
     trigger.hidden = true;
-    trigger.textContent = '查';
+    trigger.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"
+      fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 5h13M8.5 2v3M12 5Q11 13 3 17M5 9q2 4 6 6M12 22l5-13 5 13M14 18h6"/>
+    </svg>`;
 
     // Preserve native page text selection when pressing the floating selection trigger.
     const preserveSelection = (event: Event) => {
@@ -614,11 +622,19 @@ export class WebLearningController {
     return this.readingMode.setMode(nextMode);
   }
 
+  private clearHighlight(): void {
+    if (!this.highlightStyle) return;
+    CSS.highlights.delete('mbt-phrase');
+    this.highlightStyle.remove();
+    this.highlightStyle = undefined;
+  }
+
   private resetLookupState(): void {
     this.win.clearTimeout(this.closeTimer);
     this.popupHit = null;
     this.openedBy = null;
     this.activeHoverKey = '';
+    this.clearHighlight();
     this.activeSpanRange = null;
     this.lastAnchorRect = null;
     if (this.switchToTranslateBtn) {
@@ -892,6 +908,8 @@ export class WebLearningController {
     this.selectionTrigger.setAttribute('aria-label', label);
     this.selectionTrigger.title = label;
     this.selectionTrigger.hidden = false;
+    const size = this.getSettings().cardIconSize ?? 34;
+    this.selectionTrigger.style.width = this.selectionTrigger.style.height = `${size}px`;
     this.positionSelectionTrigger(rect);
   }
 
@@ -933,6 +951,7 @@ export class WebLearningController {
     this.activeRequestId += 1;
     this.popup?.close(false);
     this.lastSelectionSnapshot = selection;
+    this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
     this.translationCard.openAndTranslate(selection.text, selection.rect);
@@ -948,6 +967,7 @@ export class WebLearningController {
     const en = this.getSettings().uiLocale === 'en';
 
     this.openedBy = 'hover';
+    this.clearHighlight();
     this.activeSpanRange = null;
     this.lastAnchorRect = hit.anchorRect;
     this.popupHit = hit;
@@ -970,6 +990,13 @@ export class WebLearningController {
       const spanRange = hit.createSpanRange(match.start, match.end);
       if (spanRange) {
         this.activeSpanRange = spanRange;
+        // Keep native selections and page event handlers intact.
+        if (typeof Highlight !== 'undefined' && CSS.highlights) {
+          this.highlightStyle = this.doc.createElement('style');
+          this.highlightStyle.textContent = '::highlight(mbt-phrase) { background: #fde68a; color: #111827; }';
+          this.doc.head.append(this.highlightStyle);
+          CSS.highlights.set('mbt-phrase', new Highlight(spanRange));
+        }
         const rect = snapshotRect(spanRange.getBoundingClientRect());
         if (rect.width > 0 || rect.height > 0) {
           this.lastAnchorRect = rect;
@@ -995,6 +1022,7 @@ export class WebLearningController {
     this.openedBy = 'selection';
     this.lastSelectionSnapshot = selection;
     this.activeHoverKey = '';
+    this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
     this.popup.openShell(selection.rect, false);

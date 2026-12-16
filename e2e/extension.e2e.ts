@@ -147,6 +147,44 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     }
   });
 
+  test('card appearance persists and respects narrow screens and keyboard focus', async () => {
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await panel.locator('.tab[data-tab="settings"]').click();
+    for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56, cardChineseSize: 36, cardVietnameseSize: 28})) {
+      await panel.locator('#' + id).fill(String(size), {timeout: 3000});
+      await panel.locator('#' + id).press('Tab');
+    }
+    await panel.reload();
+    await expect(panel.locator('#cardVietnameseSize')).toHaveValue('28');
+    const page = await context.newPage();
+    await page.goto(`${server.baseUrl}/fixture.html`);
+    await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached' });
+    await page.emulateMedia({colorScheme: 'dark'});
+    await page.locator('#passage-text').evaluate(el => window.getSelection()!.selectAllChildren(el));
+    const trigger = page.locator('.mbt-selection-trigger');
+    await expect(trigger).toHaveCSS('width', '56px');
+    await trigger.click();
+    const card = page.locator('.mbt-tr-card');
+    await expect(card).toHaveCSS('width', '720px');
+    await expect(card).toHaveCSS('background-color', 'rgb(15, 23, 42)');
+    await expect(card.locator('.mbt-tr-source')).toHaveCSS('font-size', '36px');
+    await expect(card.locator('.mbt-tr-output')).toHaveCSS('font-size', '28px');
+    await page.setViewportSize({width: 270, height: 340});
+    await expect(card).toHaveCSS('width', '254px');
+    await expect.poll(() => page.evaluate(() => String(window.getSelection()))).toContain('台灣');
+    await page.emulateMedia({colorScheme: 'light'});
+    await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await card.locator('summary').press('Enter');
+    await expect(card.locator('.mbt-tr-save')).toBeVisible();
+    await expect(card.locator('summary')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+    expect(remoteRequests).toEqual([]);
+    await page.close();
+    await panel.close();
+  });
+
   test('sentence shortcut keeps internal commas and stops at the previous sentence', async () => {
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/fixture.html`);
@@ -254,6 +292,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await page.mouse.move(passageBounds.endX, passageBounds.y, { steps: 8 });
     await page.mouse.up();
     await expect(selectionTrigger).toBeVisible({ timeout: 5_000 });
+    await expect(selectionTrigger.locator("svg")).toBeVisible();
     await selectionTrigger.click();
     await expect(translationCard).toBeVisible({ timeout: 5_000 });
     await expect(translationCard).toContainText('台灣的半導體產業發展非常迅速。');

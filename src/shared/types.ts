@@ -185,6 +185,7 @@ export interface ExtensionSettings {
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
+  pageTranslationCacheEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
   vocabCaptureSourceUrl: boolean;
@@ -243,6 +244,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludePinyin: false,
   exportIncludeTranslation: true,
   webLearningEnabled: true,
+  pageTranslationCacheEnabled: false,
   siteReadingModes: {},
   siteBlacklist: [],
   vocabCaptureSourceUrl: false
@@ -295,6 +297,16 @@ export interface PendingDictionaryDetails {
   characters?: CharacterEntry[];
   pinyin?: string;
   contextSentence?: string;
+  createdAt: number;
+}
+
+export type PageTranslationMode = 'auto_local' | 'local_only' | 'remote_fallback';
+
+export interface PendingPageTranslation {
+  text: string;
+  sourceLanguage?: string;
+  targetLanguage?: string;
+  promptDownload?: boolean;
   createdAt: number;
 }
 
@@ -482,6 +494,70 @@ export type RuntimeMessage =
       word: string;
       entry?: DictionaryEntry;
       pinyin?: string;
+    }
+  | {
+      type: 'TRANSLATE_PAGE_TEXT';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+      mode?: PageTranslationMode;
+      allowRemoteFallback?: boolean;
+      bypassCache?: boolean;
+    }
+  | {
+      type: 'CANCEL_PAGE_TRANSLATION';
+      requestId: string;
+    }
+  | {
+      type: 'CHECK_LOCAL_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OPEN_TRANSLATE_IN_SIDEPANEL';
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+      promptDownload?: boolean;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_REQUESTED';
+      payload: PendingPageTranslation;
+    }
+  | {
+      type: 'SIDEPANEL_LOCAL_TRANSLATE';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'SIDEPANEL_CHECK_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OFFSCREEN_TRANSLATE_PAGE';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OFFSCREEN_CHECK_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OFFSCREEN_CANCEL_PAGE_TRANSLATION';
+      requestId: string;
+    }
+  | {
+      type: 'GET_PAGE_TRANSLATION_CACHE_STATS';
+    }
+  | {
+      type: 'CLEAR_PAGE_TRANSLATION_CACHE';
     }
   | {
       type: 'ANNOTATE_READING_TEXT';

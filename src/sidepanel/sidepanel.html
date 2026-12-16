@@ -305,6 +305,27 @@
         </section>
       </div>
 
+      <!-- Group 1a: Page Translation Cache & Local Key Disclosure -->
+      <div id="page-translation-settings-group" class="group">
+        <div class="group-title" data-i18n="secPageTranslation">DỊCH TRANG & BỘ NHỚ ĐỆM</div>
+        <section class="card">
+          <label class="row-item clickable" for="chk-page-translation-cache">
+            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
+            <input type="checkbox" id="chk-page-translation-cache" />
+          </label>
+          <div class="row-item">
+            <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>
+            <button id="btn-clear-translation-cache" type="button" class="btn btn-sm" data-i18n="btnClearTranslationCache">
+              Xoá đệm
+            </button>
+          </div>
+          <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
+          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
+            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
+          </p>
+        </section>
+      </div>
+
       <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
       <div id="groq-stt-group" class="group hidden">
         <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
@@ -766,13 +787,100 @@
       aria-labelledby="top-tab-translate"
       hidden
     >
-      <div class="group">
-        <div class="group-title" data-i18n="translatePanelTitle">DỊCH VĂN BẢN NGOẠI TUYẾN</div>
-        <section class="card placeholder-card">
-          <p class="placeholder-desc" data-i18n="translatePanelDesc">
-            Dịch đoạn văn tiếng Trung sang tiếng Việt ưu tiên bộ dịch trên thiết bị (Local Translator), giữ nguyên riêng tư dữ liệu trang web.
+      <div class="translate-workspace">
+        <div class="translate-status-bar">
+          <span id="lbl-local-translator-status" class="translate-status-pill" data-availability="unknown">
+            Local Translator
+          </span>
+          <span id="lbl-translate-char-count" class="translate-char-count">0 / 5.000</span>
+        </div>
+
+        <label class="sr-only" for="inp-translate-source" data-i18n="lblTranslateSource">
+          Đoạn văn tiếng Trung cần dịch
+        </label>
+        <textarea
+          id="inp-translate-source"
+          class="translate-textarea"
+          rows="5"
+          placeholder="Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)..."
+        ></textarea>
+
+        <div class="translate-actions-row">
+          <button id="btn-translate-local" type="button" class="btn btn-primary btn-sm" data-i18n="btnTranslateLocal">
+            Dịch (Trên thiết bị)
+          </button>
+          <button id="btn-translate-remote" type="button" class="btn btn-sm" data-i18n="btnTranslateRemote">
+            Dịch Gemini (Từ xa)
+          </button>
+          <button id="btn-translate-clear" type="button" class="btn btn-sm" data-i18n="btnClear">
+            Xoá
+          </button>
+        </div>
+
+        <div id="translate-loading-row" class="translate-loading hidden" role="status">
+          <span id="lbl-translate-loading">Đang dịch…</span>
+          <button id="btn-translate-cancel" type="button" class="btn btn-xs" hidden data-i18n="btnCancel">
+            Huỷ
+          </button>
+        </div>
+
+        <div id="translate-download-prompt" class="translate-prompt hidden" role="region">
+          <p class="translate-prompt-text" data-i18n="translateDownloadDesc">
+            Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.
           </p>
-        </section>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-download" type="button" class="btn btn-primary btn-sm" data-i18n="btnTranslateDownload">
+              Tải gói ngôn ngữ & Dịch
+            </button>
+            <span id="lbl-translate-download-progress" class="translate-progress-label hidden">0%</span>
+          </div>
+          <progress id="translate-download-progress" class="translate-progress hidden" value="0" max="100"></progress>
+        </div>
+
+        <div id="translate-remote-prompt" class="translate-prompt translate-prompt-warn hidden" role="region">
+          <p class="translate-prompt-text" data-i18n="translateRemoteConsentDesc">
+            Trình dịch trên thiết bị chưa sẵn sàng. Bạn có muốn gửi đoạn văn này tới Gemini API (sử dụng API Key đã cấu hình) không?
+          </p>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-remote-confirm" type="button" class="btn btn-sm" data-i18n="btnTranslateRemoteConfirm">
+              Cho phép dịch qua Gemini (Từ xa)
+            </button>
+          </div>
+        </div>
+
+        <div id="translate-error-box" class="status-note warn hidden" role="alert">
+          <div id="translate-error-text"></div>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-error-retry" type="button" class="btn btn-xs" hidden data-i18n="btnRetry">
+              Thử lại
+            </button>
+            <button id="btn-translate-open-settings" type="button" class="btn btn-xs" hidden data-i18n="btnOpenSettings">
+              Mở Cài đặt
+            </button>
+          </div>
+        </div>
+
+        <article id="translate-result-card" class="card translate-result-card hidden">
+          <div class="translate-result-head">
+            <span id="lbl-translate-provider" class="translate-provider-badge"></span>
+            <div class="translate-result-tools">
+              <button id="btn-translate-copy" type="button" class="btn btn-xs" data-i18n="btnCopy">
+                Copy
+              </button>
+              <button id="btn-translate-retry" type="button" class="btn btn-xs" data-i18n="btnRetry">
+                Thử lại
+              </button>
+            </div>
+          </div>
+          <div class="translate-result-block">
+            <div class="translate-block-label" data-i18n="lblTranslateOriginal">Văn bản gốc</div>
+            <div id="translate-source-preview" class="translate-source-preview"></div>
+          </div>
+          <div class="translate-result-block">
+            <div class="translate-block-label" data-i18n="lblTranslateOutput">Bản dịch tiếng Việt</div>
+            <div id="translate-output-text" class="translate-output-text"></div>
+          </div>
+        </article>
       </div>
     </section>
 

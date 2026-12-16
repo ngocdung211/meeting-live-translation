@@ -5,6 +5,7 @@ import {
   normalizeSiteHostname,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
+  PendingPageTranslation,
   ReadingMode,
   SavedVocabItem,
   TranslationEngineMode
@@ -18,6 +19,7 @@ const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
 const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
+const PAGE_TRANSLATION_PENDING_KEY = 'mbt_pending_page_translation_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -473,4 +475,32 @@ export async function consumePendingDictionaryDetails(): Promise<PendingDictiona
   if (!details) return null;
   await kvRemove(DICTIONARY_DETAILS_KEY);
   return details;
+}
+
+export async function setPendingPageTranslation(
+  pending: PendingPageTranslation | null
+): Promise<void> {
+  if (!pending) {
+    await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+    return;
+  }
+  await kvSet({ [PAGE_TRANSLATION_PENDING_KEY]: pending });
+}
+
+export async function getPendingPageTranslation(): Promise<PendingPageTranslation | null> {
+  const data = await kvGet(PAGE_TRANSLATION_PENDING_KEY);
+  const pending = data[PAGE_TRANSLATION_PENDING_KEY] as PendingPageTranslation | undefined;
+  if (!pending) return null;
+  if (Date.now() - pending.createdAt > 15 * 60 * 1000) {
+    await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+    return null;
+  }
+  return pending;
+}
+
+export async function consumePendingPageTranslation(): Promise<PendingPageTranslation | null> {
+  const pending = await getPendingPageTranslation();
+  if (!pending) return null;
+  await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+  return pending;
 }

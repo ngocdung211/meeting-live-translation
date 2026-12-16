@@ -1,0 +1,491 @@
+import type { UiLocale } from './types';
+
+export const PAGE_TRANSLATION_MAX_CHARS = 5000;
+
+export type PageTranslationProvider = 'local_translator' | 'gemini';
+
+export type LocalTranslatorAvailability =
+  | 'available'
+  | 'downloadable'
+  | 'downloading'
+  | 'unavailable'
+  | 'unsupported';
+
+export type PageTranslationErrorCode =
+  | 'EMPTY_TEXT'
+  | 'TEXT_TOO_LONG'
+  | 'LOCAL_UNAVAILABLE'
+  | 'LOCAL_DOWNLOADABLE'
+  | 'LOCAL_DOWNLOADING'
+  | 'CONSENT_REQUIRED'
+  | 'OFFLINE'
+  | 'MISSING_API_KEY'
+  | 'AUTH_ERROR'
+  | 'RATE_LIMITED'
+  | 'QUOTA_EXCEEDED'
+  | 'TIMEOUT'
+  | 'CANCELLED'
+  | 'REMOTE_ERROR'
+  | 'UNKNOWN';
+
+export type TextValidationResult =
+  | { ok: true; text: string; charCount: number }
+  | { ok: false; code: 'EMPTY_TEXT' | 'TEXT_TOO_LONG'; charCount: number; maxChars: number };
+
+export interface PageTranslationSuccess {
+  ok: true;
+  requestId: string;
+  sourceText: string;
+  translatedText: string;
+  provider: PageTranslationProvider;
+  providerLabel: string;
+  sourceLanguage: string;
+  targetLanguage: string;
+  model?: string;
+  fromCache?: boolean;
+}
+
+export interface PageTranslationFailure {
+  ok: false;
+  requestId: string;
+  code: PageTranslationErrorCode;
+  error: string;
+  charCount?: number;
+  maxChars?: number;
+  availability?: LocalTranslatorAvailability;
+  sourceLanguage?: string;
+  targetLanguage?: string;
+  canOfferRemoteFallback?: boolean;
+  canDownloadLocal?: boolean;
+  retryAfterMs?: number;
+}
+
+export type PageTranslationResult = PageTranslationSuccess | PageTranslationFailure;
+
+export interface ChromeTranslatorDownloadProgressEvent {
+  loaded: number;
+  total?: number;
+}
+
+export interface ChromeTranslatorMonitor {
+  addEventListener: (
+    type: 'downloadprogress',
+    listener: (event: ChromeTranslatorDownloadProgressEvent) => void
+  ) => void;
+}
+
+export interface ChromeTranslatorInstance {
+  translate: (text: string, options?: { signal?: AbortSignal }) => Promise<string>;
+  destroy?: () => void;
+}
+
+export interface ChromeTranslatorApi {
+  availability: (options: {
+    sourceLanguage: string;
+    targetLanguage: string;
+  }) => Promise<string>;
+  create: (options: {
+    sourceLanguage: string;
+    targetLanguage: string;
+    signal?: AbortSignal;
+    monitor?: (monitor: ChromeTranslatorMonitor) => void;
+  }) => Promise<ChromeTranslatorInstance>;
+}
+
+export interface LocalAvailabilityProbe {
+  availability: LocalTranslatorAvailability;
+  sourceLanguage: string;
+  targetLanguage: string;
+}
+
+export function countUnicodeCharacters(text: string): number {
+  if (!text) return 0;
+  return Array.from(text).length;
+}
+
+export function validatePageTranslationText(rawText: string): TextValidationResult {
+  const text = (rawText || '').trim();
+  const charCount = countUnicodeCharacters(text);
+  if (charCount === 0) {
+    return { ok: false, code: 'EMPTY_TEXT', charCount: 0, maxChars: PAGE_TRANSLATION_MAX_CHARS };
+  }
+  if (charCount > PAGE_TRANSLATION_MAX_CHARS) {
+    return {
+      ok: false,
+      code: 'TEXT_TOO_LONG',
+      charCount,
+      maxChars: PAGE_TRANSLATION_MAX_CHARS
+    };
+  }
+  return { ok: true, text, charCount };
+}
+
+export function getChromeTranslatorApi(scope: unknown = globalThis): ChromeTranslatorApi | undefined {
+  const candidate = (scope as { Translator?: ChromeTranslatorApi } | null)?.Translator;
+  if (
+    candidate &&
+    typeof candidate.availability === 'function' &&
+    typeof candidate.create === 'function'
+  ) {
+    return candidate;
+  }
+  return undefined;
+}
+
+export function detectChineseSourceCandidates(
+  _text: string,
+  preferredSourceLanguage?: string
+): string[] {
+  if (preferredSourceLanguage === 'zh-CN' || preferredSourceLanguage === 'zh-Hans') {
+    return ['zh', 'zh-Hant'];
+  }
+  if (preferredSourceLanguage === 'zh') {
+    return ['zh', 'zh-Hant'];
+  }
+  return ['zh-Hant', 'zh'];
+}
+
+function normalizeAvailabilityStatus(raw: unknown): LocalTranslatorAvailability {
+  switch (String(raw || '').toLowerCase()) {
+    case 'available':
+    case 'readily':
+      return 'available';
+    case 'downloadable':
+    case 'after-download':
+      return 'downloadable';
+    case 'downloading':
+      return 'downloading';
+    case 'unavailable':
+    case 'no':
+      return 'unavailable';
+    default:
+      return 'unavailable';
+  }
+}
+
+const AVAILABILITY_PRIORITY: Record<LocalTranslatorAvailability, number> = {
+  available: 4,
+  downloading: 3,
+  downloadable: 2,
+  unavailable: 1,
+  unsupported: 0
+};
+
+export async function probeLocalTranslatorAvailability(
+  api: ChromeTranslatorApi | undefined,
+  sourceCandidates: string[] = ['zh-Hant', 'zh'],
+  targetLanguage = 'vi'
+): Promise<LocalAvailabilityProbe> {
+  const uniqueCandidates = Array.from(new Set(sourceCandidates.filter(Boolean)));
+  const fallbackSource = uniqueCandidates[0] || 'zh-Hant';
+  if (!api || typeof api.availability !== 'function' || typeof api.create !== 'function') {
+    return {
+      availability: 'unsupported',
+      sourceLanguage: fallbackSource,
+      targetLanguage
+    };
+  }
+
+  let best: LocalAvailabilityProbe = {
+    availability: 'unavailable',
+    sourceLanguage: fallbackSource,
+    targetLanguage
+  };
+
+  for (const sourceLanguage of uniqueCandidates) {
+    try {
+      const raw = await api.availability({ sourceLanguage, targetLanguage });
+      const status = normalizeAvailabilityStatus(raw);
+      if (AVAILABILITY_PRIORITY[status] > AVAILABILITY_PRIORITY[best.availability]) {
+        best = { availability: status, sourceLanguage, targetLanguage };
+      }
+      if (status === 'available') {
+        return best;
+      }
+    } catch {
+      // Ignore individual BCP-47 variant errors and keep checking remaining candidates.
+    }
+  }
+
+  return best;
+}
+
+export function formatPageTranslationProviderLabel(
+  provider: PageTranslationProvider,
+  locale: UiLocale = 'vi',
+  model?: string
+): string {
+  const en = locale === 'en';
+  if (provider === 'local_translator') {
+    return en ? 'Local Translator (On-device)' : 'Local Translator (Trên thiết bị)';
+  }
+  const suffix = model ? ` · ${model}` : '';
+  return en ? `Gemini (Remote Fallback${suffix})` : `Gemini (Dịch từ xa${suffix})`;
+}
+
+export function formatPageTranslationError(
+  code: PageTranslationErrorCode,
+  locale: UiLocale = 'vi',
+  meta?: { charCount?: number; maxChars?: number; retryAfterMs?: number; detail?: string }
+): string {
+  const en = locale === 'en';
+  switch (code) {
+    case 'EMPTY_TEXT':
+      return en ? 'Enter or select Chinese text to translate.' : 'Hãy nhập hoặc chọn đoạn tiếng Trung cần dịch.';
+    case 'TEXT_TOO_LONG': {
+      const count = meta?.charCount ?? 0;
+      const max = meta?.maxChars ?? PAGE_TRANSLATION_MAX_CHARS;
+      return en
+        ? `Text exceeds the ${max.toLocaleString('en-US')} Unicode character limit (${count.toLocaleString('en-US')} characters). Shorten the text instead of truncating it.`
+        : `Đoạn văn vượt quá giới hạn ${max.toLocaleString('vi-VN')} ký tự Unicode (${count.toLocaleString('vi-VN')} ký tự). Vui lòng rút gọn đoạn văn.`;
+    }
+    case 'LOCAL_DOWNLOADABLE':
+      return en
+        ? 'The on-device Chinese–Vietnamese language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Remote Fallback.'
+        : 'Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn dịch từ xa qua Gemini.';
+    case 'LOCAL_DOWNLOADING':
+      return en
+        ? 'The on-device language pack is currently downloading. Please wait a moment and retry.'
+        : 'Gói ngôn ngữ trên thiết bị đang được tải xuống. Vui lòng đợi một lát rồi thử lại.';
+    case 'LOCAL_UNAVAILABLE':
+      return en
+        ? 'On-device Local Translator is unavailable on this browser/device. You can explicitly enable Gemini Remote Fallback.'
+        : 'Trình dịch trên thiết bị (Local Translator) không khả dụng trên trình duyệt/thiết bị này. Bạn có thể chọn dịch từ xa qua Gemini.';
+    case 'CONSENT_REQUIRED':
+      return en
+        ? 'Remote transmission requires explicit user confirmation before sending text to Gemini.'
+        : 'Cần xác nhận rõ ràng của bạn trước khi gửi văn bản lên Gemini.';
+    case 'OFFLINE':
+      return en
+        ? 'You appear to be offline. Remote translation cannot reach Gemini right now.'
+        : 'Thiết bị đang ngoại tuyến. Không thể kết nối Gemini lúc này.';
+    case 'MISSING_API_KEY':
+      return en
+        ? 'No Gemini API Key configured. Add your key in Live Captions → Settings before using Remote Fallback.'
+        : 'Chưa cấu hình Gemini API Key. Hãy nhập API Key trong tab Phụ đề trực tiếp → Cài đặt trước khi dùng Gemini.';
+    case 'AUTH_ERROR':
+      return en
+        ? 'Gemini API rejected the API key (401/403). Verify your key and permissions in Settings.'
+        : 'Gemini từ chối API Key (401/403). Vui lòng kiểm tra lại API Key trong Cài đặt.';
+    case 'RATE_LIMITED': {
+      const waitSec = meta?.retryAfterMs ? Math.ceil(meta.retryAfterMs / 1000) : 0;
+      return en
+        ? `Gemini rate limit reached (429).${waitSec > 0 ? ` Try again in ~${waitSec}s.` : ' Please wait and retry manually.'}`
+        : `Gemini đang giới hạn tốc độ (429).${waitSec > 0 ? ` Vui lòng thử lại sau ~${waitSec} giây.` : ' Vui lòng đợi rồi thử lại thủ công.'}`;
+    }
+    case 'QUOTA_EXCEEDED':
+      return en
+        ? 'Gemini API quota exceeded. Check your Google AI Studio billing/quota or retry later.'
+        : 'Đã hết hạn mức (quota) Gemini API. Vui lòng kiểm tra tài khoản Google AI Studio hoặc thử lại sau.';
+    case 'TIMEOUT':
+      return en
+        ? 'Translation request timed out. You can retry manually.'
+        : 'Yêu cầu dịch bị quá thời gian chờ. Bạn có thể bấm Thử lại.';
+    case 'CANCELLED':
+      return en ? 'Translation cancelled.' : 'Đã huỷ yêu cầu dịch.';
+    case 'REMOTE_ERROR':
+      return meta?.detail
+        ? (en ? `Gemini translation error: ${meta.detail}` : `Lỗi dịch Gemini: ${meta.detail}`)
+        : (en ? 'Gemini translation failed. Please retry.' : 'Dịch qua Gemini thất bại. Vui lòng thử lại.');
+    default:
+      return meta?.detail || (en ? 'Translation failed.' : 'Không thể dịch văn bản lúc này.');
+  }
+}
+
+export interface LocalTranslateOptions {
+  requestId: string;
+  text: string;
+  sourceCandidates?: string[];
+  targetLanguage?: string;
+  allowDownload?: boolean;
+  locale?: UiLocale;
+  signal?: AbortSignal;
+  onDownloadProgress?: (loaded: number, total?: number) => void;
+}
+
+export async function translateWithLocalTranslator(
+  api: ChromeTranslatorApi | undefined,
+  opts: LocalTranslateOptions
+): Promise<PageTranslationResult> {
+  const validation = validatePageTranslationText(opts.text);
+  const locale = opts.locale ?? 'vi';
+  if (!validation.ok) {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: validation.code,
+      error: formatPageTranslationError(validation.code, locale, {
+        charCount: validation.charCount,
+        maxChars: validation.maxChars
+      }),
+      charCount: validation.charCount,
+      maxChars: validation.maxChars
+    };
+  }
+
+  if (opts.signal?.aborted) {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'CANCELLED',
+      error: formatPageTranslationError('CANCELLED', locale)
+    };
+  }
+
+  const targetLanguage = opts.targetLanguage || 'vi';
+  const candidates = opts.sourceCandidates ?? detectChineseSourceCandidates(validation.text);
+  const probe = await probeLocalTranslatorAvailability(api, candidates, targetLanguage);
+
+  if (opts.signal?.aborted) {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'CANCELLED',
+      error: formatPageTranslationError('CANCELLED', locale)
+    };
+  }
+
+  if (probe.availability === 'unsupported' || probe.availability === 'unavailable') {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'LOCAL_UNAVAILABLE',
+      error: formatPageTranslationError('LOCAL_UNAVAILABLE', locale),
+      availability: probe.availability,
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage,
+      canOfferRemoteFallback: true,
+      canDownloadLocal: false
+    };
+  }
+
+  if (probe.availability === 'downloadable' && !opts.allowDownload) {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'LOCAL_DOWNLOADABLE',
+      error: formatPageTranslationError('LOCAL_DOWNLOADABLE', locale),
+      availability: 'downloadable',
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage,
+      canOfferRemoteFallback: true,
+      canDownloadLocal: true
+    };
+  }
+
+  if (probe.availability === 'downloading' && !opts.allowDownload) {
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'LOCAL_DOWNLOADING',
+      error: formatPageTranslationError('LOCAL_DOWNLOADING', locale),
+      availability: 'downloading',
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage,
+      canOfferRemoteFallback: true,
+      canDownloadLocal: true
+    };
+  }
+
+  let translator: ChromeTranslatorInstance | undefined;
+  let onAbortCleanup: (() => void) | undefined;
+  try {
+    translator = await api!.create({
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      monitor(monitor) {
+        monitor.addEventListener('downloadprogress', (event) => {
+          if (!opts.signal?.aborted) {
+            opts.onDownloadProgress?.(event.loaded, event.total);
+          }
+        });
+      }
+    });
+
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        translator.destroy?.();
+        return {
+          ok: false,
+          requestId: opts.requestId,
+          code: 'CANCELLED',
+          error: formatPageTranslationError('CANCELLED', locale)
+        };
+      }
+      onAbortCleanup = () => {
+        try {
+          translator?.destroy?.();
+        } catch {
+          // Ignore destroy errors during abort
+        }
+      };
+      opts.signal.addEventListener('abort', onAbortCleanup, { once: true });
+    }
+
+    const translatedRaw = await translator.translate(validation.text, {
+      ...(opts.signal ? { signal: opts.signal } : {})
+    });
+    if (opts.signal?.aborted) {
+      return {
+        ok: false,
+        requestId: opts.requestId,
+        code: 'CANCELLED',
+        error: formatPageTranslationError('CANCELLED', locale)
+      };
+    }
+
+    const translatedText = (translatedRaw || '').trim();
+    if (!translatedText) {
+      return {
+        ok: false,
+        requestId: opts.requestId,
+        code: 'LOCAL_UNAVAILABLE',
+        error: formatPageTranslationError('LOCAL_UNAVAILABLE', locale),
+        availability: probe.availability,
+        sourceLanguage: probe.sourceLanguage,
+        targetLanguage,
+        canOfferRemoteFallback: true
+      };
+    }
+
+    return {
+      ok: true,
+      requestId: opts.requestId,
+      sourceText: validation.text,
+      translatedText,
+      provider: 'local_translator',
+      providerLabel: formatPageTranslationProviderLabel('local_translator', locale),
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage
+    };
+  } catch (err) {
+    if (opts.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      return {
+        ok: false,
+        requestId: opts.requestId,
+        code: 'CANCELLED',
+        error: formatPageTranslationError('CANCELLED', locale)
+      };
+    }
+    return {
+      ok: false,
+      requestId: opts.requestId,
+      code: 'LOCAL_UNAVAILABLE',
+      error: formatPageTranslationError('LOCAL_UNAVAILABLE', locale),
+      availability: probe.availability,
+      sourceLanguage: probe.sourceLanguage,
+      targetLanguage,
+      canOfferRemoteFallback: true
+    };
+  } finally {
+    if (onAbortCleanup && opts.signal) {
+      opts.signal.removeEventListener('abort', onAbortCleanup);
+    }
+    try {
+      translator?.destroy?.();
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}

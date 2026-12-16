@@ -1,0 +1,383 @@
+import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearTranslationCache, getTranslationCacheCount } from '../src/shared/translation-cache';
+import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
+import type { ChromeTranslatorApi } from '../src/shared/page-translation';
+
+interface BackgroundHarnessOptions {
+  initialSettings?: Record<string, unknown>;
+  sidePanelOpen?: boolean;
+  offscreenTranslator?: ChromeTranslatorApi;
+  sidePanelLocalHandler?: (msg: RuntimeMessage) => unknown;
+  fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+}
+
+async function createBackgroundHarness(opts: BackgroundHarnessOptions = {}) {
+  vi.resetModules();
+  const store: Record<string, unknown> = {
+    mbt_settings_v1: { ...DEFAULT_SETTINGS, ...(opts.initialSettings ?? {}) },
+    mbt_gemma4_clean_v10: true,
+    mbt_overlay_size_v2: true
+  };
+
+  let bgListener!: (
+    message: RuntimeMessage,
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (res: unknown) => void
+  ) => boolean | void;
+  let offscreenListener:
+    | ((
+        message: RuntimeMessage,
+        sender: chrome.runtime.MessageSender,
+        sendResponse: (res: unknown) => void
+      ) => boolean | void)
+    | undefined;
+  let offscreenOpen = false;
+
+  const createDocument = vi.fn(async () => {
+    offscreenOpen = true;
+    vi.stubGlobal('Translator', opts.offscreenTranslator);
+    const mod = await import('../src/offscreen/offscreen');
+    offscreenListener = mod.handleOffscreenMessage;
+  });
+
+  const sidePanelOpenFn = vi.fn(async () => {});
+  const sendRuntimeMessage = vi.fn(async (msg: RuntimeMessage) => {
+    if (msg.type.startsWith('OFFSCREEN_') && offscreenListener) {
+      return await new Promise((resolve) => {
+        const keepOpen = offscreenListener!(msg, {}, resolve);
+        if (!keepOpen) resolve(undefined);
+      });
+    }
+    if (msg.type === 'SIDEPANEL_LOCAL_TRANSLATE' && opts.sidePanelLocalHandler) {
+      return opts.sidePanelLocalHandler(msg);
+    }
+    return undefined;
+  });
+
+  vi.stubGlobal('chrome', {
+    storage: {
+      local: {
+        get: async (keys: string | string[]) =>
+          Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+        set: async (fields: Record<string, unknown>) => {
+          Object.assign(store, structuredClone(fields));
+        },
+        remove: async (key: string) => {
+          delete store[key];
+        }
+      },
+      onChanged: { addListener: () => {} }
+    },
+    sidePanel: {
+      setPanelBehavior: async () => {},
+      open: sidePanelOpenFn
+    },
+    offscreen: {
+      Reason: { DOM_PARSER: 'DOM_PARSER' },
+      createDocument,
+      closeDocument: vi.fn(async () => {
+        offscreenOpen = false;
+      })
+    },
+    tabs: {
+      query: vi.fn(async () => [{ id: 7, url: 'https://zh.wikipedia.org/wiki/台灣', active: true }]),
+      sendMessage: vi.fn(async () => {})
+    },
+    runtime: {
+      getURL: (p: string) => `chrome-extension://test/${p}`,
+      getContexts: vi.fn(async (filter: { contextTypes?: string[] }) => {
+        const types = filter.contextTypes || [];
+        const list: Array<{ contextType: string }> = [];
+        if (types.includes('SIDE_PANEL') && opts.sidePanelOpen) {
+          list.push({ contextType: 'SIDE_PANEL' });
+        }
+        if (types.includes('OFFSCREEN_DOCUMENT') && offscreenOpen) {
+          list.push({ contextType: 'OFFSCREEN_DOCUMENT' });
+        }
+        return list;
+      }),
+      onMessage: {
+        addListener: (fn: typeof bgListener) => {
+          if (!bgListener) {
+            bgListener = fn;
+          }
+        }
+      },
+      sendMessage: sendRuntimeMessage
+    }
+  });
+
+  if (opts.fetchImpl) {
+    vi.stubGlobal('fetch', opts.fetchImpl);
+  }
+
+  await import('../src/background/index');
+
+  const sendToBg = <T = unknown>(
+    message: RuntimeMessage,
+    sender: chrome.runtime.MessageSender = { tab: { id: 7 } as chrome.tabs.Tab }
+  ): Promise<T> =>
+    new Promise((resolve) => {
+      bgListener(message, sender, (res) => resolve(res as T));
+    });
+
+  return {
+    sendToBg,
+    createDocument,
+    sidePanelOpenFn,
+    sendRuntimeMessage,
+    store
+  };
+}
+
+afterEach(async () => {
+  await clearTranslationCache();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Background Page Translation routing, Offscreen & Live Caption isolation', () => {
+  it('declares offscreen permission in manifest.json', () => {
+    const manifest = JSON.parse(readFileSync(join(process.cwd(), 'public/manifest.json'), 'utf8')) as {
+      permissions: string[];
+    };
+    expect(manifest.permissions).toContain('offscreen');
+  });
+
+  it('routes Local Translator to offscreen when Side Panel is closed and reuses offscreen document', async () => {
+    const fetchSpy = vi.fn();
+    const offscreenTranslator: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async (text: string) => `Dịch cục bộ: ${text}`)
+      }))
+    };
+
+    const harness = await createBackgroundHarness({
+      sidePanelOpen: false,
+      offscreenTranslator,
+      fetchImpl: fetchSpy
+    });
+
+    const res1 = await harness.sendToBg<{
+      ok: boolean;
+      provider?: string;
+      translatedText?: string;
+    }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-1',
+      text: '台灣的半導體產業'
+    });
+
+    expect(res1.ok).toBe(true);
+    expect(res1.provider).toBe('local_translator');
+    expect(res1.translatedText).toBe('Dịch cục bộ: 台灣的半導體產業');
+    expect(harness.createDocument).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Second request reuses existing offscreen document instead of recreating it
+    const res2 = await harness.sendToBg<{ ok: boolean }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-2',
+      text: '第二段'
+    });
+    expect(res2.ok).toBe(true);
+    expect(harness.createDocument).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('routes Local Translator to open Side Panel without creating offscreen document', async () => {
+    const sidePanelLocalHandler = vi.fn(() => ({
+      ok: true,
+      requestId: 'r-sp',
+      sourceText: '你好世界',
+      translatedText: 'Xin chào thế giới',
+      provider: 'local_translator',
+      providerLabel: 'Local Translator (Trên thiết bị)',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi'
+    }));
+
+    const harness = await createBackgroundHarness({
+      sidePanelOpen: true,
+      sidePanelLocalHandler
+    });
+
+    const res = await harness.sendToBg<{ ok: boolean; translatedText?: string }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-sp',
+      text: '你好世界'
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.translatedText).toBe('Xin chào thế giới');
+    expect(harness.createDocument).not.toHaveBeenCalled();
+    expect(sidePanelLocalHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('never silently sends text to Gemini when Local Translator is downloadable or unavailable, and requires explicit consent', async () => {
+    const fetchSpy = vi.fn();
+    const offscreenTranslator: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'downloadable'),
+      create: vi.fn()
+    };
+
+    const harness = await createBackgroundHarness({
+      initialSettings: { geminiApiKey: 'AIzaSecretKeyShouldNotRun' },
+      sidePanelOpen: false,
+      offscreenTranslator,
+      fetchImpl: fetchSpy
+    });
+
+    // 1. Default auto_local returns LOCAL_DOWNLOADABLE without calling Gemini
+    const resLocal = await harness.sendToBg<{
+      ok: boolean;
+      code?: string;
+      canDownloadLocal?: boolean;
+      canOfferRemoteFallback?: boolean;
+    }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-dl',
+      text: '請下載語言包'
+    });
+
+    expect(resLocal).toMatchObject({
+      ok: false,
+      code: 'LOCAL_DOWNLOADABLE',
+      canDownloadLocal: true,
+      canOfferRemoteFallback: true
+    });
+    expect(offscreenTranslator.create).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // 2. mode: 'remote_fallback' WITHOUT allowRemoteFallback: true -> CONSENT_REQUIRED, zero fetch
+    const noConsent = await harness.sendToBg<{ ok: boolean; code?: string }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-noconsent',
+      text: '請下載語言包',
+      mode: 'remote_fallback',
+      allowRemoteFallback: false
+    });
+    expect(noConsent).toMatchObject({ ok: false, code: 'CONSENT_REQUIRED' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('executes explicit Gemini Remote Fallback in background worker, strips API key, and respects opt-in bounded cache', async () => {
+    const fetchSpy = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Dịch qua Gemini' }] } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    // Cache OFF by default -> zero IndexedDB entries written
+    const harnessOff = await createBackgroundHarness({
+      initialSettings: {
+        geminiApiKey: 'AIzaSecretKey999',
+        liveModel: 'gemini-3.1-flash-lite',
+        pageTranslationCacheEnabled: false
+      },
+      fetchImpl: fetchSpy
+    });
+
+    const r1 = await harnessOff.sendToBg<{
+      ok: boolean;
+      provider?: string;
+      translatedText?: string;
+      fromCache?: boolean;
+    }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-gem-1',
+      text: '人工智能技術',
+      mode: 'remote_fallback',
+      allowRemoteFallback: true
+    });
+    expect(r1).toMatchObject({
+      ok: true,
+      provider: 'gemini',
+      translatedText: 'Dịch qua Gemini'
+    });
+    expect(r1.fromCache).toBeFalsy();
+    expect(JSON.stringify(r1)).not.toContain('AIzaSecretKey999');
+    expect(await getTranslationCacheCount()).toBe(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Cache ON -> second identical call served from IndexedDB without network call, and clearable
+    const harnessOn = await createBackgroundHarness({
+      initialSettings: {
+        geminiApiKey: 'AIzaSecretKey999',
+        liveModel: 'gemini-3.1-flash-lite',
+        pageTranslationCacheEnabled: true
+      },
+      fetchImpl: fetchSpy
+    });
+
+    await harnessOn.sendToBg({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-gem-2',
+      text: '人工智能技術',
+      mode: 'remote_fallback',
+      allowRemoteFallback: true
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(await getTranslationCacheCount()).toBe(1);
+
+    const cachedHit = await harnessOn.sendToBg<{ ok: boolean; fromCache?: boolean; translatedText?: string }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'r-gem-3',
+      text: '人工智能技術',
+      mode: 'remote_fallback',
+      allowRemoteFallback: true
+    });
+    expect(cachedHit.ok).toBe(true);
+    expect(cachedHit.fromCache).toBe(true);
+    expect(cachedHit.translatedText).toBe('Dịch qua Gemini');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    const stats = await harnessOn.sendToBg<{ ok: boolean; count: number }>({
+      type: 'GET_PAGE_TRANSLATION_CACHE_STATS'
+    });
+    expect(stats).toEqual({ ok: true, count: 1 });
+
+    await harnessOn.sendToBg({ type: 'CLEAR_PAGE_TRANSLATION_CACHE' });
+    expect(await getTranslationCacheCount()).toBe(0);
+  });
+
+  it('keeps Meet/YouTube live caption translation unaffected on Google Translate + Gemini pipeline', async () => {
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('translate.googleapis.com')) {
+        return new Response(JSON.stringify([[['Xin chào mọi người', '大家好']]]), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const harness = await createBackgroundHarness({
+      initialSettings: { translationMode: 'google_free' },
+      fetchImpl: fetchSpy
+    });
+
+    const res = await harness.sendToBg<{ ok: boolean }>({
+      type: 'CAPTION_SEGMENT_UPSERT',
+      segment: {
+        id: 'cap-1',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Host',
+        sourceText: '大家好',
+        isFinal: true,
+        timestamp: Date.now()
+      }
+    });
+
+    expect(res.ok).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain('translate.googleapis.com');
+    expect(harness.createDocument).not.toHaveBeenCalled();
+  });
+});

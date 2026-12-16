@@ -1,0 +1,178 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  countUnicodeCharacters,
+  detectChineseSourceCandidates,
+  PAGE_TRANSLATION_MAX_CHARS,
+  probeLocalTranslatorAvailability,
+  translateWithLocalTranslator,
+  validatePageTranslationText,
+  type ChromeTranslatorApi
+} from '../src/shared/page-translation';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Page Translation text validation & Unicode limit', () => {
+  it('enforces the 5,000 Unicode character limit by code point without silent truncation', () => {
+    expect(PAGE_TRANSLATION_MAX_CHARS).toBe(5000);
+
+    // Astral CJK Extension B character (U+20000) is 2 UTF-16 code units but 1 Unicode character
+    const astral = '𠀀';
+    expect(astral.length).toBe(2);
+    expect(countUnicodeCharacters(astral)).toBe(1);
+
+    const exact = astral.repeat(5000);
+    expect(exact.length).toBe(10000);
+    const valid = validatePageTranslationText(`  ${exact}  `);
+    expect(valid).toEqual({
+      ok: true,
+      text: exact,
+      charCount: 5000
+    });
+
+    const tooLong = astral.repeat(5001);
+    const rejected = validatePageTranslationText(tooLong);
+    expect(rejected).toEqual({
+      ok: false,
+      code: 'TEXT_TOO_LONG',
+      charCount: 5001,
+      maxChars: 5000
+    });
+
+    const empty = validatePageTranslationText('   \n\t  ');
+    expect(empty).toEqual({
+      ok: false,
+      code: 'EMPTY_TEXT',
+      charCount: 0,
+      maxChars: 5000
+    });
+  });
+});
+
+describe('Local Translator API detection, availability, download & cancellation', () => {
+  it('returns unsupported when Chrome Translator API is missing', async () => {
+    const probe = await probeLocalTranslatorAvailability(undefined, ['zh-Hant', 'zh'], 'vi');
+    expect(probe).toEqual({
+      availability: 'unsupported',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi'
+    });
+  });
+
+  it('checks zh-Hant and zh availability to vi and selects the best supported tag', async () => {
+    const candidates = detectChineseSourceCandidates('台灣的半導體產業發展迅速。');
+    expect(candidates).toEqual(['zh-Hant', 'zh']);
+
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async ({ sourceLanguage }) =>
+        sourceLanguage === 'zh-Hant' ? 'unavailable' : 'available'
+      ),
+      create: vi.fn()
+    };
+
+    const probe = await probeLocalTranslatorAvailability(api, candidates, 'vi');
+    expect(api.availability).toHaveBeenCalledWith({ sourceLanguage: 'zh-Hant', targetLanguage: 'vi' });
+    expect(api.availability).toHaveBeenCalledWith({ sourceLanguage: 'zh', targetLanguage: 'vi' });
+    expect(probe).toEqual({
+      availability: 'available',
+      sourceLanguage: 'zh',
+      targetLanguage: 'vi'
+    });
+  });
+
+  it('requires explicit user gesture download when downloadable, reports progress when allowed, and supports abort', async () => {
+    const progressEvents: number[] = [];
+    const destroy = vi.fn();
+    let resolveTranslate!: (val: string) => void;
+
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'downloadable'),
+      create: vi.fn(async (opts) => {
+        const listeners: Array<(e: { loaded: number; total?: number }) => void> = [];
+        opts.monitor?.({
+          addEventListener: (
+            _type: 'downloadprogress',
+            cb: (e: { loaded: number; total?: number }) => void
+          ) => listeners.push(cb)
+        });
+        listeners.forEach((cb) => cb({ loaded: 0.4 }));
+        listeners.forEach((cb) => cb({ loaded: 1 }));
+        return {
+          translate: vi.fn(
+            () =>
+              new Promise<string>((resolve) => {
+                resolveTranslate = resolve;
+              })
+          ),
+          destroy
+        };
+      })
+    };
+
+    // Without allowDownload, does not trigger Translator.create()
+    const blocked = await translateWithLocalTranslator(api, {
+      requestId: 'req-1',
+      text: '今天天氣很好',
+      allowDownload: false
+    });
+    expect(api.create).not.toHaveBeenCalled();
+    expect(blocked).toMatchObject({
+      ok: false,
+      requestId: 'req-1',
+      code: 'LOCAL_DOWNLOADABLE',
+      availability: 'downloadable',
+      canDownloadLocal: true,
+      canOfferRemoteFallback: true
+    });
+
+    // With allowDownload (user gesture), emits progress and translates
+    const pendingPromise = translateWithLocalTranslator(api, {
+      requestId: 'req-2',
+      text: '今天天氣很好',
+      allowDownload: true,
+      onDownloadProgress: (loaded) => progressEvents.push(loaded)
+    });
+    await vi.waitFor(() => expect(resolveTranslate).toBeTypeOf('function'));
+    resolveTranslate('Hôm nay thời tiết rất đẹp');
+    const result = await pendingPromise;
+
+    expect(progressEvents).toEqual([0.4, 1]);
+    expect(result).toMatchObject({
+      ok: true,
+      requestId: 'req-2',
+      sourceText: '今天天氣很好',
+      translatedText: 'Hôm nay thời tiết rất đẹp',
+      provider: 'local_translator',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi'
+    });
+
+    // Aborting mid-flight cancels cleanly and destroys/ignores late result
+    const ac = new AbortController();
+    let resolveAborted!: (val: string) => void;
+    (api.create as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => ({
+      translate: () =>
+        new Promise<string>((resolve) => {
+          resolveAborted = resolve;
+        }),
+      destroy
+    }));
+    const abortedPromise = translateWithLocalTranslator(api, {
+      requestId: 'req-3',
+      text: '今天天氣很好',
+      allowDownload: true,
+      signal: ac.signal
+    });
+    await vi.waitFor(() => expect(resolveAborted).toBeTypeOf('function'));
+    ac.abort();
+    resolveAborted('Late stale translation');
+    const abortedRes = await abortedPromise;
+    expect(abortedRes).toMatchObject({
+      ok: false,
+      requestId: 'req-3',
+      code: 'CANCELLED'
+    });
+  });
+});

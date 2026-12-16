@@ -530,6 +530,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         const targetLang = message.targetLang || settings.targetLang || 'vi';
         const dictionaryEntry = await lookupCaptionDictionary(message.word, message.candidates).catch(() => undefined);
         if (dictionaryEntry) {
+          if (message.offlineOnly) {
+            sendResponse({ ok: true, ...dictionaryEntry });
+            break;
+          }
           const localized = await localizeDictionaryEntry(
             dictionaryEntry,
             targetLang,
@@ -537,6 +541,15 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
               (await translateViaGoogleFast(text, targetLang, false, sourceLang)).translatedText
           );
           sendResponse({ ok: true, ...localized });
+          break;
+        }
+        if (message.offlineOnly) {
+          const character = await lookupCharacterEntry(message.word).catch(() => undefined);
+          if (character) {
+            sendResponse({ ok: true, character });
+          } else {
+            sendResponse({ ok: false, error: 'Not found' });
+          }
           break;
         }
         const res = await lookupChineseWordMeaning(message.word, targetLang);

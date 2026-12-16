@@ -85,6 +85,14 @@ await Promise.all([
     format: 'iife',
     target: 'chrome120',
     outfile: 'dist/content-notebooklm.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/content-web/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-web.js'
   })
 ]);
 

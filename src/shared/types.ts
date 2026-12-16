@@ -139,6 +139,8 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
+  webHoverLookupEnabled?: boolean;
+  webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
@@ -198,6 +200,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
+  webHoverLookupEnabled: true,
+  webSelectionLookupEnabled: true,
   showPinyin: true,
   showSentenceTranslation: true,
   showInlineGloss: true,
@@ -344,6 +348,7 @@ export type RuntimeMessage =
       word: string;
       candidates?: string[];
       targetLang?: string;
+      offlineOnly?: boolean;
     }
   | {
       type: 'LOOKUP_SPAN';

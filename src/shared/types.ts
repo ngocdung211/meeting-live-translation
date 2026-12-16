@@ -615,6 +615,8 @@ export type RuntimeMessage =
       texts: string[];
       mode: Exclude<ReadingMode, 'off'>;
     }
+  | { type: 'KNOWN_WORDS_LIST' }
+  | { type: 'KNOWN_WORD_SET'; word: string; known: boolean }
   | {
       type: 'VOCABULARY_LIST';
       query?: string;

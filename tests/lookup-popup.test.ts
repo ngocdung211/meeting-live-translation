@@ -855,3 +855,33 @@ describe('Shared LookupPopup controls and interactions', () => {
 });
 
 
+
+it('marks from lookup and undoes removal from the Known Words list', async () => {
+  const { LookupPopup } = await import('../src/shared/dictionary-popup');
+  vi.stubGlobal('chrome', { runtime: {
+    sendMessage: async (message: RuntimeMessage) => {
+      if (message.type === 'KNOWN_WORD_SET') {
+        return { ok: true, words: message.known ? ['银行'] : [] };
+      }
+      return { ok: true, words: [] };
+    }
+  } });
+  const popup = new LookupPopup(document.body, () => DEFAULT_SETTINGS);
+  popup.openShell({ left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20 });
+  popup.setHeadword('銀行', 'yín háng', '銀行。');
+  popup.showDictionaryEntry(
+    { word: '銀行', traditional: '銀行', simplified: '银行', readings: [] },
+    { before: '', after: '。', pinyin: 'yín háng' }, true, async () => []
+  );
+  const click = async (label: string) => {
+    const button = () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === label);
+    await vi.waitFor(() => expect(button()).toBeDefined());
+    button()!.click();
+  };
+  await click('Mark as known');
+  document.querySelector('details')!.open = true;
+  await click('Remove 银行');
+  await click('Undo');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Remove 银行'));
+  popup.dispose();
+});

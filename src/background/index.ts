@@ -1,3 +1,4 @@
+import { toSimplifiedKey } from '../shared/chinese-nlp';
 import {
   annotateReadingTexts,
   localizeDictionaryEntry,
@@ -28,6 +29,8 @@ import {
   generateDefaultSessionTitle,
   getSessionArchive,
   getSettings,
+  getKnownWords,
+  setKnownWord,
   getStoredSession,
   onSettingsChanged,
   onTranslationModeChanged,
@@ -934,6 +937,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
 
       case 'CLEAR_PAGE_TRANSLATION_CACHE': {
         sendResponse(await clearPageTranslationCache());
+        break;
+      }
+
+      case 'KNOWN_WORDS_LIST':
+        sendResponse({ ok: true, words: await getKnownWords() });
+        break;
+
+      case 'KNOWN_WORD_SET': {
+        if (typeof message.word !== 'string' || !message.word.trim() || typeof message.known !== 'boolean') {
+          sendResponse({ ok: false });
+          break;
+        }
+        const words = await setKnownWord(toSimplifiedKey(message.word.trim()), message.known);
+        sendResponse({ ok: true, words });
         break;
       }
 

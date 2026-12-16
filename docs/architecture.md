@@ -35,3 +35,9 @@ Reading Mode, thẻ dịch, tab Dịch và phụ đề dùng chung ngưỡng HSK
 ### Lịch sử dịch
 
 [Bộ điều phối](../src/background/page-translator-coordinator.ts) và [bảng dịch cục bộ](../src/sidepanel/translate-view.ts) ghi bản dịch thành công vào [IndexedDB riêng](../src/shared/translation-history.ts) khi bật lưu lịch sử. Mỗi giao dịch chỉ giữ 500 mục mới nhất, không lưu URL. [Bảng lịch sử](../src/sidepanel/history-view.ts) hỗ trợ tìm, sao chép, xóa và gửi yêu cầu dịch lại qua bộ điều phối để kiểm tra quyền hiện tại.
+
+### Khóa và mô hình trong v2
+
+[Giao diện cài đặt](../src/sidepanel/sidepanel.html) quản lý danh sách khóa. [Lớp lưu trữ](../src/shared/storage.ts) tách dữ liệu nhạy cảm khỏi cấu hình dành cho trang web. [Service worker](../src/background/index.ts) chuyển yêu cầu đến [bộ xử lý AI](../src/background/gemini.ts). Khi gặp 429, bộ xử lý tạm ngừng cặp khóa và mô hình rồi thử khóa kế tiếp. Khi gặp 503, bộ xử lý ưu tiên mô hình còn lại. Hai lựa chọn là `gemini-3.1-flash-lite` và `gemma-4-31b-it`. Phân tích câu dùng từ điển ngoại tuyến. Chỉ thao tác yêu cầu giải thích mới gửi câu để AI diễn giải thêm.
+
+[Xem cách kiểm tra bản đóng gói và nghiệm thu v2](acceptance-v2.md).

@@ -17,7 +17,7 @@ interface StubOptions {
     hostname: string | null;
     url: string;
     supported: boolean;
-    readingMode: 'off' | 'pinyin' | 'han_viet';
+    readingMode: import('../src/shared/types').ReadingMode;
     blacklisted: boolean;
   };
   onRuntimeMessage?: (msg: RuntimeMessage) => unknown;
@@ -155,6 +155,16 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     });
     expect(pinyinBtn.getAttribute('aria-pressed')).toBe('true');
     expect(offBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const both = document.querySelector<HTMLButtonElement>('[data-reading-mode="both"]')!;
+    both.click();
+    await vi.advanceTimersByTimeAsync(0);
+    document.getElementById('site-character-mode')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'SET_SITE_READING_MODE', hostname: 'zh.wikipedia.org', mode: 'both_char'
+    });
+    expect(both.getAttribute('aria-pressed')).toBe('true');
 
     // Blacklisting disables Reading Mode buttons and sets readingMode back to off
     blacklistBtn.click();

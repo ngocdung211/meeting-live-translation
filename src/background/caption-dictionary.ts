@@ -1098,6 +1098,9 @@ function annotateSingleReadingText(
   loaded: LoadedDictionary
 ): ReadingAnnotationToken[] {
   if (!text) return [];
+  const characters = mode.endsWith('_char');
+  const showPinyin = !mode.startsWith('han_viet');
+  const showHanViet = !mode.startsWith('pinyin');
   const tokens: ReadingAnnotationToken[] = [];
   const codepoints = Array.from(text);
 
@@ -1117,34 +1120,33 @@ function annotateSingleReadingText(
     const hanRun = hanChars.join('');
     const segments = segmentHanRunWithDictionary(hanRun, loaded.index);
     const fallbackPinyins =
-      mode === 'pinyin' ? getContextualPinyinFallback(hanRun, hanChars, loaded) : [];
+      showPinyin ? getContextualPinyinFallback(hanRun, hanChars, loaded) : [];
 
     let cpCursor = 0;
     for (const seg of segments) {
       const segLen = Array.from(seg).length;
-      if (mode === 'pinyin') {
-        const dictPinyin = segLen >= 2 ? getPrimaryDictionaryPinyin(seg, loaded) : null;
-        const reading =
-          dictPinyin ??
-          fallbackPinyins
-            .slice(cpCursor, cpCursor + segLen)
-            .filter(Boolean)
-            .join(' ');
-        tokens.push(reading ? { text: seg, reading } : { text: seg });
-      } else {
-        const rows = loaded.index.get(seg);
-        const trad = rows?.[0]?.[0] ?? seg;
-        const hv = buildWordHanViet(seg, trad, loaded, []);
-        if (hv && hv.complete) {
-          tokens.push({ text: seg, reading: hv.reading });
-        } else if (hv) {
-          for (const part of hv.perChar) {
-            tokens.push(part.selected ? { text: part.character, reading: part.selected } : { text: part.character });
-          }
-        } else {
-          tokens.push({ text: seg });
+      const pinyin = !showPinyin ? '' :
+        (segLen >= 2 ? getPrimaryDictionaryPinyin(seg, loaded) : null) ??
+        fallbackPinyins.slice(cpCursor, cpCursor + segLen).filter(Boolean).join(' ');
+      const hv = !showHanViet ? undefined :
+        buildWordHanViet(seg, loaded.index.get(seg)?.[0]?.[0] ?? seg, loaded, []);
+      // Split only after resolving the whole word so 行 in 銀行 stays háng.
+      const syllables = pinyin.split(/\s+/);
+      const readings = hv?.reading.split(/\s+/);
+      const units = characters ? Array.from(seg) : [seg];
+      units.forEach((unit, index) => {
+        const token: ReadingAnnotationToken = { text: unit };
+        const py = !characters ? pinyin : syllables.length === segLen
+          ? syllables[index] : fallbackPinyins[cpCursor + index];
+        if (py) token.reading = py;
+        const vi = characters ? readings?.[index] : hv?.reading;
+        if (hv && vi && vi !== '?') {
+          token.hanVietSource = hv.source;
+          if (showPinyin) token.hanViet = vi;
+          else token.reading = vi;
         }
-      }
+        tokens.push(token);
+      });
       cpCursor += segLen;
     }
     i = j;
@@ -1154,7 +1156,7 @@ function annotateSingleReadingText(
 }
 
 /**
- * Resolves offline Reading Mode annotations (`pinyin` or `han_viet`) for a batch of webpage strings
+ * Resolves offline Reading Mode annotations for a batch of webpage strings
  * with zero network calls, preserving original Chinese script and non-Han runs verbatim.
  */
 export async function annotateReadingTexts(

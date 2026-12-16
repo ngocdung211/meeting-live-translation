@@ -28,6 +28,8 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   getReadingModeForHost,
+  ACTIVE_READING_MODES,
+  isActiveReadingMode,
   isHostBlacklisted,
   isValidNotebookLMUrl,
   MeetingSession,
@@ -155,6 +157,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblReadingMode: 'Chế độ đọc',
     readingOff: 'Tắt',
     readingHanViet: 'Hán Việt',
+    readingBoth: 'Cả hai',
+    readingCharacters: 'Từng chữ',
     topTabLive: 'Phụ đề trực tiếp',
     topTabDictionary: 'Từ điển',
     topTabTranslate: 'Dịch trang',
@@ -347,6 +351,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblReadingMode: 'Reading Mode',
     readingOff: 'Off',
     readingHanViet: 'Hán Việt',
+    readingBoth: 'Both',
+    readingCharacters: 'By character',
     topTabLive: 'Live Captions',
     topTabDictionary: 'Dictionary',
     topTabTranslate: 'Translate',
@@ -777,8 +783,9 @@ function renderCurrentSiteBar(): void {
   const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
   for (const btn of modeBtns) {
     const mode = btn.dataset.readingMode as ReadingMode | undefined;
-    const isActive = mode === effectiveMode;
-    btn.disabled = disableModes;
+    const grouping = btn.id === 'site-character-mode';
+    const isActive = grouping ? effectiveMode.endsWith('_char') : mode === effectiveMode.replace(/_char$/, '');
+    btn.disabled = disableModes || (grouping && effectiveMode === 'off');
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-pressed', String(isActive));
   }
@@ -810,7 +817,12 @@ function setupCurrentSiteBar(): void {
         return;
       }
       const activeHost = activeSiteState.hostname;
-      const mode = (btn.dataset.readingMode as ReadingMode) || 'off';
+      const current = activeSiteState.readingMode;
+      const grouping = btn.id === 'site-character-mode';
+      const base = grouping ? current.replace(/_char$/, '') : btn.dataset.readingMode;
+      const characters = grouping !== current.endsWith('_char');
+      const candidate = characters && base !== 'off' ? base + '_char' : base;
+      const mode = isActiveReadingMode(candidate) ? candidate : 'off';
       const res = await chrome.runtime
         .sendMessage({
           type: 'SET_SITE_READING_MODE',
@@ -2687,7 +2699,7 @@ function renderSiteReadingModes(s: ExtensionSettings): void {
   const normalizedMap = new Map<string, Exclude<ReadingMode, 'off'>>();
   for (const [rawHost, mode] of Object.entries(s.siteReadingModes || {})) {
     const host = normalizeSiteHostname(rawHost);
-    if (!host || (mode !== 'pinyin' && mode !== 'han_viet')) continue;
+    if (!host || !isActiveReadingMode(mode)) continue;
     normalizedMap.set(host, mode);
   }
   const entries = Array.from(normalizedMap.entries()).sort(([a], [b]) => a.localeCompare(b));
@@ -2722,18 +2734,19 @@ function renderSiteReadingModes(s: ExtensionSettings): void {
       isEn ? `Reading Mode for ${host}` : `Chế độ đọc cho ${host}`
     );
 
-    const optPinyin = document.createElement('option');
-    optPinyin.value = 'pinyin';
-    optPinyin.textContent = 'Pinyin';
-
-    const optHanViet = document.createElement('option');
-    optHanViet.value = 'han_viet';
-    optHanViet.textContent = t('readingHanViet');
-
-    modeSelect.append(optPinyin, optHanViet);
+    for (const choice of ACTIVE_READING_MODES) {
+      const label = choice.startsWith('both') ? t('readingBoth')
+        : choice.startsWith('han_viet') ? t('readingHanViet') : 'Pinyin';
+      const suffix = choice.endsWith('_char') ? ' · ' + t('readingCharacters') : '';
+      const option = document.createElement('option');
+      option.value = choice;
+      option.textContent = label + suffix;
+      modeSelect.append(option);
+    }
     modeSelect.value = mode;
     modeSelect.addEventListener('change', async () => {
-      const nextMode: ReadingMode = modeSelect.value === 'han_viet' ? 'han_viet' : 'pinyin';
+      const nextMode = modeSelect.value;
+      if (!isActiveReadingMode(nextMode)) return;
       const next = await setSiteReadingMode(host, nextMode);
       settings = next;
       if (activeSiteState.supported && activeSiteState.hostname === host) {

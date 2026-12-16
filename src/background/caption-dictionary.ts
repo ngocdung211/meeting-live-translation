@@ -1,5 +1,7 @@
-import { convert, pinyin as toSentencePinyin } from 'pinyin-pro';
+import { convert, pinyin, pinyin as toSentencePinyin } from 'pinyin-pro';
+import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { formatShortGloss, glossItemKey } from '../shared/inline-gloss';
+import type { ReadingAnnotationToken, ReadingMode } from '../shared/types';
 import type {
   CharacterEntry,
   CharacterRadical,
@@ -1022,4 +1024,143 @@ export async function lookupShortGlosses(
   }
 
   return result;
+}
+
+const readingSegmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter('zh-TW', { granularity: 'word' })
+    : null;
+
+function segmentHanRunWithDictionary(hanRun: string, index: Map<string, DataRow[]>): string[] {
+  const rawSegments: string[] = [];
+  if (readingSegmenter) {
+    for (const part of readingSegmenter.segment(hanRun)) {
+      if (part.segment) rawSegments.push(part.segment);
+    }
+  } else {
+    rawSegments.push(...Array.from(hanRun));
+  }
+
+  // Merge adjacent single-character segments when they form an exact multi-character dictionary word
+  // (e.g., 還 + 書 -> 還書) so compound readings take precedence over standalone polyphone defaults.
+  const merged: string[] = [];
+  for (let i = 0; i < rawSegments.length; i++) {
+    const cur = rawSegments[i];
+    const next = rawSegments[i + 1];
+    if (
+      next &&
+      Array.from(cur).length === 1 &&
+      Array.from(next).length === 1 &&
+      index.has(cur + next)
+    ) {
+      merged.push(cur + next);
+      i += 1;
+      continue;
+    }
+    merged.push(cur);
+  }
+  return merged;
+}
+
+function getPrimaryDictionaryPinyin(word: string, loaded: LoadedDictionary): string | null {
+  const rows = loaded.index.get(word);
+  if (!rows || rows.length === 0) return null;
+  const sorted = [...rows].sort((a, b) => rowRank(a, word) - rowRank(b, word));
+  const firstTuple = sorted[0]?.[2]?.[0];
+  if (!firstTuple) return null;
+  return toReading(sorted[0], firstTuple[0], firstTuple[1], firstTuple[2]).pinyin || null;
+}
+
+function getContextualPinyinFallback(hanRun: string, hanChars: string[], loaded: LoadedDictionary): string[] {
+  const simpRun = toSimplifiedKey(hanRun);
+  const simpChars = Array.from(simpRun);
+  const rawArr =
+    simpChars.length === hanChars.length
+      ? pinyin(simpRun, { type: 'array', toneType: 'symbol' })
+      : [];
+  const aligned =
+    rawArr.length === hanChars.length
+      ? rawArr
+      : hanChars.map((ch) => pinyin(toSimplifiedKey(ch), { type: 'array', toneType: 'symbol' })[0] ?? '');
+
+  return aligned.map((py, idx) => {
+    const ch = hanChars[idx];
+    if (py && py !== ch && !HAN_CHAR_RE.test(py)) {
+      return py.normalize('NFC');
+    }
+    return buildCharacterEntry(ch, loaded)?.readings[0] ?? '';
+  });
+}
+
+function annotateSingleReadingText(
+  text: string,
+  mode: Exclude<ReadingMode, 'off'>,
+  loaded: LoadedDictionary
+): ReadingAnnotationToken[] {
+  if (!text) return [];
+  const tokens: ReadingAnnotationToken[] = [];
+  const codepoints = Array.from(text);
+
+  let i = 0;
+  while (i < codepoints.length) {
+    if (!HAN_CHAR_RE.test(codepoints[i])) {
+      let j = i + 1;
+      while (j < codepoints.length && !HAN_CHAR_RE.test(codepoints[j])) j++;
+      tokens.push({ text: codepoints.slice(i, j).join('') });
+      i = j;
+      continue;
+    }
+
+    let j = i + 1;
+    while (j < codepoints.length && HAN_CHAR_RE.test(codepoints[j])) j++;
+    const hanChars = codepoints.slice(i, j);
+    const hanRun = hanChars.join('');
+    const segments = segmentHanRunWithDictionary(hanRun, loaded.index);
+    const fallbackPinyins =
+      mode === 'pinyin' ? getContextualPinyinFallback(hanRun, hanChars, loaded) : [];
+
+    let cpCursor = 0;
+    for (const seg of segments) {
+      const segLen = Array.from(seg).length;
+      if (mode === 'pinyin') {
+        const dictPinyin = segLen >= 2 ? getPrimaryDictionaryPinyin(seg, loaded) : null;
+        const reading =
+          dictPinyin ??
+          fallbackPinyins
+            .slice(cpCursor, cpCursor + segLen)
+            .filter(Boolean)
+            .join(' ');
+        tokens.push(reading ? { text: seg, reading } : { text: seg });
+      } else {
+        const rows = loaded.index.get(seg);
+        const trad = rows?.[0]?.[0] ?? seg;
+        const hv = buildWordHanViet(seg, trad, loaded, []);
+        if (hv && hv.complete) {
+          tokens.push({ text: seg, reading: hv.reading });
+        } else if (hv) {
+          for (const part of hv.perChar) {
+            tokens.push(part.selected ? { text: part.character, reading: part.selected } : { text: part.character });
+          }
+        } else {
+          tokens.push({ text: seg });
+        }
+      }
+      cpCursor += segLen;
+    }
+    i = j;
+  }
+
+  return tokens;
+}
+
+/**
+ * Resolves offline Reading Mode annotations (`pinyin` or `han_viet`) for a batch of webpage strings
+ * with zero network calls, preserving original Chinese script and non-Han runs verbatim.
+ */
+export async function annotateReadingTexts(
+  texts: string[],
+  mode: Exclude<ReadingMode, 'off'>
+): Promise<ReadingAnnotationToken[][]> {
+  const loaded = await getDictionary();
+  return texts.map((text) => annotateSingleReadingText(text, mode, loaded));
 }

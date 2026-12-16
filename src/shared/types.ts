@@ -6,6 +6,11 @@ export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
 export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
+
+export interface ReadingAnnotationToken {
+  text: string;
+  reading?: string;
+}
 export type SpeechLang = 'zh-TW' | 'zh-CN';
 export type SpeechLanguage = SpeechLang;
 
@@ -477,6 +482,11 @@ export type RuntimeMessage =
       word: string;
       entry?: DictionaryEntry;
       pinyin?: string;
+    }
+  | {
+      type: 'ANNOTATE_READING_TEXT';
+      texts: string[];
+      mode: Exclude<ReadingMode, 'off'>;
     }
   | {
       type: 'VOCABULARY_LIST';

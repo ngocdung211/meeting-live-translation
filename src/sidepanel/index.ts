@@ -297,6 +297,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnExplain: 'Giải thích',
     secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
     secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
+    cardWidth: 'Chiều rộng thẻ (px)',
+    cardIconSize: 'Biểu tượng chọn (px)',
+    cardChineseSize: 'Chữ Hán (px)',
+    cardVietnameseSize: 'Tiếng Việt (px)',
+    cardSystem: 'Hệ thống', cardLight: 'Sáng', cardDark: 'Tối',
+    cardTheme: 'Giao diện thẻ',
     lblWebLearningEnabled: 'Bật chế độ học & đọc trên web (Reading Mode)',
     lblSentenceShortcut: 'Dịch câu khi di chuột',
     lblSentenceOff: 'Tắt',
@@ -493,6 +499,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnExplain: 'Explain',
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
     secWebReading: 'WEB READING & LOOKUP',
+    cardWidth: 'Card width (px)',
+    cardIconSize: 'Selection icon (px)',
+    cardChineseSize: 'Chinese text (px)',
+    cardVietnameseSize: 'Vietnamese text (px)',
+    cardSystem: 'System', cardLight: 'Light', cardDark: 'Dark',
+    cardTheme: 'Card theme',
     lblWebLearningEnabled: 'Enable web reading & learning (Reading Mode)',
     lblSentenceShortcut: 'Translate sentence on hover',
     lblSentenceOff: 'Off',
@@ -2589,6 +2601,19 @@ function setupSettingsActions(): void {
     saveSettings(next).catch(() => {});
   };
 
+  for (const id of ['cardWidth', 'cardIconSize', 'cardChineseSize', 'cardVietnameseSize']) {
+    const input = document.querySelector<HTMLInputElement>('#' + id);
+    input?.addEventListener('change', () => {
+      const size = Math.min(Number(input.max), Math.max(Number(input.min), input.valueAsNumber || Number(input.defaultValue)));
+      input.value = String(size);
+      saveSettings({ [id]: size }).catch(console.warn);
+    });
+  }
+  const theme = document.querySelector<HTMLSelectElement>('#cardTheme');
+  theme?.addEventListener('change', () => {
+    saveSettings({cardTheme: theme.value as ExtensionSettings['cardTheme']}).catch(console.warn);
+  });
+
   const controlIds = [
     'sel-source-lang',
     'sel-target-lang',
@@ -3039,6 +3064,16 @@ function populateSettingsForm(s: ExtensionSettings): void {
   if (sentenceShortcut) sentenceShortcut.value = s.sentenceShortcut ?? 'alt_shift';
   const webHoverChk = document.getElementById('chk-web-hover-lookup') as HTMLInputElement | null;
   if (webHoverChk) webHoverChk.checked = s.webHoverLookupEnabled !== false;
+  const cardWidth = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardWidth');
+  if (cardWidth) cardWidth.value = String(s.cardWidth ?? 390);
+  const cardIconSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardIconSize');
+  if (cardIconSize) cardIconSize.value = String(s.cardIconSize ?? 34);
+  const cardChineseSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardChineseSize');
+  if (cardChineseSize) cardChineseSize.value = String(s.cardChineseSize ?? 18);
+  const cardVietnameseSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardVietnameseSize');
+  if (cardVietnameseSize) cardVietnameseSize.value = String(s.cardVietnameseSize ?? 14);
+  const cardTheme = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardTheme');
+  if (cardTheme) cardTheme.value = String(s.cardTheme ?? 'system');
   const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;
   if (webSelChk) webSelChk.checked = s.webSelectionLookupEnabled !== false;
   const settingsUrlChk = document.getElementById(

@@ -482,7 +482,7 @@ export class TranslationCard {
       if (result.canDownloadLocal && this.hooks.openTranslateInSidePanel) {
         this.openPanelButton.hidden = false;
       }
-      if (result.canOfferRemoteFallback) {
+      if (result.canOfferRemoteFallback && this.getSettings().pageTranslationMode !== 'local_only') {
         this.remoteButton.hidden = false;
       }
       this.reposition();

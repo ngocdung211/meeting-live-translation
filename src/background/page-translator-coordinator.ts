@@ -179,16 +179,17 @@ export async function coordinatePageTranslation(
 
   const targetLanguage = message.targetLanguage || 'vi';
   const mode: PageTranslationMode = message.mode || 'auto_local';
+  const localOnly = settings.pageTranslationMode === 'local_only';
   const cacheEnabled = Boolean(settings.pageTranslationCacheEnabled);
 
   if (mode === 'remote_fallback') {
-    if (message.allowRemoteFallback !== true) {
+    if (localOnly || message.allowRemoteFallback !== true) {
       return {
         ok: false,
         requestId,
         code: 'CONSENT_REQUIRED',
         error: formatPageTranslationError('CONSENT_REQUIRED', locale),
-        canOfferRemoteFallback: true
+        canOfferRemoteFallback: !localOnly
       };
     }
 
@@ -338,7 +339,14 @@ export async function coordinatePageTranslation(
       availability: 'unsupported',
       sourceLanguage: sourceCandidates[0] || 'zh-Hant',
       targetLanguage,
-      canOfferRemoteFallback: true
+      canOfferRemoteFallback: !localOnly
+    };
+  }
+
+  if (!localResult.ok && localOnly) {
+    return {
+      ...localResult,
+      canOfferRemoteFallback: false
     };
   }
 

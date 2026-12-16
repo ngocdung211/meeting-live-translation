@@ -8,9 +8,11 @@
     "build": "node scripts/build.mjs",
     "build:mobile": "node scripts/build-mobile.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/chrome": "^0.0.287",
     "@types/node": "^22.10.2",
     "esbuild": "^0.24.2",

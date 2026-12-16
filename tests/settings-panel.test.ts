@@ -1,0 +1,343 @@
+// @vitest-environment happy-dom
+import 'fake-indexeddb/auto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { clearTranslationCache } from '../src/shared/translation-cache';
+import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
+
+const loadSidePanelHtml = () =>
+  readFileSync(resolve(__dirname, '../src/sidepanel/sidepanel.html'), 'utf8').replace(
+    /<link[^>]*>|<script[^>]*>[\s\S]*?<\/script>/g,
+    ''
+  );
+
+function setupSettingsHarness(options: {
+  initialSettings?: Record<string, unknown>;
+  onRuntimeMessage?: (msg: RuntimeMessage) => unknown;
+} = {}) {
+  const store: Record<string, unknown> = {
+    mbt_settings_v1: { ...DEFAULT_SETTINGS, ...(options.initialSettings ?? {}) },
+    mbt_gemma4_clean_v10: true,
+    mbt_overlay_size_v2: true
+  };
+  const storageListeners: Array<
+    (changes: Record<string, chrome.storage.StorageChange>, area: string) => void
+  > = [];
+
+  const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
+    const custom = options.onRuntimeMessage?.(msg);
+    if (custom !== undefined) return custom;
+    switch (msg.type) {
+      case 'GET_SESSION_STATE':
+        return { ok: true, session: null, archive: [] };
+      case 'GET_MEET_STATUS':
+        return {
+          ok: true,
+          hasMeetTab: false,
+          inRoom: false,
+          captionDetected: false,
+          meetingCode: '',
+          platform: 'meet'
+        };
+      case 'GET_ACTIVE_SITE_STATE':
+        return {
+          ok: true,
+          hostname: 'zh.wikipedia.org',
+          url: 'https://zh.wikipedia.org/wiki/台灣',
+          supported: true,
+          readingMode: 'off',
+          blacklisted: false
+        };
+      case 'GET_PAGE_TRANSLATION_CACHE_STATS':
+        return { ok: true, count: 0 };
+      default:
+        return { ok: true, archive: [] };
+    }
+  });
+
+  vi.stubGlobal('chrome', {
+    storage: {
+      local: {
+        get: async (keys: string | string[]) =>
+          Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+        set: async (fields: Record<string, unknown>) => {
+          const changes: Record<string, chrome.storage.StorageChange> = {};
+          for (const [k, v] of Object.entries(fields)) {
+            changes[k] = { oldValue: store[k], newValue: structuredClone(v) };
+            store[k] = structuredClone(v);
+          }
+          for (const cb of storageListeners) cb(changes, 'local');
+        },
+        remove: async (key: string) => {
+          delete store[key];
+        }
+      },
+      onChanged: {
+        addListener: (cb: (typeof storageListeners)[number]) => storageListeners.push(cb),
+        removeListener: () => {}
+      }
+    },
+    tabs: {
+      onActivated: { addListener: () => {} },
+      onUpdated: { addListener: () => {} }
+    },
+    runtime: {
+      getURL: (p: string) => 'chrome-extension://test/' + p,
+      onMessage: { addListener: () => {} },
+      sendMessage
+    }
+  });
+
+  return { store, sendMessage };
+}
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await clearTranslationCache();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.resetModules();
+  document.body.replaceChildren();
+});
+
+describe('Settings UI Wiring (Ticket #10)', () => {
+  it('exposes independent toggles for Web Learning/Reading Mode, Hover Lookup, Selection Lookup, and opt-in sourceUrl capture', async () => {
+    vi.useFakeTimers();
+    const env = setupSettingsHarness();
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const chkWebLearning = document.getElementById('chk-web-learning-enabled') as HTMLInputElement;
+    const chkHover = document.getElementById('chk-web-hover-lookup') as HTMLInputElement;
+    const chkSelection = document.getElementById('chk-web-selection-lookup') as HTMLInputElement;
+    const chkSettingsUrl = document.getElementById('chk-settings-vocab-capture-url') as HTMLInputElement;
+    const chkVocabUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement;
+
+    expect(chkWebLearning.checked).toBe(true);
+    expect(chkHover.checked).toBe(true);
+    expect(chkSelection.checked).toBe(true);
+    expect(chkSettingsUrl.checked).toBe(false);
+
+    // Disable Hover Lookup independently -> Selection Lookup and Web Learning remain enabled
+    chkHover.checked = false;
+    chkHover.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      webLearningEnabled: true,
+      webHoverLookupEnabled: false,
+      webSelectionLookupEnabled: true
+    });
+
+    // Disable Selection Lookup independently
+    chkSelection.checked = false;
+    chkSelection.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      webLearningEnabled: true,
+      webHoverLookupEnabled: false,
+      webSelectionLookupEnabled: false
+    });
+
+    // Disable Web Learning / Reading Mode master toggle independently
+    chkWebLearning.checked = false;
+    chkWebLearning.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      webLearningEnabled: false,
+      webHoverLookupEnabled: false,
+      webSelectionLookupEnabled: false
+    });
+
+    // Toggle opt-in sourceUrl capture in Settings -> syncs to Vocabulary tab checkbox
+    chkSettingsUrl.checked = true;
+    chkSettingsUrl.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.store.mbt_settings_v1).toMatchObject({ vocabCaptureSourceUrl: true });
+    expect(chkVocabUrl.checked).toBe(true);
+  });
+
+  it('wires speech language (zh-TW/zh-CN), voice selector with voiceschanged updates, and speech rate', async () => {
+    vi.useFakeTimers();
+    const voiceListeners: Array<() => void> = [];
+    let voices: Array<{ lang: string; voiceURI: string; name: string; default?: boolean }> = [];
+    vi.stubGlobal('speechSynthesis', {
+      getVoices: () => voices,
+      addEventListener: (type: string, cb: () => void) => {
+        if (type === 'voiceschanged') voiceListeners.push(cb);
+      },
+      removeEventListener: () => {}
+    });
+
+    const env = setupSettingsHarness({
+      initialSettings: {
+        speechLang: 'zh-TW',
+        speechVoiceURI: '',
+        speechRate: 1.0
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const langSel = document.getElementById('sel-speech-lang') as HTMLSelectElement;
+    const voiceSel = document.getElementById('sel-speech-voice') as HTMLSelectElement;
+    const rateRng = document.getElementById('rng-speech-rate') as HTMLInputElement;
+    const rateLbl = document.getElementById('lbl-speech-rate') as HTMLElement;
+    const voiceHint = document.getElementById('speech-voice-hint') as HTMLElement;
+
+    expect(langSel.value).toBe('zh-TW');
+    expect(voiceSel.value).toBe('');
+    expect(rateRng.value).toBe('1');
+    expect(rateLbl.textContent).toBe('1.0x');
+    expect(voiceHint.classList.contains('hidden')).toBe(false);
+
+    // Simulate async browser voice loading via voiceschanged
+    voices = [
+      { lang: 'en-US', voiceURI: 'en-us', name: 'English US' },
+      { lang: 'zh-TW', voiceURI: 'tw-meijia', name: 'Meijia (zh-TW)', default: true },
+      { lang: 'zh-CN', voiceURI: 'cn-tingting', name: 'Tingting (zh-CN)' }
+    ];
+    voiceListeners.forEach((cb) => cb());
+
+    const optionValues = Array.from(voiceSel.options).map((o) => o.value);
+    expect(optionValues).toEqual(['', 'tw-meijia', 'cn-tingting']);
+    expect(voiceHint.classList.contains('hidden')).toBe(true);
+
+    // Change language, voice, and rate -> persisted to chrome.storage.local
+    langSel.value = 'zh-CN';
+    langSel.dispatchEvent(new Event('change', { bubbles: true }));
+    voiceSel.value = 'cn-tingting';
+    voiceSel.dispatchEvent(new Event('change', { bubbles: true }));
+    rateRng.value = '1.25';
+    rateRng.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(rateLbl.textContent).toBe('1.25x');
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      speechLang: 'zh-CN',
+      speechVoiceURI: 'cn-tingting',
+      speechRate: 1.25
+    });
+  });
+
+  it('exposes Page Translation mode (auto_local/local_only), keeps Gemini key & model configurable, and blocks Remote Fallback in local_only mode', async () => {
+    vi.useFakeTimers();
+    const env = setupSettingsHarness({
+      initialSettings: {
+        translationMode: 'google_free',
+        pageTranslationMode: 'auto_local'
+      },
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'GET_PAGE_TRANSLATION_CACHE_STATS') {
+          return { ok: true, count: 3 };
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Gemini key & model controls are accessible in Settings even when live caption mode is google_free
+    const geminiGroup = document.getElementById('gemini-config-group')!;
+    const advancedAiGroup = document.getElementById('advanced-ai-group')!;
+    const pageModeSel = document.getElementById('sel-page-translation-mode') as HTMLSelectElement;
+    const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
+    const liveModelSel = document.getElementById('sel-live-model') as HTMLSelectElement;
+    const cacheStatusEl = document.getElementById('translation-cache-status')!;
+
+    expect(geminiGroup.classList.contains('hidden')).toBe(false);
+    expect(advancedAiGroup.classList.contains('hidden')).toBe(false);
+    expect(pageModeSel.value).toBe('auto_local');
+    expect(cacheStatusEl.textContent).toContain('3');
+
+    apiKeyInp.value = 'AIzaTestKey123';
+    apiKeyInp.dispatchEvent(new Event('change', { bubbles: true }));
+    liveModelSel.value = 'gemini-3.1-flash-lite';
+    liveModelSel.dispatchEvent(new Event('change', { bubbles: true }));
+    pageModeSel.value = 'local_only';
+    pageModeSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      geminiApiKey: 'AIzaTestKey123',
+      liveModel: 'gemini-3.1-flash-lite',
+      pageTranslationMode: 'local_only'
+    });
+
+    // In local_only mode, Translate tab hides the Remote Fallback button
+    const remoteBtn = document.getElementById('btn-translate-remote') as HTMLButtonElement;
+    expect(remoteBtn.hidden).toBe(true);
+  });
+
+  it('provides full Site Blacklist management (list, add normalized host, reject invalid URLs, remove, and sync with Current Site bar)', async () => {
+    vi.useFakeTimers();
+    const env = setupSettingsHarness({
+      initialSettings: {
+        siteBlacklist: ['example.com']
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const listEl = document.getElementById('site-blacklist-list')!;
+    const inp = document.getElementById('inp-blacklist-host') as HTMLInputElement;
+    const addBtn = document.getElementById('btn-add-blacklist') as HTMLButtonElement;
+    const statusEl = document.getElementById('blacklist-status')!;
+    const currentSiteBlacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement;
+
+    // Initial blacklisted site renders in list
+    expect(listEl.textContent).toContain('example.com');
+    expect(currentSiteBlacklistBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Reject browser-protected URLs
+    inp.value = 'chrome://extensions';
+    addBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statusEl.classList.contains('hidden')).toBe(false);
+    expect((env.store.mbt_settings_v1 as { siteBlacklist?: string[] }).siteBlacklist).toEqual([
+      'example.com'
+    ]);
+
+    // Add active site via full URL -> normalizes to hostname and updates Current Site bar
+    inp.value = 'https://zh.wikipedia.org/wiki/台灣';
+    addBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inp.value).toBe('');
+    expect((env.store.mbt_settings_v1 as { siteBlacklist?: string[] }).siteBlacklist).toEqual([
+      'example.com',
+      'zh.wikipedia.org'
+    ]);
+    expect(listEl.textContent).toContain('zh.wikipedia.org');
+    expect(currentSiteBlacklistBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Remove zh.wikipedia.org from Settings -> updates store and Current Site bar
+    const removeWikiBtn = Array.from(
+      listEl.querySelectorAll<HTMLButtonElement>('.blacklist-remove-btn')
+    ).find((b) => b.dataset.host === 'zh.wikipedia.org');
+    expect(removeWikiBtn).toBeDefined();
+    removeWikiBtn!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((env.store.mbt_settings_v1 as { siteBlacklist?: string[] }).siteBlacklist).toEqual([
+      'example.com'
+    ]);
+    expect(currentSiteBlacklistBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // Remove remaining entry -> shows empty state
+    const removeExBtn = listEl.querySelector<HTMLButtonElement>('.blacklist-remove-btn')!;
+    removeExBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect((env.store.mbt_settings_v1 as { siteBlacklist?: string[] }).siteBlacklist).toEqual([]);
+    expect(listEl.querySelectorAll('.blacklist-remove-btn')).toHaveLength(0);
+  });
+});

@@ -1949,6 +1949,34 @@ input.box-height-field {
   outline-offset: 2px;
 }
 
+.blacklist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.blacklist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+}
+
+.blacklist-host {
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.blacklist-empty {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .hidden {
   display: none !important;
 }

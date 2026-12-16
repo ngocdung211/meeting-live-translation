@@ -185,6 +185,7 @@ export interface ExtensionSettings {
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
+  pageTranslationMode?: 'auto_local' | 'local_only';
   pageTranslationCacheEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
   siteBlacklist: string[];
@@ -244,6 +245,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludePinyin: false,
   exportIncludeTranslation: true,
   webLearningEnabled: true,
+  pageTranslationMode: 'auto_local',
   pageTranslationCacheEnabled: false,
   siteReadingModes: {},
   siteBlacklist: [],

@@ -39,7 +39,17 @@ export class TranslateTabController {
   constructor(private readonly deps: TranslateTabDeps) {
     this.wireEvents();
     this.updateCharCounter();
+    this.syncSettingsState();
     void this.refreshAvailability();
+  }
+
+  syncSettingsState(): void {
+    const localOnly = this.deps.getSettings().pageTranslationMode === 'local_only';
+    const remoteBtn = this.getEl<HTMLButtonElement>('btn-translate-remote');
+    if (remoteBtn) remoteBtn.hidden = localOnly;
+    if (localOnly) {
+      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.add('hidden');
+    }
   }
 
   private getEl<T extends HTMLElement>(id: string): T | null {
@@ -374,16 +384,21 @@ export class TranslateTabController {
     }
 
     this.hideResult();
+    const localOnly = settings.pageTranslationMode === 'local_only';
     if (result.code === 'LOCAL_DOWNLOADABLE' || result.code === 'LOCAL_DOWNLOADING') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
-      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
+      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', localOnly);
       void this.refreshAvailability();
       return;
     }
 
     if (result.code === 'LOCAL_UNAVAILABLE') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
-      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
+      if (localOnly) {
+        this.showError(result.error, { showRetry: true });
+      } else {
+        this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
+      }
       void this.refreshAvailability();
       return;
     }
@@ -394,6 +409,9 @@ export class TranslateTabController {
   }
 
   async runRemoteTranslation(bypassCache = false): Promise<void> {
+    if (this.deps.getSettings().pageTranslationMode === 'local_only') {
+      return;
+    }
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
     const rawText = textarea?.value || '';
     const locale = this.getLocale();
@@ -489,9 +507,10 @@ export class TranslateTabController {
     this.hidePrompts();
 
     const avail = await this.refreshAvailability();
+    const localOnly = this.deps.getSettings().pageTranslationMode === 'local_only';
     if (pending.promptDownload || avail === 'downloadable' || avail === 'downloading') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
-      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
+      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', localOnly);
       return;
     }
 
@@ -500,7 +519,7 @@ export class TranslateTabController {
       return;
     }
 
-    if (pending.text) {
+    if (pending.text && !localOnly) {
       this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
     }
   }

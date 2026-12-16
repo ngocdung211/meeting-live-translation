@@ -1,11 +1,14 @@
 """Merge CC-CEDICT, Vietnamese Wiktionary, CVDICT, and Unihan for offline lookup."""
 
 import argparse
+import bz2
 import collections
 import gzip
 import json
 import re
+import tarfile
 import unicodedata
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -47,9 +50,11 @@ def nfc(text: str) -> str:
 
 
 def open_text_source(path: Path):
-    """Open plain UTF-8 or gzip-compressed text source."""
+    """Open plain UTF-8, gzip, or bzip2-compressed text source."""
     if path.suffix == '.gz':
         return gzip.open(path, 'rt', encoding='utf-8')
+    if path.suffix == '.bz2':
+        return bz2.open(path, 'rt', encoding='utf-8')
     return open(path, 'rt', encoding='utf-8')
 
 
@@ -188,14 +193,243 @@ def merge_reading_sources(
     return merged
 
 
+def _is_variant_only_row(row: list) -> bool:
+    """Return True if every reading in a DataRow only contains cross-reference variant glosses."""
+    return all(
+        len(reading[1]) > 0
+        and all(re.match(r'^(?:old |archaic )?variant of ', gloss) for gloss in reading[1])
+        for reading in row[2]
+    )
+
+
+def _segment_headwords(text: str, headword_set: set[str], max_len: int) -> list[str]:
+    """Segment Chinese sentence using greedy longest-match over dictionary headwords."""
+    tokens: list[str] = []
+    idx = 0
+    length = len(text)
+    while idx < length:
+        matched: str | None = None
+        for span_len in range(min(max_len, length - idx), 0, -1):
+            candidate = text[idx:idx + span_len]
+            if candidate in headword_set:
+                matched = candidate
+                break
+        if matched:
+            tokens.append(matched)
+            idx += len(matched)
+        else:
+            idx += 1
+    return tokens
+
+
+def read_tatoeba_examples(
+    cmn_path: Path,
+    vie_path: Path,
+    links_path: Path,
+    rows: list[list],
+    max_examples: int = 3,
+) -> tuple[list[list[str]], dict[str, list[int]]]:
+    """Extract capped NFC-normalized cmn-vie Tatoeba pairs matched to dictionary headwords."""
+    cmn_sentences: dict[str, str] = {}
+    with open_text_source(cmn_path) as handle:
+        for line in handle:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) < 3:
+                continue
+            text = nfc(parts[2].strip())
+            if text:
+                cmn_sentences[parts[0]] = text
+
+    vie_sentences: dict[str, str] = {}
+    with open_text_source(vie_path) as handle:
+        for line in handle:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) < 3:
+                continue
+            text = nfc(parts[2].strip())
+            if text:
+                vie_sentences[parts[0]] = text
+
+    pairs: list[tuple[int, int, int, str, str]] = []
+    with open_text_source(links_path) as handle:
+        for line in handle:
+            parts = line.strip().split('\t')
+            if len(parts) < 2:
+                continue
+            cmn_id, vie_id = parts[0], parts[1]
+            cmn_text = cmn_sentences.get(cmn_id)
+            vie_text = vie_sentences.get(vie_id)
+            if not cmn_text or not vie_text:
+                continue
+            try:
+                cmn_num = int(cmn_id)
+                vie_num = int(vie_id)
+            except ValueError:
+                continue
+            pairs.append((len(cmn_text), cmn_num, vie_num, cmn_text, vie_text))
+
+    # Shortest sentences first, breaking ties deterministically by numeric Tatoeba IDs.
+    pairs.sort()
+
+    headword_set: set[str] = set()
+    hw_to_indices: dict[str, list[int]] = collections.defaultdict(list)
+    max_len = 1
+    for idx, row in enumerate(rows):
+        traditional, simplified = row[0], row[1]
+        headword_set.add(traditional)
+        headword_set.add(simplified)
+        max_len = max(max_len, len(traditional), len(simplified))
+        hw_to_indices[traditional].append(idx)
+        if simplified != traditional:
+            hw_to_indices[simplified].append(idx)
+
+    sentences: list[list[str]] = []
+    sentence_to_idx: dict[tuple[str, str], int] = {}
+    refs_by_row: dict[int, list[int]] = collections.defaultdict(list)
+
+    for _, _, _, cmn_text, vie_text in pairs:
+        matched_rows: set[int] = set()
+        for token in _segment_headwords(cmn_text, headword_set, max_len):
+            candidates = hw_to_indices[token]
+            if len(candidates) == 1:
+                matched_rows.add(candidates[0])
+            elif len(token) >= 2:
+                # Multiple traditional variants for the same multi-char simplified word share the sense.
+                matched_rows.update(candidates)
+            else:
+                exact_trad = [idx for idx in candidates if rows[idx][0] == token]
+                if len(exact_trad) == 1 and len({rows[idx][0] for idx in candidates}) == 1:
+                    matched_rows.add(exact_trad[0])
+
+        for row_idx in sorted(matched_rows):
+            row_refs = refs_by_row[row_idx]
+            if len(row_refs) >= max_examples:
+                continue
+            if any(sentences[ex_idx][0] == cmn_text for ex_idx in row_refs):
+                continue
+            pair_key = (cmn_text, vie_text)
+            if pair_key not in sentence_to_idx:
+                sentence_to_idx[pair_key] = len(sentences)
+                sentences.append([cmn_text, vie_text])
+            row_refs.append(sentence_to_idx[pair_key])
+
+    return sentences, {str(row_idx): refs for row_idx, refs in sorted(refs_by_row.items())}
+
+
+def _load_cow_xml_root(path: Path) -> ET.Element:
+    """Parse Chinese Open Wordnet WN-LMF XML from a plain .xml file or .tar.xz archive."""
+    if path.name.endswith('.tar.xz') or path.suffix == '.xz':
+        with tarfile.open(path, 'r:xz') as archive:
+            xml_members = [m for m in archive.getmembers() if m.isfile() and m.name.endswith('.xml')]
+            if not xml_members:
+                raise FileNotFoundError(f'No XML file found in COW archive: {path}')
+            extracted = archive.extractfile(xml_members[0])
+            if extracted is None:
+                raise FileNotFoundError(f'Unable to read {xml_members[0].name} from {path}')
+            return ET.parse(extracted).getroot()
+    return ET.parse(path).getroot()
+
+
+def read_cow_synsets(path: Path, rows: list[list]) -> list[list]:
+    """Extract sense-linked Chinese Open Wordnet synsets filtered to dictionary headwords."""
+    root = _load_cow_xml_root(path)
+    lexicon = root.find('Lexicon')
+    if lexicon is None:
+        return []
+
+    simp_to_indices: dict[str, list[int]] = collections.defaultdict(list)
+    for idx, row in enumerate(rows):
+        simp_to_indices[row[1]].append(idx)
+
+    synset_defs: dict[str, str] = {}
+    for synset_el in lexicon.findall('Synset'):
+        synset_id = synset_el.attrib.get('id', '').strip()
+        if not synset_id:
+            continue
+        def_el = synset_el.find('Definition')
+        if def_el is not None and def_el.text:
+            cleaned_def = nfc(def_el.text.strip())
+            if cleaned_def:
+                synset_defs[synset_id] = cleaned_def
+
+    synset_members: dict[str, set[int]] = collections.defaultdict(set)
+    for entry_el in lexicon.findall('LexicalEntry'):
+        lemma_el = entry_el.find('Lemma')
+        if lemma_el is None:
+            continue
+        written_form = nfc(lemma_el.attrib.get('writtenForm', '').strip())
+        if not written_form or written_form not in simp_to_indices:
+            continue
+
+        candidates = simp_to_indices[written_form]
+        target_indices: list[int] = []
+        if len(candidates) == 1:
+            target_indices = candidates
+        else:
+            prons = {
+                nfc(p.text.strip()).lower()
+                for p in lemma_el.findall('Pronunciation')
+                if p.text and p.text.strip()
+            }
+            matched = [
+                idx
+                for idx in candidates
+                if any(reading[0].lower() in prons for reading in rows[idx][2])
+            ]
+            pool = matched if matched else candidates
+            non_variant = [idx for idx in pool if not _is_variant_only_row(rows[idx])]
+            if len(non_variant) == 1:
+                target_indices = non_variant
+            elif len(written_form) >= 2 and matched:
+                target_indices = matched
+            elif len(written_form) >= 2 and non_variant:
+                target_indices = non_variant
+
+        if not target_indices:
+            continue
+
+        for sense_el in entry_el.findall('Sense'):
+            confidence = sense_el.attrib.get('confidenceScore')
+            if confidence is not None:
+                try:
+                    if float(confidence) < 1.0:
+                        continue
+                except ValueError:
+                    continue
+            synset_id = sense_el.attrib.get('synset', '').strip()
+            if synset_id:
+                synset_members[synset_id].update(target_indices)
+
+    synsets: list[list] = []
+    for synset_el in lexicon.findall('Synset'):
+        synset_id = synset_el.attrib.get('id', '').strip()
+        members = sorted(synset_members.get(synset_id, set()))
+        # Skip singleton synsets or synsets that collapse to a single simplified headword.
+        if len({rows[idx][1] for idx in members}) < 2:
+            continue
+        pos = nfc(synset_el.attrib.get('partOfSpeech', '').strip())
+        record: list = [synset_id, pos, members]
+        if synset_id in synset_defs:
+            record.append(synset_defs[synset_id])
+        synsets.append(record)
+
+    return synsets
+
+
 def build_dictionary(
     cedict_path: Path,
     wiktionary_path: Path,
     cvdict_path: Path,
     unihan_path: Path,
     output_path: Path,
+    *,
+    tatoeba_cmn: Path | None = None,
+    tatoeba_vie: Path | None = None,
+    tatoeba_links: Path | None = None,
+    cow_path: Path | None = None,
+    max_examples: int = 3,
 ) -> None:
-    """Write a deterministic v2 gzip dictionary bundle with merged lexical and Unihan data."""
+    """Write a deterministic gzip dictionary bundle with merged lexical, Unihan, example, and synonym data."""
     cedict = read_cedict_like(cedict_path)
     cvdict = read_cedict_like(cvdict_path)
     vietnamese = read_vietnamese_glosses(wiktionary_path)
@@ -227,13 +461,38 @@ def build_dictionary(
                 wikt_matched += 1
         rows.append(row)
 
-    payload = {'v': 2, 'entries': rows, 'characters': characters}
+    has_tatoeba = any(p is not None for p in (tatoeba_cmn, tatoeba_vie, tatoeba_links))
+    if has_tatoeba and not all(p is not None for p in (tatoeba_cmn, tatoeba_vie, tatoeba_links)):
+        raise ValueError('All three --tatoeba-cmn, --tatoeba-vie, and --tatoeba-links flags must be provided together')
+
+    has_extras = has_tatoeba or cow_path is not None
+    payload: dict = {'v': 3 if has_extras else 2, 'entries': rows, 'characters': characters}
+
+    examples_count = 0
+    example_entries_count = 0
+    synsets_count = 0
+    if has_tatoeba and tatoeba_cmn and tatoeba_vie and tatoeba_links:
+        examples, example_refs = read_tatoeba_examples(
+            tatoeba_cmn, tatoeba_vie, tatoeba_links, rows, max_examples=max_examples
+        )
+        payload['examples'] = examples
+        payload['exampleRefs'] = example_refs
+        examples_count = len(examples)
+        example_entries_count = len(example_refs)
+
+    if cow_path is not None:
+        synsets = read_cow_synsets(cow_path, rows)
+        payload['synsets'] = synsets
+        synsets_count = len(synsets)
+
     encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_bytes(gzip.compress(encoded, mtime=0))
     print(
         f'{len(rows):,} headwords, {cvdict_matched:,} CVDICT entries, '
-        f'{wikt_matched:,} aligned Wiktionary glosses, {len(characters):,} Unihan characters'
+        f'{wikt_matched:,} aligned Wiktionary glosses, {len(characters):,} Unihan characters, '
+        f'{examples_count:,} Tatoeba sentences ({example_entries_count:,} entries), '
+        f'{synsets_count:,} COW synsets'
     )
 
 
@@ -245,6 +504,11 @@ def main() -> None:
     parser.add_argument('cvdict', type=Path)
     parser.add_argument('unihan', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--tatoeba-cmn', type=Path, default=None)
+    parser.add_argument('--tatoeba-vie', type=Path, default=None)
+    parser.add_argument('--tatoeba-links', type=Path, default=None)
+    parser.add_argument('--cow', type=Path, default=None)
+    parser.add_argument('--max-examples', type=int, default=3)
     options = parser.parse_args()
     build_dictionary(
         options.cedict,
@@ -252,6 +516,11 @@ def main() -> None:
         options.cvdict,
         options.unihan,
         options.output,
+        tatoeba_cmn=options.tatoeba_cmn,
+        tatoeba_vie=options.tatoeba_vie,
+        tatoeba_links=options.tatoeba_links,
+        cow_path=options.cow,
+        max_examples=options.max_examples,
     )
 
 

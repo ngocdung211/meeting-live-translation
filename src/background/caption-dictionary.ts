@@ -1,13 +1,16 @@
-import { convert } from 'pinyin-pro';
+import { convert, pinyin as toSentencePinyin } from 'pinyin-pro';
 import { formatShortGloss, glossItemKey } from '../shared/inline-gloss';
 import type {
   CharacterEntry,
   CharacterRadical,
   DictionaryEntry,
+  DictionaryExample,
   DictionaryReading,
   DictionaryReadingSource,
   DictionarySense,
   DictionarySpanMatch,
+  DictionarySynonymGroup,
+  DictionarySynonymWord,
   HanVietCharPart,
   HanVietReading
 } from '../shared/dictionary-types';
@@ -35,15 +38,32 @@ type RawCharacterTuple = [
   simplifiedVariants?: string
 ];
 
+type RawExampleTuple = [chinese: string, vietnamese: string];
+
+type RawSynsetTuple = [
+  synsetId: string,
+  pos: string,
+  memberIndices: number[],
+  definition?: string
+];
+
 interface DictionaryBundlePayload {
   v?: number;
   entries: DataRow[];
   characters?: Record<string, RawCharacterTuple>;
+  examples?: RawExampleTuple[];
+  exampleRefs?: Record<string, number[]>;
+  synsets?: RawSynsetTuple[];
 }
 
 interface LoadedDictionary {
+  rows: DataRow[];
+  rowIndices: Map<DataRow, number>;
   index: Map<string, DataRow[]>;
   characters: Map<string, RawCharacterTuple>;
+  examples: RawExampleTuple[];
+  exampleRefs: Map<number, number[]>;
+  synsetsByRow: Map<number, RawSynsetTuple[]>;
   maxWordLength: number;
 }
 
@@ -107,10 +127,16 @@ async function loadDictionary(): Promise<LoadedDictionary> {
   const payload: DataRow[] | DictionaryBundlePayload = await new Response(decoded).json();
   const rows = Array.isArray(payload) ? payload : payload.entries;
   const rawChars = Array.isArray(payload) ? {} : (payload.characters ?? {});
+  const examples = Array.isArray(payload) ? [] : (payload.examples ?? []);
+  const rawExampleRefs = Array.isArray(payload) ? {} : (payload.exampleRefs ?? {});
+  const rawSynsets = Array.isArray(payload) ? [] : (payload.synsets ?? []);
 
   const index = new Map<string, DataRow[]>();
+  const rowIndices = new Map<DataRow, number>();
   let maxWordLength = 1;
-  for (const row of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    rowIndices.set(row, i);
     const [traditional, simplified] = row;
     for (const spelling of traditional === simplified ? [traditional] : [traditional, simplified]) {
       const len = Array.from(spelling).length;
@@ -120,8 +146,28 @@ async function loadDictionary(): Promise<LoadedDictionary> {
       else index.set(spelling, [row]);
     }
   }
+
+  const exampleRefs = new Map<number, number[]>();
+  for (const [key, refs] of Object.entries(rawExampleRefs)) {
+    const rowIdx = Number(key);
+    if (Number.isInteger(rowIdx) && Array.isArray(refs) && refs.length > 0) {
+      exampleRefs.set(rowIdx, refs);
+    }
+  }
+
+  const synsetsByRow = new Map<number, RawSynsetTuple[]>();
+  for (const synset of rawSynsets) {
+    const members = synset[2];
+    if (!Array.isArray(members)) continue;
+    for (const memberIdx of members) {
+      const list = synsetsByRow.get(memberIdx);
+      if (list) list.push(synset);
+      else synsetsByRow.set(memberIdx, [synset]);
+    }
+  }
+
   const characters = new Map<string, RawCharacterTuple>(Object.entries(rawChars));
-  return { index, characters, maxWordLength };
+  return { rows, rowIndices, index, characters, examples, exampleRefs, synsetsByRow, maxWordLength };
 }
 
 function normalizeSenseKey(meaning: string): string {
@@ -147,6 +193,12 @@ function filterClassifierDefinitions(definitions: string[]): string[] {
   return nonClassifiers.length ? nonClassifiers : definitions;
 }
 
+function formatNumberedPinyin(rawPinyin: string): string {
+  return convert(rawPinyin.replaceAll('u:', 'v'), { format: 'numToSymbol' })
+    .replace(/(?<=[a-zü])5(?![\p{L}\p{N}])/gu, '')
+    .normalize('NFC');
+}
+
 function toReading(
   row: DataRow,
   rawPinyin: string,
@@ -157,9 +209,7 @@ function toReading(
   const edited = Object.entries(editorial[row[0]] ?? {}).find(([key]) =>
     key.replaceAll(' ', '') === normalized
   )?.[1];
-  const pinyin = convert(rawPinyin.replaceAll('u:', 'v'), { format: 'numToSymbol' })
-    .replace(/(?<=[a-zü])5(?![\p{L}\p{N}])/gu, '')
-    .normalize('NFC');
+  const pinyin = formatNumberedPinyin(rawPinyin);
   const cvdictSenses: DictionarySense[] = filterClassifierDefinitions(cvdictDefs).map((meaning) => ({
     meaning: meaning.normalize('NFC'),
     source: 'cvdict'
@@ -444,6 +494,122 @@ export async function lookupDictionaryDetails(query: string): Promise<Dictionary
   };
 }
 
+const MAX_TATOEBA_EXAMPLES_PER_ENTRY = 3;
+const MAX_SYNONYM_GROUPS = 6;
+const MAX_SYNONYMS_PER_GROUP = 10;
+
+function formatSentencePinyin(chinese: string): string | undefined {
+  if (!HAN_CHAR_RE.test(chinese)) return undefined;
+  const formatted = toSentencePinyin(chinese, { toneType: 'symbol', nonZh: 'consecutive' })
+    .replace(/\s+/g, ' ')
+    .trim()
+    .normalize('NFC');
+  return formatted || undefined;
+}
+
+function buildExamplesForEntry(
+  sortedRows: DataRow[],
+  readings: DictionaryReading[],
+  loaded: LoadedDictionary
+): DictionaryExample[] {
+  const results: DictionaryExample[] = [];
+  const seenChinese = new Set<string>();
+
+  for (const reading of readings) {
+    if (reading.source !== 'editorial') continue;
+    for (const sense of reading.senses) {
+      if (!sense.example) continue;
+      const chinese = sense.example[0].normalize('NFC').trim();
+      const vietnamese = sense.example[1].normalize('NFC').trim();
+      if (!chinese || !vietnamese || seenChinese.has(chinese)) continue;
+      seenChinese.add(chinese);
+      const pinyin = formatSentencePinyin(chinese);
+      results.push({ chinese, vietnamese, ...(pinyin ? { pinyin } : {}), source: 'editorial' });
+    }
+  }
+
+  let tatoebaCount = 0;
+  for (const row of sortedRows) {
+    if (tatoebaCount >= MAX_TATOEBA_EXAMPLES_PER_ENTRY) break;
+    const rowIdx = loaded.rowIndices.get(row);
+    if (rowIdx === undefined) continue;
+    const refs = loaded.exampleRefs.get(rowIdx);
+    if (!refs?.length) continue;
+    for (const exIdx of refs) {
+      if (tatoebaCount >= MAX_TATOEBA_EXAMPLES_PER_ENTRY) break;
+      const tuple = loaded.examples[exIdx];
+      if (!tuple) continue;
+      const chinese = tuple[0].normalize('NFC').trim();
+      const vietnamese = tuple[1].normalize('NFC').trim();
+      if (!chinese || !vietnamese || seenChinese.has(chinese)) continue;
+      seenChinese.add(chinese);
+      const pinyin = formatSentencePinyin(chinese);
+      results.push({ chinese, vietnamese, ...(pinyin ? { pinyin } : {}), source: 'tatoeba' });
+      tatoebaCount += 1;
+    }
+  }
+
+  return results;
+}
+
+function buildSynonymsForEntry(
+  matched: string,
+  sortedRows: DataRow[],
+  loaded: LoadedDictionary
+): DictionarySynonymGroup[] {
+  const [primaryTrad, primarySimp] = sortedRows[0];
+  const preferSimplified = matched === primarySimp && matched !== primaryTrad;
+  const groups: DictionarySynonymGroup[] = [];
+  const seenSynsetIds = new Set<string>();
+
+  for (const row of sortedRows) {
+    if (groups.length >= MAX_SYNONYM_GROUPS) break;
+    const rowIdx = loaded.rowIndices.get(row);
+    if (rowIdx === undefined) continue;
+    const synsets = loaded.synsetsByRow.get(rowIdx);
+    if (!synsets?.length) continue;
+
+    for (const [synsetId, pos, memberIndices, definition] of synsets) {
+      if (groups.length >= MAX_SYNONYM_GROUPS) break;
+      if (seenSynsetIds.has(synsetId)) continue;
+      seenSynsetIds.add(synsetId);
+
+      const words: DictionarySynonymWord[] = [];
+      const seenSimp = new Set<string>();
+      for (const memberIdx of memberIndices) {
+        if (words.length >= MAX_SYNONYMS_PER_GROUP) break;
+        const memberRow = loaded.rows[memberIdx];
+        if (!memberRow) continue;
+        const [memberTrad, memberSimp, memberReadings] = memberRow;
+        if (memberTrad === primaryTrad || memberSimp === primarySimp || seenSimp.has(memberSimp)) {
+          continue;
+        }
+        seenSimp.add(memberSimp);
+        const rawPy = memberReadings[0]?.[0];
+        const pinyin = rawPy ? formatNumberedPinyin(rawPy) : undefined;
+        words.push({
+          word: preferSimplified ? memberSimp : memberTrad,
+          traditional: memberTrad,
+          simplified: memberSimp,
+          ...(pinyin ? { pinyin } : {})
+        });
+      }
+
+      if (words.length > 0) {
+        groups.push({
+          synsetId,
+          ...(pos ? { pos } : {}),
+          ...(definition ? { definition } : {}),
+          source: 'cow',
+          words
+        });
+      }
+    }
+  }
+
+  return groups;
+}
+
 function buildEntryFromRows(
   matched: string,
   rows: DataRow[],
@@ -460,16 +626,21 @@ function buildEntryFromRows(
     }
   }
   const [traditional, simplified] = sorted[0];
+  const readingList = [...readings.values()];
   const characters = buildCharactersForText(matched, loaded);
   const hanViet = buildWordHanViet(matched, traditional, loaded, characters);
+  const examples = buildExamplesForEntry(sorted, readingList, loaded);
+  const synonyms = buildSynonymsForEntry(matched, sorted, loaded);
   return {
     word: matched,
     traditional,
     simplified,
-    readings: [...readings.values()],
+    readings: readingList,
     ...(hanViet ? { hanViet } : {}),
     ...(characters.length ? { characters } : {}),
-    ...(alternatives.length ? { alternatives } : {})
+    ...(alternatives.length ? { alternatives } : {}),
+    ...(examples.length ? { examples } : {}),
+    ...(synonyms.length ? { synonyms } : {})
   };
 }
 

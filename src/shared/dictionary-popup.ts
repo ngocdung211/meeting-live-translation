@@ -1,6 +1,33 @@
-import type { DictionaryEntry, DictionaryReading, DictionarySense } from './dictionary-types';
+import type {
+  DictionaryEntry,
+  DictionaryExampleSource,
+  DictionaryReading,
+  DictionarySense
+} from './dictionary-types';
 import { speakChineseText, type SpeechPlaybackResult } from './speech';
 import type { ExtensionSettings } from './types';
+
+const SYNSET_POS_LABELS: Record<string, { vi: string; en: string }> = {
+  n: { vi: 'Danh từ', en: 'Noun' },
+  v: { vi: 'Động từ', en: 'Verb' },
+  a: { vi: 'Tính từ', en: 'Adjective' },
+  s: { vi: 'Tính từ', en: 'Adjective' },
+  r: { vi: 'Phó từ', en: 'Adverb' },
+  x: { vi: 'Khác', en: 'Other' },
+  u: { vi: 'Khác', en: 'Other' }
+};
+
+export function exampleSourceLabel(source: DictionaryExampleSource, en: boolean): string {
+  return source === 'tatoeba' ? 'Tatoeba' : en ? 'Editorial' : 'Biên tập';
+}
+
+export function synsetPosLabel(pos: string | undefined, en: boolean): string | null {
+  if (!pos) return null;
+  const normalized = pos.trim().toLowerCase();
+  const mapped = SYNSET_POS_LABELS[normalized];
+  if (mapped) return en ? mapped.en : mapped.vi;
+  return pos;
+}
 
 export interface DictionaryContext {
   before: string;
@@ -180,6 +207,9 @@ export const POPUP_STYLES = `
   .mbt-lookup h3 { font-size: 13px; color: #475569; }
   .mbt-lookup h4 { font-size: 15px; color: #075985; }
   .mbt-lookup .mbt-lookup-example { display: block; color: #475569; }
+  .mbt-lookup .mbt-lookup-example-py { display: block; color: #0369a1; font-size: 12px; }
+  .mbt-lookup .mbt-lookup-unavailable { color: #64748b; font-style: italic; font-size: 12px; margin-top: 3px; }
+  .mbt-lookup .mbt-lookup-syn-group { margin-top: 4px; font-size: 12.5px; }
   .mbt-lookup .mbt-lookup-tag {
     color: #334155;
     background: #e2e8f0;
@@ -225,7 +255,9 @@ export const POPUP_STYLES = `
     .mbt-lookup .mbt-lookup-pinyin,
     .mbt-lookup h3,
     .mbt-lookup .mbt-lookup-example,
+    .mbt-lookup .mbt-lookup-unavailable,
     .mbt-lookup :is(footer, summary) { color: #cbd5e1; }
+    .mbt-lookup .mbt-lookup-example-py { color: #38bdf8; }
     .mbt-lookup h4,
     .mbt-lookup :is(summary, a) { color: #38bdf8; }
     .mbt-lookup .mbt-lookup-tag {
@@ -424,6 +456,70 @@ export function renderDictionaryEntry(
     for (const reading of readings.slice(2)) appendReading(extra, reading, en, translate);
   }
 
+  const lexicalDetails = disclosure(parent, en ? 'Examples & Synonyms' : 'Ví dụ & Từ đồng nghĩa');
+  lexicalDetails.className = 'mbt-lookup-lexical-details';
+
+  const exHeading = document.createElement('h3');
+  exHeading.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
+  lexicalDetails.append(exHeading);
+  if (entry.examples?.length) {
+    const exList = document.createElement('ul');
+    for (const ex of entry.examples) {
+      const li = document.createElement('li');
+      const srcTag = document.createElement('span');
+      srcTag.className = 'mbt-lookup-tag';
+      srcTag.textContent = exampleSourceLabel(ex.source, en);
+      li.append(srcTag, ' ', ex.chinese);
+      if (ex.pinyin?.trim()) {
+        const py = document.createElement('small');
+        py.className = 'mbt-lookup-example-py';
+        py.textContent = ex.pinyin.trim();
+        li.append(py);
+      }
+      const vi = document.createElement('small');
+      vi.className = 'mbt-lookup-example';
+      vi.textContent = ex.vietnamese;
+      li.append(vi);
+      exList.append(li);
+    }
+    lexicalDetails.append(exList);
+  } else {
+    const exEmpty = document.createElement('div');
+    exEmpty.className = 'mbt-lookup-unavailable';
+    exEmpty.textContent = en ? 'No attested examples available.' : 'Chưa có câu ví dụ kiểm chứng.';
+    lexicalDetails.append(exEmpty);
+  }
+
+  const synHeading = document.createElement('h3');
+  synHeading.textContent = en ? 'Sense-linked synonyms' : 'Từ đồng nghĩa theo nghĩa';
+  if (entry.synonyms?.length) {
+    const cowTag = document.createElement('span');
+    cowTag.className = 'mbt-lookup-tag';
+    cowTag.textContent = 'Chinese Open Wordnet';
+    synHeading.append(' ', cowTag);
+  }
+  lexicalDetails.append(synHeading);
+  if (entry.synonyms?.length) {
+    for (const group of entry.synonyms) {
+      const groupRow = document.createElement('div');
+      groupRow.className = 'mbt-lookup-syn-group';
+      const posText = synsetPosLabel(group.pos, en);
+      if (posText) {
+        const posTag = document.createElement('span');
+        posTag.className = 'mbt-lookup-tag';
+        posTag.textContent = posText;
+        groupRow.append(posTag, ' ');
+      }
+      groupRow.append(group.words.map((w) => w.word).join(' · '));
+      lexicalDetails.append(groupRow);
+    }
+  } else {
+    const synEmpty = document.createElement('div');
+    synEmpty.className = 'mbt-lookup-unavailable';
+    synEmpty.textContent = en ? 'No sense-linked synonyms available.' : 'Chưa có từ đồng nghĩa theo nghĩa.';
+    lexicalDetails.append(synEmpty);
+  }
+
   const sources = document.createElement('footer');
   sources.append(en ? 'Sources · ' : 'Nguồn · ');
   appendSource(sources, 'CC-CEDICT', 'https://www.mdbg.net/chinese/dictionary?wdqb=' + encodeURIComponent(entry.word));
@@ -434,6 +530,18 @@ export function renderDictionaryEntry(
   if (entry.readings.some((reading) => reading.source === 'wiktionary')) {
     sources.append(' · ');
     appendSource(sources, 'Wiktionary', 'https://vi.wiktionary.org/wiki/' + encodeURIComponent(entry.traditional));
+  }
+  if (entry.examples?.some((ex) => ex.source === 'tatoeba')) {
+    sources.append(' · ');
+    appendSource(
+      sources,
+      'Tatoeba',
+      'https://tatoeba.org/en/sentences/search?from=cmn&to=vie&query=' + encodeURIComponent(entry.word)
+    );
+  }
+  if (entry.synonyms?.some((syn) => syn.source === 'cow')) {
+    sources.append(' · ');
+    appendSource(sources, 'Chinese Open Wordnet', 'https://bond-lab.github.io/cow/');
   }
   parent.append(sources);
 }

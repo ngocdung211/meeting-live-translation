@@ -183,6 +183,77 @@ describe('renderDictionaryEntry upgrades', () => {
     expect(hv?.textContent).toMatch(/not a translation/i);
     expect(panel.querySelector('.mbt-lookup-variants')?.textContent).toContain('行走');
   });
+
+  it('renders expandable examples and sense-linked synonyms with provenance labels and explicit unavailable states', async () => {
+    const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+    const panel = document.createElement('div');
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '學習',
+        traditional: '學習',
+        simplified: '学习',
+        readings: [
+          { pinyin: 'xué xí', source: 'editorial', senses: [{ meaning: 'học, học tập' }] }
+        ],
+        examples: [
+          {
+            chinese: '到了最後，大家一定要靠自己學習。',
+            pinyin: 'dào le zuì hòu ， dà jiā yī dìng yào kào zì jǐ xué xí 。',
+            vietnamese: 'Rốt cuộc, ai cũng phải tự học thôi.',
+            source: 'tatoeba'
+          }
+        ],
+        synonyms: [
+          {
+            synsetId: 'cow-00604576-v',
+            pos: 'v',
+            source: 'cow',
+            words: [
+              { word: '學會', traditional: '學會', simplified: '学会', pinyin: 'xué huì' }
+            ]
+          }
+        ]
+      },
+      { before: '', after: '', pinyin: '' },
+      false,
+      vi.fn(async () => [])
+    );
+
+    const details = panel.querySelector<HTMLDetailsElement>('.mbt-lookup-lexical-details');
+    expect(details).not.toBeNull();
+    expect(details!.querySelector('summary')?.textContent).toContain('Ví dụ & Từ đồng nghĩa');
+    expect(details!.textContent).toContain('到了最後，大家一定要靠自己學習。');
+    expect(details!.textContent).toContain('dào le zuì hòu');
+    expect(details!.textContent).toContain('Rốt cuộc, ai cũng phải tự học thôi.');
+    expect(details!.textContent).toContain('Tatoeba');
+    expect(details!.textContent).toContain('Chinese Open Wordnet');
+    expect(details!.textContent).toContain('Động từ');
+    expect(details!.textContent).toContain('學會');
+
+    const footer = panel.querySelector('footer');
+    expect(footer?.textContent).toContain('Tatoeba');
+    expect(footer?.textContent).toContain('Chinese Open Wordnet');
+
+    // Missing examples/synonyms render explicit unavailable state without fabricating data
+    const emptyPanel = document.createElement('div');
+    renderDictionaryEntry(
+      emptyPanel,
+      {
+        word: '二線',
+        traditional: '二線',
+        simplified: '二线',
+        readings: [{ pinyin: 'èr xiàn', source: 'cedict', senses: [{ meaning: 'second line' }] }]
+      },
+      { before: '', after: '', pinyin: '' },
+      true,
+      vi.fn(async () => [])
+    );
+    const emptyDetails = emptyPanel.querySelector<HTMLDetailsElement>('.mbt-lookup-lexical-details');
+    expect(emptyDetails).not.toBeNull();
+    expect(emptyDetails!.textContent).toContain('No attested examples available');
+    expect(emptyDetails!.textContent).toContain('No sense-linked synonyms available');
+  });
 });
 
 function createLookupFixture(options?: {

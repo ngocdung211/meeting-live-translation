@@ -1,9 +1,12 @@
 import type {
   CharacterEntry,
   DictionaryEntry,
+  DictionaryExample,
   DictionaryReading,
-  DictionaryReadingSource
+  DictionaryReadingSource,
+  DictionarySynonymGroup
 } from '../shared/dictionary-types';
+import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
 import { speakChineseText } from '../shared/speech';
 import type { ExtensionSettings } from '../shared/types';
 
@@ -187,6 +190,144 @@ function renderReadingBlock(
   }
 
   parent.appendChild(block);
+}
+
+function renderExamplesSection(
+  parent: HTMLElement,
+  examples: DictionaryExample[] | undefined,
+  en: boolean
+): void {
+  const doc = parent.ownerDocument;
+  const section = doc.createElement('section');
+  section.className = 'dict-sub-section dict-examples-section';
+
+  const title = doc.createElement('div');
+  title.className = 'dict-section-title';
+  title.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
+  section.appendChild(title);
+
+  if (!examples?.length) {
+    const empty = doc.createElement('div');
+    empty.className = 'dict-unavailable';
+    empty.textContent = en ? 'No attested example sentences available.' : 'Chưa có câu ví dụ kiểm chứng.';
+    section.appendChild(empty);
+    parent.appendChild(section);
+    return;
+  }
+
+  const list = doc.createElement('div');
+  list.className = 'dict-examples-list';
+  for (const ex of examples) {
+    const card = doc.createElement('div');
+    card.className = 'dict-example-card';
+
+    const zhRow = doc.createElement('div');
+    zhRow.className = 'dict-example-head';
+    const zh = doc.createElement('span');
+    zh.className = 'dict-example-zh';
+    zh.textContent = ex.chinese;
+    const tag = doc.createElement('span');
+    tag.className = 'dict-tag';
+    tag.textContent = exampleSourceLabel(ex.source, en);
+    zhRow.append(zh, tag);
+    card.appendChild(zhRow);
+
+    if (ex.pinyin?.trim()) {
+      const py = doc.createElement('div');
+      py.className = 'dict-example-py';
+      py.textContent = ex.pinyin.trim();
+      card.appendChild(py);
+    }
+
+    const vi = doc.createElement('div');
+    vi.className = 'dict-example-vi';
+    vi.textContent = ex.vietnamese;
+    card.appendChild(vi);
+
+    list.appendChild(card);
+  }
+  section.appendChild(list);
+  parent.appendChild(section);
+}
+
+function renderSynonymsSection(
+  parent: HTMLElement,
+  synonyms: DictionarySynonymGroup[] | undefined,
+  en: boolean,
+  onSelectQuery: (query: string) => void
+): void {
+  const doc = parent.ownerDocument;
+  const section = doc.createElement('section');
+  section.className = 'dict-sub-section dict-synonyms-section';
+
+  const header = doc.createElement('div');
+  header.className = 'dict-section-head';
+  const title = doc.createElement('div');
+  title.className = 'dict-section-title';
+  title.textContent = en ? 'Sense-linked synonyms' : 'Từ đồng nghĩa theo nghĩa';
+  header.appendChild(title);
+
+  if (synonyms?.length) {
+    const sourceTag = doc.createElement('span');
+    sourceTag.className = 'dict-tag';
+    sourceTag.textContent = 'Chinese Open Wordnet';
+    header.appendChild(sourceTag);
+  }
+  section.appendChild(header);
+
+  if (!synonyms?.length) {
+    const empty = doc.createElement('div');
+    empty.className = 'dict-unavailable';
+    empty.textContent = en ? 'No sense-linked synonyms available.' : 'Chưa có từ đồng nghĩa theo nghĩa.';
+    section.appendChild(empty);
+    parent.appendChild(section);
+    return;
+  }
+
+  for (const group of synonyms) {
+    const groupEl = doc.createElement('div');
+    groupEl.className = 'dict-syn-group';
+
+    const posText = synsetPosLabel(group.pos, en);
+    if (posText || group.definition) {
+      const meta = doc.createElement('div');
+      meta.className = 'dict-syn-head';
+      if (posText) {
+        const posTag = doc.createElement('span');
+        posTag.className = 'dict-tag';
+        posTag.textContent = posText;
+        meta.appendChild(posTag);
+      }
+      if (group.definition) {
+        const def = doc.createElement('span');
+        def.className = 'dict-syn-def';
+        def.textContent = group.definition;
+        meta.appendChild(def);
+      }
+      groupEl.appendChild(meta);
+    }
+
+    const chips = doc.createElement('div');
+    chips.className = 'dict-chips';
+    for (const syn of group.words) {
+      const chip = doc.createElement('button');
+      chip.type = 'button';
+      chip.className = 'dict-chip';
+      chip.textContent = syn.word;
+      const metaParts: string[] = [];
+      if (syn.traditional !== syn.simplified) {
+        metaParts.push(`${syn.traditional} / ${syn.simplified}`);
+      }
+      if (syn.pinyin) metaParts.push(syn.pinyin);
+      if (metaParts.length) chip.title = metaParts.join(' · ');
+      chip.addEventListener('click', () => onSelectQuery(syn.word));
+      chips.appendChild(chip);
+    }
+    groupEl.appendChild(chips);
+    section.appendChild(groupEl);
+  }
+
+  parent.appendChild(section);
 }
 
 function renderCharacterCard(
@@ -414,6 +555,9 @@ export function renderDictionaryDetailsView(
     for (const reading of sortedReadings) {
       renderReadingBlock(card, entry.word, reading, en, callbacks);
     }
+
+    renderExamplesSection(card, entry.examples, en);
+    renderSynonymsSection(card, entry.synonyms, en, callbacks.onSelectQuery);
 
     container.appendChild(card);
   }

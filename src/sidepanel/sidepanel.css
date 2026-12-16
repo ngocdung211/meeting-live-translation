@@ -1480,6 +1480,88 @@ input.box-height-field {
   font-style: italic;
 }
 
+.dict-sub-section {
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dict-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dict-examples-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dict-example-card {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dict-example-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dict-example-zh {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.dict-example-py {
+  font-size: 11.5px;
+  color: var(--primary);
+  line-height: 1.35;
+}
+
+.dict-example-vi {
+  font-size: 12px;
+  color: var(--subtext);
+  line-height: 1.4;
+}
+
+.dict-syn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dict-syn-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dict-syn-def {
+  font-size: 11.5px;
+  color: var(--subtext);
+}
+
+.dict-unavailable {
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+
 .placeholder-card {
   padding: 12px;
 }

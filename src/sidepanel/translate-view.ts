@@ -1,3 +1,4 @@
+import { annotateWords, knownReadings, readingVisibility } from '../shared/learning-readings';
 import {
   watchTranslationProgress,
   countUnicodeCharacters,
@@ -30,6 +31,7 @@ export interface TranslateTabDeps {
 }
 
 export class TranslateTabController {
+  private readingRevision = 0;
   private requestSeq = 0;
   private activeAbort: AbortController | null = null;
   private activeRemoteRequestId: string | null = null;
@@ -46,7 +48,35 @@ export class TranslateTabController {
     void this.refreshAvailability();
   }
 
+  private async refreshReadings(): Promise<void> {
+    const revision = ++this.readingRevision;
+    const source = this.getEl<HTMLElement>('translate-source-preview');
+    const text = source?.textContent;
+    if (!source || !text) return;
+    const prefs = this.deps.getSettings().readingAppearance;
+    source.textContent = text;
+    if (!prefs?.translatePinyin && !prefs?.translateHanViet) return;
+    try {
+      const [[tokens], known] = await Promise.all([annotateWords([text]), knownReadings(prefs)]);
+      if (revision !== this.readingRevision || tokens?.map(t => t.text).join('') !== text) return;
+      source.style.setProperty('--translate-py', `${(prefs.translatePinyinSize ?? 100) * 0.7}%`);
+      source.style.setProperty('--translate-hv', `${(prefs.translateHanVietSize ?? 100) * 0.7}%`);
+      source.replaceChildren(...tokens.map(token => {
+        if (!token.reading && !token.hanViet) return token.text;
+        const unit = document.createElement('span');
+        unit.textContent = token.text;
+        const visible = readingVisibility(token.text, known, prefs);
+        if (prefs.translatePinyin && visible.pinyin && token.reading) unit.dataset.pinyin = token.reading;
+        if (prefs.translateHanViet && visible.hanViet && token.hanViet) unit.dataset.hanViet = token.hanViet;
+        return unit;
+      }));
+    } catch {
+      // Leave the original source visible when offline annotations are unavailable.
+    }
+  }
+
   syncSettingsState(): void {
+    void this.refreshReadings();
     const localOnly = this.deps.getSettings().pageTranslationMode === 'local_only' ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     const remoteBtn = this.getEl<HTMLButtonElement>('btn-translate-remote');
@@ -240,6 +270,7 @@ export class TranslateTabController {
       providerEl.textContent = `${result.providerLabel}${cacheSuffix}`;
     }
     if (sourceEl) sourceEl.textContent = result.sourceText;
+    void this.refreshReadings();
     if (outputEl) outputEl.textContent = result.translatedText;
     card?.classList.remove('hidden');
   }

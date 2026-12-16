@@ -68,7 +68,7 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
 
     const adapter: WebLearningAdapter = {
       lookupSpan: vi.fn(async () => makeSpanMatch('台灣', makeEntry('台灣', 'tái wān', 'Đài Loan'))),
-      lookupWordOffline: vi.fn(async () => null),
+      lookupWordOffline: async word => word === '台灣' ? makeEntry(word, 'tái wān', 'Đài Loan') : null,
       translatePageText,
       annotateReading: async () => [[{text: '台灣', reading: 'tái wān'}, {text: p.textContent!.slice(2)}]],
       copyText
@@ -110,10 +110,41 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     );
 
     expect(card.querySelector('[data-pinyin]')?.textContent).toBe('台灣');
+    settings.readingAppearance = { filterPinyin: true };
+    const words: string[] = ['台湾'];
+    vi.stubGlobal('chrome', { runtime: { sendMessage: async () => ({ok: true, words}) } });
+    ctrl.updateSettings(settings);
+    await flush();
+    expect(card.querySelector('[data-pinyin]')).toBeNull();
+    words.pop();
+    ctrl.updateSettings(settings);
+    await flush();
+    expect(card.querySelector('[data-pinyin]')?.textContent).toBe('台灣');
     settings.cardPinyin = false;
     ctrl.updateSettings(settings);
     await flush();
     expect(card.querySelector('[data-pinyin]')).toBeNull();
+    expect(translatePageText).toHaveBeenCalledTimes(1);
+
+    const study = card.querySelector('details')!;
+    study.open = true;
+    await vi.waitFor(() => expect(study.textContent).toContain('tái wān'));
+    expect(study.textContent).toContain('Đài Loan');
+    expect(study.querySelectorAll('.mbt-tr-analysis button')).toHaveLength(2);
+    const sendMessage = vi.fn(async () => ({ok: true}));
+    vi.stubGlobal('chrome', {runtime: {sendMessage}});
+    const save = study.querySelector<HTMLButtonElement>('.mbt-tr-analysis button')!;
+    save.click();
+    await flush();
+    save.click();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'VOCABULARY_SAVE',
+      item: expect.objectContaining({word: '台灣', contextSentence: p.textContent, meaning: 'Đài Loan'})
+    });
+    vi.unstubAllGlobals();
+    study.open = false;
+    expect(card.querySelector('.mbt-tr-output')?.textContent).toBe('Ngành bán dẫn Đài Loan phát triển rất nhanh.');
     expect(translatePageText).toHaveBeenCalledTimes(1);
 
     // Copy control works

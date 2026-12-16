@@ -1,3 +1,4 @@
+import { knownReadings, readingVisibility } from '../shared/learning-readings';
 import { saveSettings } from '../shared/content-settings';
 import type { AnnotateReadingFn } from './reading-mode';
 import { speakChineseText } from '../shared/speech';
@@ -13,7 +14,8 @@ import {
   validatePageTranslationText,
   type PageTranslationResult
 } from '../shared/page-translation';
-import type { PageTranslationMode, WebLearningPublicSettings } from '../shared/types';
+import type { DictionaryEntry } from '../shared/dictionary-types';
+import type { SaveVocabularyInput, PageTranslationMode, WebLearningPublicSettings } from '../shared/types';
 
 export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card {
@@ -110,8 +112,8 @@ export const TRANSLATION_CARD_STYLES = `
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .mbt-tr-unit[data-pinyin]::before { content: attr(data-pinyin); }
-  .mbt-tr-unit[data-han-viet]::after { content: attr(data-han-viet); }
+  .mbt-tr-unit[data-pinyin]::before { font-size: var(--card-py-size); content: attr(data-pinyin); }
+  .mbt-tr-unit[data-han-viet]::after { font-size: var(--card-hv-size); content: attr(data-han-viet); }
   .mbt-tr-loading {
     margin-top: 8px;
     color: #475569;
@@ -205,6 +207,7 @@ export const TRANSLATION_CARD_STYLES = `
 const readingKeys = ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const;
 
 export interface TranslationCardHooks {
+  lookupOffline?: (word: string) => Promise<DictionaryEntry | null | undefined>;
   annotate?: AnnotateReadingFn;
   onWordLookup?: (word: string, sentence: string, rect: RectSnapshot) => void;
   isEventInsideTarget?: (event: Event) => boolean;
@@ -226,6 +229,7 @@ export class TranslationCard {
   readonly element: HTMLElement;
   private readonly style: HTMLStyleElement;
   private readonly study: HTMLDetailsElement;
+  private readonly analysis: HTMLElement;
   private readonly summary: HTMLElement;
   private readonly speakButton: HTMLButtonElement;
   private readonly saveButton: HTMLButtonElement;
@@ -393,8 +397,16 @@ export class TranslationCard {
     this.saveButton = this.doc.createElement('button');
     this.saveButton.type = 'button';
     this.saveButton.className = 'mbt-tr-save';
-    this.saveButton.addEventListener('click', () => void this.saveVocabulary());
+    this.saveButton.addEventListener('click', () => void this.saveVocabulary(this.saveButton, {
+      word: this.currentSourceText, meaning: this.currentTranslatedText, pinyin: ''
+    }));
     this.study.append(this.summary, this.speakButton, this.saveButton, this.switchLookupButton);
+    this.analysis = this.doc.createElement('div');
+    this.analysis.className = 'mbt-tr-analysis';
+    this.study.append(this.analysis);
+    this.study.addEventListener('toggle', () => {
+      if (this.study.open && !this.analysis.childElementCount) void this.analyzeSentence();
+    });
     this.element.addEventListener('mousedown', event => {
       if ((event.target as Element).closest('button,summary')) event.preventDefault();
     });
@@ -466,6 +478,7 @@ export class TranslationCard {
     this.syncLabels(en);
     this.applyAppearance();
     this.study.open = false;
+    this.analysis.replaceChildren();
     this.saveButton.disabled = false;
     this.sourceEl.textContent = this.currentSourceText;
     this.element.hidden = false;
@@ -489,6 +502,9 @@ export class TranslationCard {
     this.element.dataset.theme = settings.cardTheme && settings.cardTheme !== 'system'
       ? settings.cardTheme : systemDark ? 'dark' : 'light';
     this.element.style.setProperty('--card-width', `${settings.cardWidth ?? 390}px`);
+    const prefs = settings.readingAppearance;
+    this.sourceEl.style.setProperty('--card-py-size', `${(prefs?.cardPinyinSize ?? 100) * 0.62}%`);
+    this.sourceEl.style.setProperty('--card-hv-size', `${(prefs?.cardHanVietSize ?? 100) * 0.62}%`);
     this.sourceEl.style.fontSize = `${settings.cardChineseSize ?? 18}px`;
     this.outputEl.style.fontSize = `${settings.cardVietnameseSize ?? 14}px`;
   }
@@ -497,7 +513,9 @@ export class TranslationCard {
     const id = ++this.annotationId;
     const text = this.currentSourceText;
     try {
+      const words = knownReadings(settings.readingAppearance);
       const [tokens] = await annotate([text], settings.cardCharacters ? 'both_char' : 'both');
+      const known = await words;
       if (id !== this.annotationId || !this.openState || tokens?.map(t => t.text).join('') !== text) return;
       // Generated readings leave the original sentence intact for selection and copying.
       this.sourceEl.replaceChildren(...tokens.map(token => {
@@ -524,8 +542,9 @@ export class TranslationCard {
               (this.sourceEl.contains(selection.anchorNode) || selection.containsNode(unit, true)))) return;
           this.lookupTimer = this.win.setTimeout(lookup, 350);
         });
-        if (settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
-        if (settings.cardHanViet !== false && token.hanViet) {
+        const visible = readingVisibility(token.text, known, settings.readingAppearance);
+        if (visible.pinyin && settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
+        if (visible.hanViet && settings.cardHanViet !== false && token.hanViet) {
           unit.dataset.hanViet = token.hanViet;
           if (token.hanVietSource === 'character-derived') {
             unit.title = settings.uiLocale === 'en' ? 'Character-derived Hán Việt' : 'Hán Việt ghép từ từng chữ';
@@ -538,21 +557,61 @@ export class TranslationCard {
     }
   }
 
-  private async saveVocabulary(): Promise<void> {
-    const word = this.currentSourceText;
+  private async analyzeSentence(): Promise<void> {
+    const { annotate, lookupOffline } = this.hooks;
+    if (!annotate || !lookupOffline) return;
+    const contextSentence = this.currentSourceText;
     const en = this.getSettings().uiLocale === 'en';
-    this.saveButton.disabled = true;
+    const list = this.doc.createElement('ol');
+    list.textContent = en ? 'Analyzing…' : 'Đang phân tích…';
+    this.analysis.replaceChildren(list);
+    try {
+      // Always segment by word, even when the source shows individual characters.
+      const [tokens] = await annotate([contextSentence], 'both');
+      const words = tokens.filter(token => /\p{Script=Han}/u.test(token.text));
+      if (!words.length) throw new Error('No words');
+      list.replaceChildren();
+      const entries = new Map<string, DictionaryEntry | null | undefined>();
+      for (const {text: word, reading, hanViet} of words) {
+        if (!list.isConnected || !this.openState) return;
+        if (!entries.has(word)) entries.set(word, await lookupOffline(word).catch(() => null));
+        const entry = entries.get(word);
+        const match = entry?.readings.find(r => r.pinyin === reading) ?? entry?.readings[0];
+        const pinyin = reading || match?.pinyin;
+        const meaning = match?.senses[0]?.meaning || match?.english?.[0];
+        const row = this.doc.createElement('li');
+        const missing = en ? 'No dictionary meaning' : 'Chưa có nghĩa trong từ điển';
+        row.textContent = [word, pinyin, hanViet, meaning || missing].filter(Boolean).join(' · ') + ' ';
+        const button = this.doc.createElement('button');
+        button.type = 'button';
+        button.textContent = en ? 'Save' : 'Lưu';
+        button.addEventListener('click', () => void this.saveVocabulary(button, {
+          word, pinyin, hanViet, meaning, contextSentence,
+          traditional: entry?.traditional, simplified: entry?.simplified
+        }));
+        row.append(button);
+        list.append(row);
+      }
+    } catch {
+      list.textContent = en ? 'Analysis unavailable' : 'Không thể phân tích câu';
+    }
+  }
+
+  private async saveVocabulary(button: HTMLButtonElement, item: SaveVocabularyInput): Promise<void> {
+    const source = this.currentSourceText;
+    const en = this.getSettings().uiLocale === 'en';
+    button.disabled = true;
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'VOCABULARY_SAVE',
-        item: { word, meaning: this.currentTranslatedText, pinyin: '' }
+        item
       });
       if (!response?.ok) throw new Error('Save failed');
-      if (this.currentSourceText === word) this.saveButton.textContent = en ? 'Saved' : 'Đã lưu';
+      if (this.currentSourceText === source) button.textContent = en ? 'Saved' : 'Đã lưu';
     } catch {
-      if (this.currentSourceText !== word) return;
-      this.saveButton.disabled = false;
-      this.saveButton.textContent = en ? 'Save failed – retry' : 'Lỗi lưu – thử lại';
+      if (this.currentSourceText !== source) return;
+      button.disabled = false;
+      button.textContent = en ? 'Save failed – retry' : 'Lỗi lưu – thử lại';
     }
   }
 

@@ -159,7 +159,12 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
 
   it('translates locally via Chrome Translator, shows provider label, supports copy/retry, and cancels stale requests', async () => {
     vi.useFakeTimers();
-    const env = setupSidePanelHarness();
+    const env = setupSidePanelHarness({
+      initialStore: { mbt_settings_v1: { ...DEFAULT_SETTINGS, readingAppearance: { translateHanViet: true } } },
+      onRuntimeMessage: msg => msg.type === 'ANNOTATE_READING_TEXT'
+        ? { ok: true, annotations: [[{ text: '台灣', hanViet: 'Đài Loan' }, { text: '的半導體產業' }]] }
+        : undefined
+    });
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { clipboard: { writeText }, onLine: true });
 
@@ -217,6 +222,7 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     resolveSecond('Ngành bán dẫn Đài Loan');
     await vi.advanceTimersByTimeAsync(0);
 
+    expect(document.querySelector('#translate-source-preview [data-han-viet]')?.textContent).toBe('台灣');
     expect(outputEl.textContent).toBe('Ngành bán dẫn Đài Loan');
     expect(providerEl.textContent).toContain('Local Translator');
     expect(env.sendMessage).not.toHaveBeenCalledWith(

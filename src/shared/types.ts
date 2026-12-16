@@ -14,6 +14,15 @@ export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode,
 }
 
 export interface ReadingAppearance {
+  cardPinyinSize?: number;
+  cardHanVietSize?: number;
+  translatePinyin?: boolean;
+  translatePinyinSize?: number;
+  translateHanViet?: boolean;
+  translateHanVietSize?: number;
+  captionPinyinSize?: number;
+  captionHanViet?: boolean;
+  captionHanVietSize?: number;
   hsk?: number;
   filterPinyin?: boolean;
   filterHanViet?: boolean;
@@ -31,6 +40,15 @@ export function normalizeReadingAppearance(value: ReadingAppearance = {}) {
   const color = (input?: string) => typeof input === 'string' && /^#[a-f0-9]{6}$/i.test(input)
     ? input : '';
   return {
+    cardPinyinSize: bound(value.cardPinyinSize, 50, 150, 100),
+    cardHanVietSize: bound(value.cardHanVietSize, 50, 150, 100),
+    translatePinyin: value.translatePinyin === true,
+    translatePinyinSize: bound(value.translatePinyinSize, 50, 150, 100),
+    translateHanViet: value.translateHanViet === true,
+    translateHanVietSize: bound(value.translateHanVietSize, 50, 150, 100),
+    captionPinyinSize: bound(value.captionPinyinSize, 50, 150, 100),
+    captionHanViet: value.captionHanViet === true,
+    captionHanVietSize: bound(value.captionHanVietSize, 50, 150, 100),
     hsk: bound(value.hsk, 0, 6, 0),
     filterPinyin: value.filterPinyin === true,
     filterHanViet: value.filterHanViet === true,

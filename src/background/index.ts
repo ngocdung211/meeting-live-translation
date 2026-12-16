@@ -103,8 +103,7 @@ let recoveringRevision: number | undefined;
 
 const REAL_MEET_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
 const YOUTUBE_CODE_RE = /^yt-[a-zA-Z0-9_-]{6,20}$/;
-// YouTube overlay is temporarily disabled in manifest.json; exclude YouTube tabs here too.
-const CAPTION_TAB_URLS = ['https://meet.google.com/*'];
+const CAPTION_TAB_URLS = ['https://meet.google.com/*', 'https://www.youtube.com/*'];
 
 function normalizeSessionCode(raw?: string): { code: string; isReal: boolean } {
   const trimmed = (raw || '').trim();
@@ -1060,7 +1059,6 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           break;
         }
         const words = await setKnownWord(toSimplifiedKey(message.word.trim()), message.known);
-        void getSettings().then(notifyWebLearningSettingsUpdated).catch(console.warn);
         sendResponse({ ok: true, words });
         break;
       }

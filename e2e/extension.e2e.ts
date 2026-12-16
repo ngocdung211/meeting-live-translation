@@ -147,6 +147,45 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     }
   });
 
+  for (const url of [
+    'https://meet.google.com/abc-defg-hij',
+    'https://www.youtube.com/watch?v=ABCdef12345'
+  ]) {
+    test(`activates the caption overlay on ${new URL(url).host}`, async () => {
+      const page = await context.newPage();
+      await page.route(url, route => route.fulfill({
+        contentType: 'text/html',
+        body: '<main id="movie_player"></main>'
+      }));
+      await page.goto(url);
+      await expect(page.locator('#mbt-overlay-host')).toBeAttached();
+      await page.close();
+    });
+  }
+
+  test('Study analyzes and saves words offline without changing the source', async () => {
+    const page = await context.newPage();
+    await page.goto(`${server.baseUrl}/fixture.html`);
+    await page.locator('#mbt-web-learning-host').waitFor({state: 'attached'});
+    const sentence = '你是用雞腿換來的駕照嗎？';
+    await page.locator('#passage-text').evaluate((el, text) => {
+      el.textContent = text;
+      window.getSelection()!.selectAllChildren(el);
+    }, sentence);
+    await page.locator('.mbt-selection-trigger').click();
+    const card = page.locator('.mbt-tr-card');
+    await card.locator('summary').click();
+    const rows = card.locator('.mbt-tr-analysis li');
+    await expect(rows.filter({hasText: '駕照'})).toBeVisible();
+    const save = rows.filter({hasText: '雞腿'}).getByRole('button');
+    await save.click();
+    await expect(save).toHaveText(/Saved|Đã lưu/);
+    await card.locator('summary').click();
+    await expect(card.locator('.mbt-tr-source')).toHaveText(sentence);
+    expect(remoteRequests).toEqual([]);
+    await page.close();
+  });
+
   test('card wraps offline readings with words and retains contextual pronunciation', async () => {
     const page = await context.newPage();
     await page.setViewportSize({width: 290, height: 600});

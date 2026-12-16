@@ -13,6 +13,7 @@ export interface CaretHitResult {
   text: string;
   anchorOffset: number;
   contextSentence: string;
+  sentence: string;
   textNode: Text;
   charOffset: number;
   anchorRect: RectSnapshot;
@@ -212,6 +213,7 @@ function collectInlineRunAround(
 ): {
   text: string;
   anchorOffset: number;
+  sentence: string;
   segments: TextSegment[];
 } {
   const win = doc.defaultView;
@@ -302,11 +304,12 @@ function collectInlineRunAround(
   return {
     text: slicedText,
     anchorOffset: fullAnchorOffset - sliceStart,
+    sentence: extractContextSentence(fullText, fullAnchorOffset, Infinity),
     segments: slicedSegments
   };
 }
 
-export function extractContextSentence(text: string, anchorOffset: number): string {
+export function extractContextSentence(text: string, anchorOffset: number, limit = 140): string {
   if (!text) return '';
   const delimiters = /[。！？!?\n]/;
   let start = anchorOffset;
@@ -320,7 +323,7 @@ export function extractContextSentence(text: string, anchorOffset: number): stri
   if (end < text.length && delimiters.test(text[end])) {
     end += 1;
   }
-  return text.slice(start, end).trim().slice(0, 140);
+  return text.slice(start, end).trim().slice(0, limit);
 }
 
 /**
@@ -394,6 +397,7 @@ export function hitTestChineseAtPoint(
   return {
     text: run.text,
     anchorOffset: run.anchorOffset,
+    sentence: run.sentence,
     contextSentence: extractContextSentence(run.text, run.anchorOffset),
     textNode,
     charOffset,

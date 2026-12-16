@@ -661,3 +661,76 @@ describe('Background router offline-only lookup contract', () => {
     mod.destroyWebLearning();
   });
 });
+
+it('translates only the stable pointer sentence once, preserving commas and cancelling on Escape', async () => {
+  vi.useFakeTimers();
+  const p = document.createElement('p');
+  const target = '今天下午要去清華大學上課，晚上再回家。';
+  p.textContent = '我昨天去台北買東西。' + target;
+  document.body.append(p);
+  mockCaretHit(p.firstChild as Text, p.textContent.indexOf('清'), p);
+  const translatePageText = vi.fn<NonNullable<WebLearningAdapter['translatePageText']>>(
+    () => new Promise(() => {})
+  );
+  const cancelPageTranslation = vi.fn();
+  const ctrl = new WebLearningController({
+    url: 'https://example.org',
+    getSettings: () => DEFAULT_SETTINGS,
+    adapter: { lookupSpan: vi.fn(), lookupWordOffline: vi.fn(), translatePageText, cancelPageTranslation }
+  });
+  try {
+    const move = (clientX: number) => p.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, altKey: true, shiftKey: true, clientX, clientY: 10
+    }));
+    move(10);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(translatePageText).not.toHaveBeenCalled();
+    move(11);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(translatePageText).toHaveBeenCalledWith(expect.objectContaining({ text: target }));
+    move(12);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(translatePageText).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(cancelPageTranslation).toHaveBeenCalledWith(translatePageText.mock.calls[0][0].requestId);
+  } finally {
+    ctrl.destroy();
+  }
+});
+
+it('keeps hover offline with the shortcut disabled and translates on explicit popup action', async () => {
+  vi.useFakeTimers();
+  const p = document.createElement('p');
+  p.tabIndex = 0;
+  p.textContent = '潛力' + '很大'.repeat(24) + '。';
+  document.body.append(p);
+  p.focus();
+  mockCaretHit(p.firstChild as Text, 0, p);
+  const translatePageText = vi.fn(() => new Promise<never>(() => {}));
+  const ctrl = new WebLearningController({
+    url: 'https://example.org',
+    getSettings: () => ({ ...DEFAULT_SETTINGS, sentenceShortcut: 'off' }),
+    adapter: {
+      lookupSpan: async () => makeSpanMatch('潛力', makeEntry('潛力', '潛力', '潜力', 'qián lì', 'potential')),
+      lookupWordOffline: vi.fn(),
+      translatePageText
+    }
+  });
+  try {
+    for (const shiftKey of [true, false]) {
+      p.dispatchEvent(new MouseEvent('mousemove', {
+        bubbles: true, altKey: true, shiftKey, clientX: 10, clientY: 10
+      }));
+      await vi.advanceTimersByTimeAsync(550);
+      expect(translatePageText).not.toHaveBeenCalled();
+    }
+    const root = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    const button = root.querySelector<HTMLButtonElement>('.mbt-lookup-to-translate')!;
+    expect(button.hidden).toBe(false);
+    button.click();
+    expect(translatePageText).toHaveBeenCalledWith(expect.objectContaining({ text: p.textContent }));
+    expect(document.activeElement).toBe(p);
+  } finally {
+    ctrl.destroy();
+  }
+});

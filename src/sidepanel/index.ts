@@ -294,6 +294,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
     secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
     lblWebLearningEnabled: 'Bật chế độ học & đọc trên web (Reading Mode)',
+    lblSentenceShortcut: 'Dịch câu khi di chuột',
+    lblSentenceOff: 'Tắt',
     lblWebHoverLookup: 'Tra từ khi giữ Alt/Option + di chuột',
     lblWebSelectionLookup: 'Hiện nút tra từ / dịch khi bôi đen văn bản',
     secSiteBlacklist: 'DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)',
@@ -486,6 +488,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
     secWebReading: 'WEB READING & LOOKUP',
     lblWebLearningEnabled: 'Enable web reading & learning (Reading Mode)',
+    lblSentenceShortcut: 'Translate sentence on hover',
+    lblSentenceOff: 'Off',
     lblWebHoverLookup: 'Hover Lookup (hold Alt/Option + hover)',
     lblWebSelectionLookup: 'Selection Lookup trigger on text selection',
     secSiteBlacklist: 'SITE BLACKLIST',
@@ -2550,6 +2554,8 @@ function setupSettingsActions(): void {
       webLearningEnabled:
         (document.getElementById('chk-web-learning-enabled') as HTMLInputElement | null)?.checked ??
         true,
+      sentenceShortcut: (document.querySelector<HTMLSelectElement>('#sentence-shortcut')?.value ??
+        'alt_shift') as ExtensionSettings['sentenceShortcut'],
       webHoverLookupEnabled:
         (document.getElementById('chk-web-hover-lookup') as HTMLInputElement | null)?.checked ??
         true,
@@ -2601,6 +2607,7 @@ function setupSettingsActions(): void {
     'sel-page-translation-mode',
     'chk-page-translation-cache',
     'chk-web-learning-enabled',
+    'sentence-shortcut',
     'chk-web-hover-lookup',
     'chk-web-selection-lookup',
     'chk-settings-vocab-capture-url',
@@ -3015,6 +3022,8 @@ function populateSettingsForm(s: ExtensionSettings): void {
     'chk-web-learning-enabled'
   ) as HTMLInputElement | null;
   if (webLearningChk) webLearningChk.checked = s.webLearningEnabled !== false;
+  const sentenceShortcut = document.querySelector<HTMLSelectElement>('#sentence-shortcut');
+  if (sentenceShortcut) sentenceShortcut.value = s.sentenceShortcut ?? 'alt_shift';
   const webHoverChk = document.getElementById('chk-web-hover-lookup') as HTMLInputElement | null;
   if (webHoverChk) webHoverChk.checked = s.webHoverLookupEnabled !== false;
   const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;

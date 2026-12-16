@@ -115,6 +115,7 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
+  sentenceShortcut?: 'alt_shift' | 'ctrl_shift' | 'off';
   webHoverLookupEnabled?: boolean;
   webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
@@ -170,6 +171,7 @@ export type WebLearningPublicSettings = Pick<
   ExtensionSettings,
   | 'uiLocale'
   | 'webLearningEnabled'
+  | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
@@ -184,6 +186,7 @@ export type WebLearningPublicSettings = Pick<
 export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   uiLocale: 'vi',
   webLearningEnabled: true,
+  sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
   webSelectionLookupEnabled: true,
   pageTranslationMode: 'auto_local',
@@ -205,6 +208,7 @@ export function pickWebLearningPublicSettings(
   return {
     uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
     webLearningEnabled: s.webLearningEnabled !== false,
+    sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
     pageTranslationMode: s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local',
@@ -234,6 +238,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
+  sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
   webSelectionLookupEnabled: true,
   showPinyin: true,

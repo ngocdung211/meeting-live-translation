@@ -23,7 +23,7 @@ _Avoid_: Ruby gloss, inline translation, caption pinyin
 ## Web Reading & Lookup
 
 **Hover Lookup**:
-Holding Alt (Option on macOS) and pointing at Chinese text on a webpage to inspect the matched **Dictionary Entry** in the **Lookup Popup**.
+An offline lookup of the longest matching **Dictionary Entry** under the pointer, shown in the **Lookup Popup**.
 _Avoid_: Mouseover popup, auto-hover
 
 **Selection Lookup**:
@@ -35,7 +35,7 @@ The compact floating card anchored near Chinese text on a webpage or **Caption S
 _Avoid_: Tooltip, modal, mini-dictionary
 
 **Reading Mode**:
-A per-site webpage annotation state (`Off`, `Pinyin`, or `Hán Việt`) that attaches reversible ruby annotations to Chinese text without altering editable content or **Caption Surfaces**; distinct from **Inline Gloss**.
+A per-site choice to show Pinyin, **Hán Việt**, both, or neither alongside Chinese webpage text. It leaves editable content and **Caption Surfaces** unchanged.
 _Avoid_: Ruby mode, inline gloss, furigana
 
 **Site Blacklist**:
@@ -56,22 +56,42 @@ _Avoid_: Hanzi info, glyph metadata
 The Sino-Vietnamese reading of a Chinese character or word, used as a phonetic/etymological reading rather than a Vietnamese translation; when assembled per character from **Character Entries** rather than a curated word reading, it is labeled as character-derived.
 _Avoid_: Vietnamese meaning, translation
 
+**Known Word**:
+A word the learner explicitly marks as familiar across Traditional and Simplified forms. Familiarity is independent of saving a **Vocabulary Item** and can hide reading aids above the learner’s HSK threshold.
+_Avoid_: Easy word, saved word
+
 **Vocabulary Item**:
 A learner-saved personal study record storing the headword, script variants, reading, meaning, captured sentence or caption context, creation timestamp, and an optional opt-in source URL.
 _Avoid_: Bookmark, flashcard, saved word
 
 ## Translation & Workspace
 
+**Translation Card**:
+The floating view on a webpage that pairs selected source text with its **Page Translation**. It is distinct from the **Lookup Popup** for a dictionary entry and the persistent **Side Panel**.
+_Avoid_: Translation panel, sentence popup
+
 **Page Translation**:
-An on-demand Vietnamese translation of selected webpage text or **Side Panel** input, performed local-first via **Local Translator** with optional explicit **Remote Fallback** and visible provider labeling.
+An on-demand Vietnamese translation of selected webpage text, a sentence at the pointer, or **Side Panel** input. The result identifies the provider that translated it.
 _Avoid_: Caption translation, auto-translation
 
+**Sentence Analysis**:
+An offline breakdown of a sentence into words, their readings, and dictionary meanings. The learner can save individual words as **Vocabulary Items**.
+_Avoid_: Sentence translation
+
+**Sentence Explanation**:
+An optional, learner-requested explanation of literal meaning, grammar, slang, and implied meaning in context.
+_Avoid_: **Sentence Analysis**
+
+**Page Translation Mode**:
+The learner’s choice of which providers may translate text and in what order. The choices are AI First, Local First, Google First, and Local Only.
+_Avoid_: Caption translation mode
+
 **Local Translator**:
-On-device browser translation used as the default engine for **Page Translation** without transmitting selected text over the network.
+On-device browser translation that processes text without sending it to a remote provider.
 _Avoid_: Offline Google Translate, built-in AI
 
 **Remote Fallback**:
-An explicitly user-authorized remote AI translation path for **Page Translation** when **Local Translator** is unavailable or on explicit user request.
+An authorized switch to Gemini or Google Translate when an earlier provider cannot complete a **Page Translation**.
 _Avoid_: Cloud translate, silent fallback
 
 **Side Panel**:

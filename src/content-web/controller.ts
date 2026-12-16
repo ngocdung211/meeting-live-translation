@@ -375,6 +375,7 @@ export class WebLearningController {
   private activeRequestId = 0;
   private openedBy: 'hover' | 'selection' | null = null;
   private activeHoverKey = '';
+  private highlightStyle?: HTMLStyleElement;
   private activeSpanRange: Range | null = null;
   private lastAnchorRect: RectSnapshot | null = null;
   private pendingSelection: PendingSelection | null = null;
@@ -614,11 +615,19 @@ export class WebLearningController {
     return this.readingMode.setMode(nextMode);
   }
 
+  private clearHighlight(): void {
+    if (!this.highlightStyle) return;
+    CSS.highlights.delete('mbt-phrase');
+    this.highlightStyle.remove();
+    this.highlightStyle = undefined;
+  }
+
   private resetLookupState(): void {
     this.win.clearTimeout(this.closeTimer);
     this.popupHit = null;
     this.openedBy = null;
     this.activeHoverKey = '';
+    this.clearHighlight();
     this.activeSpanRange = null;
     this.lastAnchorRect = null;
     if (this.switchToTranslateBtn) {
@@ -933,6 +942,7 @@ export class WebLearningController {
     this.activeRequestId += 1;
     this.popup?.close(false);
     this.lastSelectionSnapshot = selection;
+    this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
     this.translationCard.openAndTranslate(selection.text, selection.rect);
@@ -948,6 +958,7 @@ export class WebLearningController {
     const en = this.getSettings().uiLocale === 'en';
 
     this.openedBy = 'hover';
+    this.clearHighlight();
     this.activeSpanRange = null;
     this.lastAnchorRect = hit.anchorRect;
     this.popupHit = hit;
@@ -970,6 +981,13 @@ export class WebLearningController {
       const spanRange = hit.createSpanRange(match.start, match.end);
       if (spanRange) {
         this.activeSpanRange = spanRange;
+        // Keep native selections and page event handlers intact.
+        if (typeof Highlight !== 'undefined' && CSS.highlights) {
+          this.highlightStyle = this.doc.createElement('style');
+          this.highlightStyle.textContent = '::highlight(mbt-phrase) { background: #fde68a; color: #111827; }';
+          this.doc.head.append(this.highlightStyle);
+          CSS.highlights.set('mbt-phrase', new Highlight(spanRange));
+        }
         const rect = snapshotRect(spanRange.getBoundingClientRect());
         if (rect.width > 0 || rect.height > 0) {
           this.lastAnchorRect = rect;
@@ -995,6 +1013,7 @@ export class WebLearningController {
     this.openedBy = 'selection';
     this.lastSelectionSnapshot = selection;
     this.activeHoverKey = '';
+    this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
     this.popup.openShell(selection.rect, false);

@@ -56,3 +56,9 @@ Generated asset (`7.6 MB`):
 ```text
 692a66f22cbcdb2d0cf72fbb65fca1d6035dbf3fcc2527b49a5481b7033bc27e  public/dictionary/entries.json.gz
 ```
+
+## Editorial phrase supplement
+
+The extension contributors provide original Vietnamese glosses for the compound 換來 and its attributive form 換來的 under CC BY-SA 4.0. Both forms occur in the driver’s license example in [issue 11](https://github.com/ngocdung211/meeting-live-translation/issues/11). The loader indexes both scripts after loading the base bundle. Rebuild with npm run build from the repository root. The compressed asset stays unchanged.
+
+SHA-256 of src/background/editorial-phrases.ts is 0d285e7898888558e59cfb113fdfe459e3c20fe1c5c873f7ee30f56c979b142a.

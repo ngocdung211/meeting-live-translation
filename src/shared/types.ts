@@ -6,11 +6,18 @@ export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
-export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
+export const ACTIVE_READING_MODES = ['pinyin', 'han_viet', 'both', 'pinyin_char', 'han_viet_char', 'both_char'] as const;
+export type ReadingMode = 'off' | typeof ACTIVE_READING_MODES[number];
+
+export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode, 'off'> {
+  return ACTIVE_READING_MODES.some((value) => value === mode);
+}
 
 export interface ReadingAnnotationToken {
   text: string;
   reading?: string;
+  hanViet?: string;
+  hanVietSource?: 'curated' | 'character-derived';
 }
 export type SpeechLang = 'zh-TW' | 'zh-CN';
 
@@ -82,7 +89,7 @@ export function getReadingModeForHost(
   const normalized = host ? normalizeSiteHostname(host) : null;
   if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
   const mode = settings.siteReadingModes?.[normalized];
-  return mode === 'pinyin' || mode === 'han_viet' ? mode : 'off';
+  return isActiveReadingMode(mode) ? mode : 'off';
 }
 
 export interface SavedNotebookInfo {

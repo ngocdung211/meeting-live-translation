@@ -35,8 +35,14 @@ const UNSUPPORTED_READING_SELECTOR = [
 
 const READING_MODE_CSS = `
 ruby[${READING_RUBY_ATTR}="1"] {
-  ruby-position: over;
-  ruby-align: center;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+ruby[${READING_RUBY_ATTR}="1"] > rt[data-reading="pinyin"] {
+  order: -1;
 }
 ruby[${READING_RUBY_ATTR}="1"] > rp {
   display: none;
@@ -545,7 +551,7 @@ export class ReadingModeAnnotator {
   ): void {
     const parent = textNode.parentNode;
     if (!parent) return;
-    if (!tokens.some((tok) => Boolean(tok.reading))) return;
+    if (!tokens.some((tok) => Boolean(tok.reading || tok.hanViet))) return;
 
     const fragment = this.doc.createDocumentFragment();
     const rawNodes: Node[] = [];
@@ -558,7 +564,7 @@ export class ReadingModeAnnotator {
       const end = start + token.text.length;
       cursor = end;
 
-      if (!token.reading) {
+      if (!token.reading && !token.hanViet) {
         const plain = this.doc.createTextNode(token.text);
         this.annotatedSet.add(plain);
         rawNodes.push(plain);
@@ -570,14 +576,26 @@ export class ReadingModeAnnotator {
       const ruby = this.doc.createElement('ruby');
       ruby.setAttribute(READING_RUBY_ATTR, '1');
       const baseText = this.doc.createTextNode(token.text);
-      const rpOpen = this.doc.createElement('rp');
-      rpOpen.textContent = '(';
-      const rt = this.doc.createElement('rt');
-      rt.textContent = token.reading;
-      const rpClose = this.doc.createElement('rp');
-      rpClose.textContent = ')';
-
-      ruby.append(baseText, rpOpen, rt, rpClose);
+      ruby.append(baseText);
+      const onlyHanViet = this.mode.startsWith('han_viet');
+      const pinyin = onlyHanViet ? undefined : token.reading;
+      const hanViet = onlyHanViet ? token.reading : token.hanViet;
+      if (pinyin) {
+        const above = this.doc.createElement('rt');
+        above.dataset.reading = 'pinyin';
+        above.textContent = pinyin;
+        ruby.append(above);
+      }
+      if (hanViet) {
+        const below = this.doc.createElement('rt');
+        below.dataset.reading = 'han-viet';
+        below.textContent = hanViet;
+        if (token.hanVietSource) {
+          below.dataset.source = token.hanVietSource;
+          ruby.title = token.hanVietSource === 'curated' ? 'Hán Việt' : 'Hán Việt (ghép theo chữ)';
+        }
+        ruby.append(below);
+      }
       this.annotatedSet.add(ruby);
       this.annotatedSet.add(baseText);
       rawNodes.push(ruby);

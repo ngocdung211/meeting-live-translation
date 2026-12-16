@@ -80,10 +80,22 @@ describe('Reading Mode annotation engine (annotateReadingTexts)', () => {
 
     expect(hanVietResult[3]).toEqual([
       { text: 'Hello ' },
-      { text: '潛力', reading: 'tiềm lực' },
+      { text: '潛力', reading: 'tiềm lực', hanVietSource: 'character-derived' },
       { text: '!' }
     ]);
 
+    const [bank, potential] = await annotateReadingTexts(['银行', '潛力'], 'both');
+    expect(bank).toEqual([{ text: '银行', reading: 'yín háng', hanViet: 'ngân hàng', hanVietSource: 'curated' }]);
+    expect(potential[0]).toMatchObject({ hanViet: 'tiềm lực', hanVietSource: 'character-derived' });
+    document.body.innerHTML = '<a>銀行</a>';
+    const link = document.querySelector('a')!;
+    const original = link.firstChild;
+    const reader = new ReadingModeAnnotator({ annotate: annotateReadingTexts });
+    await reader.setMode('both_char');
+    expect(Array.from(link.querySelectorAll('rt'), rt => rt.textContent)).toEqual(['yín', 'ngân', 'háng', 'hàng']);
+    await reader.setMode('off');
+    expect(link.firstChild).toBe(original);
+    reader.destroy();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -172,7 +184,7 @@ describe('ReadingModeAnnotator — reversible, idempotent ruby & DOM preservatio
     const originalHtml = p.innerHTML;
     const originalLinkTextNode = link.firstChild as Text;
 
-    const annotate = vi.fn(async (texts: string[], mode: 'pinyin' | 'han_viet') =>
+    const annotate = vi.fn(async (texts: string[], mode: Exclude<import('../src/shared/types').ReadingMode, 'off'>) =>
       texts.map((text) => {
         if (text === '台灣銀行') {
           return mode === 'pinyin'
@@ -381,7 +393,7 @@ describe('ReadingModeAnnotator — reversible, idempotent ruby & DOM preservatio
       document.body.append(p);
     }
 
-    const annotate = vi.fn(async (batch: string[], mode: 'pinyin' | 'han_viet') =>
+    const annotate = vi.fn(async (batch: string[], mode: Exclude<import('../src/shared/types').ReadingMode, 'off'>) =>
       batch.map((t) => [{ text: t, reading: `${mode}:${t}` }])
     );
 
@@ -531,7 +543,7 @@ describe('WebLearningController & initWebLearning — live Reading Mode & Lookup
     const adapter: WebLearningAdapter = {
       lookupSpan: vi.fn(async () => makeMatch('潛力', potentialEntry, 0, 2)),
       lookupWordOffline: vi.fn(async () => potentialEntry),
-      annotateReading: vi.fn(async (texts: string[], mode: 'pinyin' | 'han_viet') =>
+      annotateReading: vi.fn(async (texts: string[], mode: Exclude<import('../src/shared/types').ReadingMode, 'off'>) =>
         texts.map((text) =>
           text === '潛力市場'
             ? [

@@ -110,6 +110,16 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     );
 
     expect(card.querySelector('[data-pinyin]')?.textContent).toBe('台灣');
+    settings.readingAppearance = { filterPinyin: true };
+    const words: string[] = ['台湾'];
+    vi.stubGlobal('chrome', { runtime: { sendMessage: async () => ({ok: true, words}) } });
+    ctrl.updateSettings(settings);
+    await flush();
+    expect(card.querySelector('[data-pinyin]')).toBeNull();
+    words.pop();
+    ctrl.updateSettings(settings);
+    await flush();
+    expect(card.querySelector('[data-pinyin]')?.textContent).toBe('台灣');
     settings.cardPinyin = false;
     ctrl.updateSettings(settings);
     await flush();

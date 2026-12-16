@@ -1997,3 +1997,18 @@ input.box-height-field {
 .hidden {
   display: none !important;
 }
+
+.translate-source-preview span {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  vertical-align: middle;
+}
+.translate-source-preview [data-pinyin]::before {
+  content: attr(data-pinyin);
+  font-size: var(--translate-py);
+}
+.translate-source-preview [data-han-viet]::after {
+  content: attr(data-han-viet);
+  font-size: var(--translate-hv);
+}

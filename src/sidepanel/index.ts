@@ -1,3 +1,4 @@
+import { CaptionReadings } from '../shared/learning-readings';
 import { GEMINI_MODELS, type GeminiKey } from '../shared/types';
 import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
@@ -74,6 +75,7 @@ let activeLiveSession: MeetingSession | null = null;
 let archivedSessions: MeetingSession[] = [];
 let selectedTranscriptSessionId = 'live';
 let settings: ExtensionSettings;
+const captionReadings = new CaptionReadings();
 let searchQuery = '';
 let autoScroll = true;
 let meetTabStatus: {
@@ -298,6 +300,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Thử lại',
     btnExplain: 'Giải thích',
     secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
+    cardReadings: 'Thẻ dịch',
+    translateReadings: 'Dịch ở bảng bên',
+    captionReadings: 'Phụ đề trực tiếp',
     hidepinyin: 'Ẩn Pinyin cho từ đã biết',
     hidehanViet: 'Ẩn Hán Việt cho từ đã biết',
     readingHighlight: 'Tô màu từ khó',
@@ -504,6 +509,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Retry',
     btnExplain: 'Explain',
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
+    cardReadings: 'Translation Card',
+    translateReadings: 'Side Panel Translate',
+    captionReadings: 'Live Captions',
     hidepinyin: 'Hide familiar Pinyin',
     hidehanViet: 'Hide familiar Hán Việt',
     readingHighlight: 'Highlight difficult words',
@@ -1258,6 +1266,7 @@ function setupVocabularyTab(closeCaptionLookup: () => void): void {
 
 async function initSidePanel(): Promise<void> {
   settings = await getSettings();
+  void captionReadings.refresh(settings.readingAppearance, () => renderTranscript(true));
   applyUiLocale(settings.uiLocale || 'vi');
   populateLanguageDropdowns(settings);
   populateSettingsForm(settings);
@@ -1353,6 +1362,7 @@ async function initSidePanel(): Promise<void> {
   setInterval(() => refreshMeetStatus().catch(() => {}), 5000);
 
   onSettingsChanged((next) => {
+    void captionReadings.refresh(next.readingAppearance, () => renderTranscript(true));
     const localeChanged = next.uiLocale !== settings.uiLocale;
     captionLookup.close();
     settings = next;
@@ -3369,12 +3379,7 @@ function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void 
       const st = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
       const tEl = document.createElement('span');
       tEl.className = `seg-token ${st.colorType === 'high' ? 'high' : ''}`;
-      if (st.showPinyin && tok.pinyin) {
-        const py = document.createElement('span');
-        py.className = 'seg-py';
-        py.textContent = tok.pinyin;
-        tEl.appendChild(py);
-      }
+      captionReadings.append(tEl, tok, settings, st.showPinyin, 'seg');
       if (settings.sourceLang === 'auto' || settings.sourceLang.startsWith('zh')) {
         markLookupToken(tEl, tok.surface, tok.pinyin, settings.wordLookupMode, st.showLookup);
       }

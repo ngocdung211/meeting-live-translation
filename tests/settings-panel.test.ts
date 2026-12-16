@@ -444,6 +444,15 @@ it('persists independent reading filters and sizes', async () => {
   size.value = '135';
   size.dispatchEvent(new Event('change', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(0);
+  for (const [key, value] of Object.entries({cardPinyinSize: 90, translateHanVietSize: 125, captionPinyinSize: 115})) {
+    const field = document.querySelector<HTMLInputElement>(`[data-reading-pref="${key}"]`)!;
+    field.value = String(value);
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(env.store.mbt_settings_v1).toMatchObject({
+    readingAppearance: {cardPinyinSize: 90, translateHanVietSize: 125, captionPinyinSize: 115}
+  });
   expect(env.store.mbt_settings_v1).toMatchObject({
     readingAppearance: { filterPinyin: true, filterHanViet: false, pinyinSize: 100, hanVietSize: 135 }
   });

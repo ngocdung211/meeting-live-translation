@@ -1,3 +1,4 @@
+import { knownReadings, readingVisibility } from '../shared/learning-readings';
 import { saveSettings } from '../shared/content-settings';
 import type { AnnotateReadingFn } from './reading-mode';
 import { speakChineseText } from '../shared/speech';
@@ -109,8 +110,8 @@ export const TRANSLATION_CARD_STYLES = `
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .mbt-tr-unit[data-pinyin]::before { content: attr(data-pinyin); }
-  .mbt-tr-unit[data-han-viet]::after { content: attr(data-han-viet); }
+  .mbt-tr-unit[data-pinyin]::before { font-size: var(--card-py-size); content: attr(data-pinyin); }
+  .mbt-tr-unit[data-han-viet]::after { font-size: var(--card-hv-size); content: attr(data-han-viet); }
   .mbt-tr-loading {
     margin-top: 8px;
     color: #475569;
@@ -488,6 +489,9 @@ export class TranslationCard {
     this.element.dataset.theme = settings.cardTheme && settings.cardTheme !== 'system'
       ? settings.cardTheme : systemDark ? 'dark' : 'light';
     this.element.style.setProperty('--card-width', `${settings.cardWidth ?? 390}px`);
+    const prefs = settings.readingAppearance;
+    this.sourceEl.style.setProperty('--card-py-size', `${(prefs?.cardPinyinSize ?? 100) * 0.62}%`);
+    this.sourceEl.style.setProperty('--card-hv-size', `${(prefs?.cardHanVietSize ?? 100) * 0.62}%`);
     this.sourceEl.style.fontSize = `${settings.cardChineseSize ?? 18}px`;
     this.outputEl.style.fontSize = `${settings.cardVietnameseSize ?? 14}px`;
   }
@@ -496,7 +500,9 @@ export class TranslationCard {
     const id = ++this.annotationId;
     const text = this.currentSourceText;
     try {
+      const words = knownReadings(settings.readingAppearance);
       const [tokens] = await annotate([text], settings.cardCharacters ? 'both_char' : 'both');
+      const known = await words;
       if (id !== this.annotationId || !this.openState || tokens?.map(t => t.text).join('') !== text) return;
       // Generated readings leave the original sentence intact for selection and copying.
       this.sourceEl.replaceChildren(...tokens.map(token => {
@@ -523,8 +529,9 @@ export class TranslationCard {
               (this.sourceEl.contains(selection.anchorNode) || selection.containsNode(unit, true)))) return;
           this.lookupTimer = this.win.setTimeout(lookup, 350);
         });
-        if (settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
-        if (settings.cardHanViet !== false && token.hanViet) {
+        const visible = readingVisibility(token.text, known, settings.readingAppearance);
+        if (visible.pinyin && settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
+        if (visible.hanViet && settings.cardHanViet !== false && token.hanViet) {
           unit.dataset.hanViet = token.hanViet;
           if (token.hanVietSource === 'character-derived') {
             unit.title = settings.uiLocale === 'en' ? 'Character-derived Hán Việt' : 'Hán Việt ghép từ từng chữ';

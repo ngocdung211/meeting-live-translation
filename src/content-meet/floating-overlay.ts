@@ -1,3 +1,4 @@
+import { CaptionReadings } from '../shared/learning-readings';
 import {
   AnalyzedToken,
   analyzeChineseSentence,
@@ -382,6 +383,7 @@ export class FloatingSubtitleOverlay {
   private readonly inlineGloss = new InlineGlossClient();
 
   private settings: CaptionSettings;
+  private readonly readings = new CaptionReadings();
   private callbacks: OverlayCallbacks;
   private segments: TranscriptSegment[] = [];
   private autoScroll = true;
@@ -558,6 +560,7 @@ export class FloatingSubtitleOverlay {
       s.sourceLang,
       s.targetLang,
       s.showPinyin,
+      JSON.stringify(s.readingAppearance),
       s.showSentenceTranslation,
       s.showInlineGloss,
       s.wordLookupMode,
@@ -1244,6 +1247,9 @@ export class FloatingSubtitleOverlay {
   }
 
   public applySettings(settings: CaptionSettings): void {
+    void this.readings.refresh(settings.readingAppearance, () => {
+      if (!this.disposed) this.renderSegmentsFull();
+    });
     const prevVisualKey = this.visualSettingsKey;
     const nextVisualKey = this.computeVisualSettingsKey(settings);
     this.settings = settings;
@@ -1356,12 +1362,7 @@ export class FloatingSubtitleOverlay {
         const wordEl = doc.createElement('span');
         wordEl.className = `mbt-word ${styleInfo.colorType === 'high' ? 'tier-high' : ''}`;
 
-        if (styleInfo.showPinyin && tok.pinyin) {
-          const py = doc.createElement('span');
-          py.className = 'mbt-py';
-          py.textContent = tok.pinyin;
-          wordEl.appendChild(py);
-        }
+        this.readings.append(wordEl, tok, this.settings, styleInfo.showPinyin, 'mbt');
 
         markLookupToken(
           wordEl,

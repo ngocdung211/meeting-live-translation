@@ -42,7 +42,7 @@ export function listChineseVoices(win?: Window): SpeechSynthesisVoice[] {
   const targetWin = win ?? (typeof window !== 'undefined' ? window : undefined);
   const synth = targetWin?.speechSynthesis;
   if (!synth || typeof synth.getVoices !== 'function') return [];
-  return synth.getVoices().filter((voice) => isAnyChineseVoice(voice.lang));
+  return synth.getVoices().filter((voice) => voice.localService === true && isAnyChineseVoice(voice.lang));
 }
 
 export function speakChineseText(
@@ -77,20 +77,19 @@ export function speakChineseText(
     };
   }
 
-  const voices = typeof synth.getVoices === 'function' ? synth.getVoices() : [];
+  const voices = listChineseVoices(targetWin);
   const requestedVoiceId = (settings.speechVoiceURI ?? '').trim();
   let selectedVoice: SpeechSynthesisVoice | undefined;
   let warning: string | undefined;
 
   const localeMatches = voices.filter((v) => matchesTargetLocale(v.lang, desiredLang));
-  const anyZhMatches = voices.filter((v) => isAnyChineseVoice(v.lang));
 
   if (requestedVoiceId) {
     selectedVoice = voices.find(
       (v) => v.voiceURI === requestedVoiceId || v.name === requestedVoiceId
     );
     if (!selectedVoice) {
-      selectedVoice = pickPreferredVoice(localeMatches) ?? pickPreferredVoice(anyZhMatches);
+      selectedVoice = pickPreferredVoice(localeMatches) ?? pickPreferredVoice(voices);
       warning = en
         ? `Voice "${requestedVoiceId}" is unavailable; using fallback.`
         : `Giọng đọc "${requestedVoiceId}" không khả dụng; đang dùng giọng thay thế.`;
@@ -98,17 +97,23 @@ export function speakChineseText(
   } else {
     selectedVoice = pickPreferredVoice(localeMatches);
     if (!selectedVoice) {
-      selectedVoice = pickPreferredVoice(anyZhMatches);
+      selectedVoice = pickPreferredVoice(voices);
       if (selectedVoice) {
         warning = en
           ? `Desired ${desiredLang} voice is unavailable; falling back to ${selectedVoice.lang}.`
           : `Không tìm thấy giọng đọc ${desiredLang}; đang dùng giọng thay thế (${selectedVoice.lang}).`;
-      } else {
-        warning = en
-          ? `Desired ${desiredLang} voice is unavailable on this device.`
-          : `Không tìm thấy giọng đọc ${desiredLang} trên thiết bị này.`;
       }
     }
+  }
+
+  if (!selectedVoice) {
+    return {
+      ok: false,
+      usedLang: desiredLang,
+      warning: en
+        ? `Local ${desiredLang} voice unavailable. Install a Chinese voice on this device.`
+        : `Không có giọng đọc ${desiredLang} cục bộ. Hãy cài giọng tiếng Trung trên thiết bị.`
+    };
   }
 
   const rawRate = settings.speechRate;
@@ -118,11 +123,9 @@ export function speakChineseText(
       : 1.0;
 
   const utterance = new UtteranceCtor(trimmed);
-  utterance.lang = selectedVoice?.lang || desiredLang;
+  utterance.lang = selectedVoice.lang || desiredLang;
   utterance.rate = rate;
-  if (selectedVoice) {
-    utterance.voice = selectedVoice;
-  }
+  utterance.voice = selectedVoice;
 
   utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
     const errCode = (event as unknown as { error?: string })?.error;
@@ -142,7 +145,7 @@ export function speakChineseText(
   return {
     ok: true,
     usedLang: desiredLang,
-    ...(selectedVoice ? { usedVoiceName: selectedVoice.name } : {}),
+    usedVoiceName: selectedVoice.name,
     ...(warning ? { warning } : {})
   };
 }

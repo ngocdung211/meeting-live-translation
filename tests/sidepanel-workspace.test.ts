@@ -328,7 +328,7 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     vi.stubGlobal('speechSynthesis', {
       speak: speakMock,
       cancel: cancelMock,
-      getVoices: () => voices
+      getVoices: () => voices.map(v => ({ localService: true, ...v }))
     });
     vi.stubGlobal(
       'SpeechSynthesisUtterance',

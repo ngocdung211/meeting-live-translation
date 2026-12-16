@@ -39,6 +39,12 @@ export class TranslateTabController {
   private activeRemoteRequestId: string | null = null;
   private readonly backgroundLocalControllers = new Map<string, AbortController>();
   private readonly cancelledBackgroundRequestIds = new Set<string>();
+  private restrictedSource = false;
+
+  private get localOnly(): boolean {
+    return this.restrictedSource || this.deps.getSettings().pageTranslationMode === 'local_only';
+  }
+
   private lastMode: 'local' | 'remote' = 'local';
   private lastTranslatedText = '';
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -48,7 +54,9 @@ export class TranslateTabController {
     setupHistory(this.isEn(), this.deps.copyText, (source, localOnly) => {
       this.getEl<HTMLTextAreaElement>('inp-translate-source')!.value = source;
       this.updateCharCounter();
-      void this.runRemoteTranslation(true, false, localOnly);
+      this.restrictedSource = localOnly;
+      this.syncSettingsState();
+      void this.runRemoteTranslation(true, false);
     });
     this.updateCharCounter();
     this.syncSettingsState();
@@ -84,7 +92,7 @@ export class TranslateTabController {
 
   syncSettingsState(): void {
     void this.refreshReadings();
-    const localOnly = this.deps.getSettings().pageTranslationMode === 'local_only' ||
+    const localOnly = this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     const remoteBtn = this.getEl<HTMLButtonElement>('btn-translate-remote');
     if (remoteBtn) remoteBtn.hidden = localOnly;
@@ -108,6 +116,8 @@ export class TranslateTabController {
   private wireEvents(): void {
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
     textarea?.addEventListener('input', () => {
+      if (!textarea.value.trim()) this.restrictedSource = false;
+      this.syncSettingsState();
       this.cancelActiveRequest();
       this.hideResult();
       this.updateCharCounter();
@@ -116,6 +126,8 @@ export class TranslateTabController {
     this.getEl<HTMLButtonElement>('btn-translate-clear')?.addEventListener('click', () => {
       this.cancelActiveRequest();
       if (textarea) textarea.value = '';
+      this.restrictedSource = false;
+      this.syncSettingsState();
       this.updateCharCounter();
       this.hidePrompts();
       this.hideError();
@@ -363,7 +375,7 @@ export class TranslateTabController {
         if (cached) {
           this.activeAbort = null;
           this.setBusy(false);
-          void recordTranslation(validation.text, cached.translatedText, false).catch(() => {});
+          void recordTranslation(validation.text, cached.translatedText, this.localOnly, !this.restrictedSource).catch(() => {});
           this.renderSuccess({
             ok: true,
             requestId,
@@ -427,14 +439,14 @@ export class TranslateTabController {
           { enabled: true }
         );
       }
-      void recordTranslation(result.sourceText, result.translatedText, false).catch(() => {});
+      void recordTranslation(result.sourceText, result.translatedText, this.localOnly, !this.restrictedSource).catch(() => {});
       this.renderSuccess({...result, providerLabel: result.providerLabel + ' · ' + (Date.now() - started) + ' ms'});
       void this.refreshAvailability();
       return;
     }
 
     this.hideResult();
-    const localOnly = settings.pageTranslationMode === 'local_only' || settings.pageOnlineConsent !== undefined;
+    const localOnly = this.localOnly || settings.pageOnlineConsent !== undefined;
     if (result.code === 'LOCAL_DOWNLOADABLE' || result.code === 'LOCAL_DOWNLOADING') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
       this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', localOnly);
@@ -458,8 +470,9 @@ export class TranslateTabController {
     }
   }
 
-  async runRemoteTranslation(bypassCache = false, explicit = true, localOnly = false): Promise<void> {
-    if (explicit && this.deps.getSettings().pageTranslationMode === 'local_only') {
+  async runRemoteTranslation(bypassCache = false, explicit = true): Promise<void> {
+    const localOnly = this.localOnly;
+    if (explicit && localOnly) {
       return;
     }
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
@@ -554,6 +567,8 @@ export class TranslateTabController {
   }
 
   async loadPendingTranslation(pending: PendingPageTranslation): Promise<void> {
+    this.restrictedSource = true;
+    this.syncSettingsState();
     this.deps.onActivateTranslateTab?.();
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
     if (textarea) {
@@ -565,7 +580,7 @@ export class TranslateTabController {
     this.hidePrompts();
 
     const avail = await this.refreshAvailability();
-    const localOnly = this.deps.getSettings().pageTranslationMode === 'local_only' ||
+    const localOnly = this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     if (pending.promptDownload || avail === 'downloadable' || avail === 'downloading') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');

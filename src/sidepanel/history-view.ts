@@ -52,7 +52,7 @@ export function setupHistory(
         const ok = await copy(entry.result);
         status.textContent = ok ? (en ? 'Copied' : 'Đã chép') : (en ? 'Copy failed' : 'Không thể chép');
       });
-      action('retry', en ? 'Retranslate' : 'Dịch lại', () => retry(entry.source, entry.localOnly));
+      action('retry', en ? 'Retranslate' : 'Dịch lại', () => retry(entry.source, !entry.manual || entry.localOnly));
       action('delete', en ? 'Delete' : 'Xóa', () => deleteHistory(entry.id).then(render).catch(failed));
       list.append(item);
     }

@@ -418,9 +418,8 @@ describe('Shared LookupPopup controls and interactions', () => {
     const popup = document.querySelector<HTMLElement>('.mbt-lookup')!;
     popup.querySelector<HTMLButtonElement>('.mbt-lookup-speak')!.click();
 
-    expect(cancelMock).toHaveBeenCalled();
-    expect(speakMock).toHaveBeenCalledTimes(1);
-    expect(speakMock.mock.calls[0][0]).toMatchObject({ text: '潛力', lang: 'zh-TW', rate: 1.25 });
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(speakMock).not.toHaveBeenCalled();
     const notice = popup.querySelector<HTMLElement>('.mbt-lookup-notice')!;
     expect(notice.hidden).toBe(false);
     expect(notice.textContent).toMatch(/zh-TW/i);
@@ -625,7 +624,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     Object.defineProperty(window, 'speechSynthesis', {
       configurable: true,
       value: {
-        getVoices: () => [cnVoice],
+        getVoices: () => [{ ...cnVoice, localService: true }],
         cancel: vi.fn(),
         speak: speakMock
       }

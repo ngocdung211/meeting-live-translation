@@ -1,4 +1,5 @@
 import {
+  annotateReadingTexts,
   localizeDictionaryEntry,
   lookupCaptionDictionary,
   lookupCharacterEntry,
@@ -791,6 +792,16 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       case 'LOOKUP_DICTIONARY_DETAILS': {
         const result = await lookupDictionaryDetails(message.query);
         sendResponse({ ok: true, ...result });
+        break;
+      }
+
+      case 'ANNOTATE_READING_TEXT': {
+        const texts = Array.isArray(message.texts)
+          ? message.texts.filter((item): item is string => typeof item === 'string').slice(0, 128)
+          : [];
+        const mode = message.mode === 'han_viet' ? 'han_viet' : 'pinyin';
+        const annotations = await annotateReadingTexts(texts, mode);
+        sendResponse({ ok: true, annotations });
         break;
       }
 

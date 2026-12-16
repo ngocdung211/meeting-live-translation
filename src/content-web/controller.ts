@@ -13,7 +13,13 @@ import type {
   DictionarySpanMatch
 } from '../shared/dictionary-types';
 import { shouldEnableWebLearning } from '../shared/site-blacklist';
-import type { ExtensionSettings } from '../shared/types';
+import {
+  getReadingModeForHost,
+  normalizeSiteHostname,
+  type ExtensionSettings,
+  type ReadingAnnotationToken,
+  type ReadingMode
+} from '../shared/types';
 import {
   extractContextSentence,
   HAN_CHAR_RE,
@@ -21,6 +27,7 @@ import {
   type CaretHitResult
 } from './caret-hit-test';
 import { isExcludedWebTarget } from './exclusions';
+import { READING_RUBY_ATTR, ReadingModeAnnotator } from './reading-mode';
 
 export const WEB_LEARNING_HOST_ID = 'mbt-web-learning-host';
 
@@ -61,6 +68,10 @@ export interface WebLearningAdapter {
   lookupSpan: (text: string, anchorOffset: number) => Promise<DictionarySpanMatch | null>;
   lookupWordOffline: (word: string) => Promise<DictionaryEntry | CharacterEntry | null>;
   translateSenses?: (word: string, pinyin: string) => Promise<string[]>;
+  annotateReading?: (
+    texts: string[],
+    mode: Exclude<ReadingMode, 'off'>
+  ) => Promise<ReadingAnnotationToken[][]>;
 }
 
 export interface WebLearningControllerOptions {
@@ -143,6 +154,21 @@ function getSelectionRect(range: Range): RectSnapshot {
   return snapshotRect(range.getBoundingClientRect());
 }
 
+function getCleanSelectionText(sel: Selection): string {
+  if (sel.rangeCount === 0) return '';
+  const raw = sel.toString();
+  if (!raw) return '';
+  const fragment = sel.getRangeAt(0).cloneContents();
+  const readingRubies = fragment.querySelectorAll(`ruby[${READING_RUBY_ATTR}="1"]`);
+  if (readingRubies.length === 0) return raw.trim();
+  for (const ruby of Array.from(readingRubies)) {
+    for (const annotation of Array.from(ruby.querySelectorAll('rt, rp'))) {
+      annotation.remove();
+    }
+  }
+  return (fragment.textContent ?? raw).trim();
+}
+
 function extractSelectionContext(range: Range, selectedText: string): string {
   const containerText = range.startContainer?.textContent;
   if (typeof containerText === 'string' && containerText.length > selectedText.length) {
@@ -188,6 +214,20 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
         throw new Error('Translation unavailable');
       }
       return response.senses;
+    },
+    async annotateReading(
+      texts: string[],
+      mode: Exclude<ReadingMode, 'off'>
+    ): Promise<ReadingAnnotationToken[][]> {
+      const response = await chrome.runtime.sendMessage({
+        type: 'ANNOTATE_READING_TEXT',
+        texts,
+        mode
+      });
+      if (response?.ok && Array.isArray(response.annotations)) {
+        return response.annotations as ReadingAnnotationToken[][];
+      }
+      return texts.map((text) => [{ text }]);
     }
   };
 }
@@ -210,6 +250,7 @@ export class WebLearningController {
   private shadow: ShadowRoot | null = null;
   private selectionTrigger: HTMLButtonElement | null = null;
   private popup: LookupPopup | null = null;
+  private readingMode: ReadingModeAnnotator | null = null;
 
   private altKeyHeld = false;
   private lastPointer: { x: number; y: number } | null = null;
@@ -236,12 +277,16 @@ export class WebLearningController {
     this.selectionDelayMs = options.selectionDelayMs ?? 80;
 
     if (shouldEnableWebLearning(this.getSettings(), this.url)) {
-      this.activate();
+      this.activate(this.getSettings());
     }
   }
 
   isActive(): boolean {
     return this.active;
+  }
+
+  getReadingMode(): ReadingMode {
+    return this.readingMode?.getMode() ?? 'off';
   }
 
   updateSettings(nextSettings: ExtensionSettings): void {
@@ -252,9 +297,10 @@ export class WebLearningController {
       return;
     }
     if (!this.active) {
-      this.activate();
+      this.activate(nextSettings);
       return;
     }
+    void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
       this.win.clearTimeout(this.hoverTimer);
       if (this.popup?.isOpen() && this.openedBy === 'hover' && !this.popup.isPinned()) {
@@ -274,7 +320,7 @@ export class WebLearningController {
     this.deactivate();
   }
 
-  private activate(): void {
+  private activate(initialSettings?: ExtensionSettings): void {
     if (this.active || this.destroyed) return;
     this.active = true;
 
@@ -325,6 +371,15 @@ export class WebLearningController {
       onClosed: () => this.resetLookupState()
     });
 
+    if (this.adapter.annotateReading) {
+      this.readingMode = new ReadingModeAnnotator({
+        doc: this.doc,
+        win: this.win,
+        annotate: this.adapter.annotateReading
+      });
+      void this.syncReadingMode(initialSettings ?? this.getSettings());
+    }
+
     this.listeners = new AbortController();
     const signal = this.listeners.signal;
     this.doc.addEventListener('mousemove', this.onMouseMove, { signal, passive: true });
@@ -357,12 +412,23 @@ export class WebLearningController {
 
     this.popup?.dispose();
     this.popup = null;
+    this.readingMode?.destroy();
+    this.readingMode = null;
     this.selectionTrigger = null;
     this.shadow = null;
     this.hostEl?.remove();
     this.hostEl = null;
     this.resetLookupState();
     this.pendingSelection = null;
+  }
+
+  private syncReadingMode(settings: ExtensionSettings): Promise<void> {
+    if (!this.readingMode) return Promise.resolve();
+    const hostname = normalizeSiteHostname(this.url);
+    const nextMode = shouldEnableWebLearning(settings, this.url)
+      ? getReadingModeForHost(settings, hostname)
+      : 'off';
+    return this.readingMode.setMode(nextMode);
   }
 
   private resetLookupState(): void {
@@ -546,7 +612,7 @@ export class WebLearningController {
       return;
     }
 
-    const rawText = sel.toString().trim();
+    const rawText = getCleanSelectionText(sel);
     if (!rawText || rawText.length > 5000 || !HAN_CHAR_RE.test(rawText)) {
       this.hideSelectionTrigger();
       return;

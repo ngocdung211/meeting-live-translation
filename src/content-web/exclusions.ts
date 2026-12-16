@@ -33,6 +33,7 @@ const NON_CONTENT_SELECTOR = [
   'option',
   '[contenteditable="true"]',
   '[contenteditable=""]',
+  '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
   '[role="searchbox"]',
   '[role="combobox"]',
@@ -108,6 +109,13 @@ export function isExcludedWebTarget(node: Node | null, win?: Window): boolean {
   if (el.closest(YOUTUBE_CAPTION_SELECTOR)) return true;
   if (isInsideMeetCaptionRegion(el)) return true;
   if (el.closest(NON_CONTENT_SELECTOR)) return true;
+  const editableHost = el.closest('[contenteditable]');
+  if (editableHost && editableHost.getAttribute('contenteditable')?.toLowerCase() !== 'false') {
+    return true;
+  }
+  if ('isContentEditable' in el && (el as HTMLElement).isContentEditable === true) {
+    return true;
+  }
   if (isElementHiddenByStyle(el, win)) return true;
 
   return false;

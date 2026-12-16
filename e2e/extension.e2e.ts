@@ -147,6 +147,26 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     }
   });
 
+  test('sentence shortcut keeps internal commas and stops at the previous sentence', async () => {
+    const page = await context.newPage();
+    await page.goto(`${server.baseUrl}/fixture.html`);
+    await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached' });
+    await page.locator('#hover-target').evaluate((el) => {
+      el.innerHTML = '我昨天去台北買東西。今天下午要去<span id="university">清華大學</span>上課，晚上再回家。';
+    });
+    await page.locator('#university').hover({ modifiers: ['Alt', 'Shift'] });
+    await page.keyboard.down('Shift');
+    await page.keyboard.down('Alt');
+    const card = page.locator('#mbt-web-learning-host .mbt-tr-card');
+    await expect(card.locator('.mbt-tr-source')).toHaveText('今天下午要去清華大學上課，晚上再回家。');
+    await page.keyboard.up('Alt');
+    await page.keyboard.up('Shift');
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+    expect(remoteRequests).toEqual([]);
+    await page.close();
+  });
+
   test('verifies Alt+Hover caret hit-testing, selection trigger, Reading Mode toggle/restore, Side Panel 4-tab navigation, and zero remote traffic', async () => {
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });

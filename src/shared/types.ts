@@ -6,11 +6,18 @@ export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
-export type ReadingMode = 'off' | 'pinyin' | 'han_viet';
+export const ACTIVE_READING_MODES = ['pinyin', 'han_viet', 'both', 'pinyin_char', 'han_viet_char', 'both_char'] as const;
+export type ReadingMode = 'off' | typeof ACTIVE_READING_MODES[number];
+
+export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode, 'off'> {
+  return ACTIVE_READING_MODES.some((value) => value === mode);
+}
 
 export interface ReadingAnnotationToken {
   text: string;
   reading?: string;
+  hanViet?: string;
+  hanVietSource?: 'curated' | 'character-derived';
 }
 export type SpeechLang = 'zh-TW' | 'zh-CN';
 
@@ -82,7 +89,7 @@ export function getReadingModeForHost(
   const normalized = host ? normalizeSiteHostname(host) : null;
   if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
   const mode = settings.siteReadingModes?.[normalized];
-  return mode === 'pinyin' || mode === 'han_viet' ? mode : 'off';
+  return isActiveReadingMode(mode) ? mode : 'off';
 }
 
 export interface SavedNotebookInfo {
@@ -115,6 +122,7 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
+  sentenceShortcut?: 'alt_shift' | 'ctrl_shift' | 'off';
   webHoverLookupEnabled?: boolean;
   webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
@@ -170,6 +178,7 @@ export type WebLearningPublicSettings = Pick<
   ExtensionSettings,
   | 'uiLocale'
   | 'webLearningEnabled'
+  | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
@@ -184,6 +193,7 @@ export type WebLearningPublicSettings = Pick<
 export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   uiLocale: 'vi',
   webLearningEnabled: true,
+  sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
   webSelectionLookupEnabled: true,
   pageTranslationMode: 'auto_local',
@@ -205,6 +215,7 @@ export function pickWebLearningPublicSettings(
   return {
     uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
     webLearningEnabled: s.webLearningEnabled !== false,
+    sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
     pageTranslationMode: s.pageTranslationMode === 'local_only' ? 'local_only' : 'auto_local',
@@ -234,6 +245,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
+  sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
   webSelectionLookupEnabled: true,
   showPinyin: true,

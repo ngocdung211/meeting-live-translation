@@ -45,6 +45,7 @@ import {
 import {
   ExtensionSettings,
   getReadingModeForHost,
+  isActiveReadingMode,
   isHostBlacklisted,
   isValidNotebookLMUrl,
   MeetingSession,
@@ -869,7 +870,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         const texts = Array.isArray(message.texts)
           ? message.texts.filter((item): item is string => typeof item === 'string').slice(0, 128)
           : [];
-        const mode = message.mode === 'han_viet' ? 'han_viet' : 'pinyin';
+        const mode = isActiveReadingMode(message.mode) ? message.mode : 'pinyin';
         const annotations = await annotateReadingTexts(texts, mode);
         sendResponse({ ok: true, annotations });
         break;

@@ -161,6 +161,7 @@ body {
 }
 
 .site-bar-reading {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -174,6 +175,7 @@ body {
 }
 
 .site-reading-group {
+  flex-wrap: wrap;
   display: inline-flex;
   background: var(--bg);
   border: 1px solid var(--border);

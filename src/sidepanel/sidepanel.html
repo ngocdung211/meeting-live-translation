@@ -66,6 +66,10 @@
           >
             Hán Việt
           </button>
+          <button type="button" class="site-mode-btn" data-reading-mode="both"
+            aria-pressed="false" data-i18n="readingBoth" disabled>Cả hai</button>
+          <button type="button" class="site-mode-btn" id="site-character-mode"
+            aria-pressed="false" data-i18n="readingCharacters" disabled>Từng chữ</button>
         </div>
       </div>
     </header>
@@ -347,6 +351,15 @@
           <label class="row-item clickable" for="chk-web-hover-lookup">
             <span class="row-label" data-i18n="lblWebHoverLookup">Tra từ khi giữ Alt/Option + di chuột</span>
             <input type="checkbox" id="chk-web-hover-lookup" checked />
+          </label>
+
+          <label class="row-item" for="sentence-shortcut">
+            <span class="row-label" data-i18n="lblSentenceShortcut">Dịch câu khi di chuột</span>
+            <select id="sentence-shortcut">
+              <option value="alt_shift">Alt/Option + Shift</option>
+              <option value="ctrl_shift">Ctrl + Shift</option>
+              <option value="off" data-i18n="lblSentenceOff">Tắt</option>
+            </select>
           </label>
 
           <label class="row-item clickable" for="chk-web-selection-lookup">

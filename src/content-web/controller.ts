@@ -363,6 +363,9 @@ export class WebLearningController {
   private lastSelectionSnapshot: PendingSelection | null = null;
   private readingMode: ReadingModeAnnotator | null = null;
 
+  private sentenceTimer?: number;
+  private popupHit: CaretHitResult | null = null;
+  private hoverSentence = '';
   private altKeyHeld = false;
   private lastPointer: { x: number; y: number } | null = null;
   private hoverTimer?: number;
@@ -411,6 +414,7 @@ export class WebLearningController {
       this.activate(nextSettings);
       return;
     }
+    this.cancelSentenceHover();
     void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
       this.win.clearTimeout(this.hoverTimer);
@@ -491,7 +495,16 @@ export class WebLearningController {
       switchBtn.type = 'button';
       switchBtn.className = 'mbt-lookup-to-translate';
       switchBtn.hidden = true;
+      switchBtn.addEventListener('mousedown', preserveSelection);
       switchBtn.addEventListener('click', () => {
+        if (this.popupHit) {
+          if (this.doc.getSelection()?.isCollapsed) this.translateSentence(this.popupHit);
+          else {
+            this.evaluateSelection();
+            this.onSelectionTriggerClick();
+          }
+          return;
+        }
         const snapshot = this.lastSelectionSnapshot;
         this.popup?.close(false);
         if (snapshot) {
@@ -549,10 +562,13 @@ export class WebLearningController {
     this.doc.addEventListener('selectionchange', this.onSelectionChange, { signal });
     this.win.addEventListener('keydown', this.onKeyDown, { signal });
     this.win.addEventListener('keyup', this.onKeyUp, { signal });
+    this.doc.addEventListener('mouseleave', this.cancelSentenceHover, { signal });
     this.win.addEventListener('blur', this.onWindowBlur, { signal });
     this.doc.addEventListener(
       'scroll',
       () => {
+        this.cancelSentenceHover();
+        this.lastPointer = null;
         if (this.selectionTrigger && !this.selectionTrigger.hidden && this.pendingSelection) {
           this.positionSelectionTrigger(getSelectionRect(this.pendingSelection.range));
         }
@@ -562,6 +578,7 @@ export class WebLearningController {
   }
 
   private deactivate(): void {
+    this.cancelSentenceHover();
     this.active = false;
     this.activeRequestId += 1;
     this.altKeyHeld = false;
@@ -599,6 +616,7 @@ export class WebLearningController {
 
   private resetLookupState(): void {
     this.win.clearTimeout(this.closeTimer);
+    this.popupHit = null;
     this.openedBy = null;
     this.activeHoverKey = '';
     this.activeSpanRange = null;
@@ -623,14 +641,70 @@ export class WebLearningController {
     return target === this.hostEl || this.hostEl.contains(target);
   }
 
+  private readonly cancelSentenceHover = (): void => {
+    this.win.clearTimeout(this.sentenceTimer);
+    this.hoverSentence = '';
+  };
+
+  private matchesSentenceShortcut(event: KeyboardEvent | MouseEvent): boolean {
+    const settings = this.getSettings();
+    if (!event.shiftKey || event.metaKey || settings.webHoverLookupEnabled === false) return false;
+    switch (settings.sentenceShortcut ?? 'alt_shift') {
+      case 'alt_shift': return event.altKey && !event.ctrlKey;
+      case 'ctrl_shift': return event.ctrlKey && !event.altKey;
+      default: return false;
+    }
+  }
+
+  private scheduleSentenceHover(x: number, y: number): void {
+    this.win.clearTimeout(this.hoverTimer);
+    if (this.popup?.isPinned() || this.translationCard?.isPinned()) return;
+    const hit = hitTestChineseAtPoint(this.doc, x, y);
+    if (!hit || !this.doc.getSelection()?.isCollapsed) {
+      this.cancelSentenceHover();
+      return;
+    }
+    if (hit.sentence === this.hoverSentence) return;
+    this.cancelSentenceHover();
+    this.hoverSentence = hit.sentence;
+    this.sentenceTimer = this.win.setTimeout(() => {
+      if (hit.textNode.isConnected && this.doc.getSelection()?.isCollapsed &&
+          !this.translationCard?.isPinned() && !this.popup?.isPinned()) {
+        this.translateSentence(hit);
+      }
+    }, 500);
+  }
+
+  private translateSentence(hit: CaretHitResult): void {
+    const range = hit.createSpanRange(hit.anchorOffset, hit.anchorOffset + 1);
+    if (!range) return;
+    this.openTranslationForSelection({
+      text: hit.sentence,
+      firstHanOffset: hit.sentence.search(HAN_CHAR_RE),
+      contextSentence: hit.sentence,
+      rect: hit.anchorRect,
+      range
+    });
+  }
+
   private readonly onMouseMove = (event: MouseEvent): void => {
     if (!this.active) return;
-    if (this.popup?.isHovering() || this.isEventInsideHost(event.target)) return;
+    if (this.popup?.isHovering() || this.isEventInsideHost(event.target)) {
+      this.lastPointer = null;
+      this.cancelSentenceHover();
+      return;
+    }
 
     this.lastPointer = { x: event.clientX, y: event.clientY };
     this.altKeyHeld = event.altKey;
+    if (this.matchesSentenceShortcut(event)) {
+      this.scheduleSentenceHover(event.clientX, event.clientY);
+      return;
+    }
+    this.cancelSentenceHover();
 
     if (
+      event.shiftKey ||
       !event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -703,7 +777,15 @@ export class WebLearningController {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!this.active) return;
-    if (event.key === 'Alt' && !event.repeat && !event.ctrlKey && !event.metaKey) {
+    if (event.repeat) return;
+    if (event.key === 'Shift' || event.key === 'Escape') this.win.clearTimeout(this.hoverTimer);
+    if (event.key === 'Escape' || !this.matchesSentenceShortcut(event)) {
+      this.cancelSentenceHover();
+    } else if (this.lastPointer && ['Alt', 'Control', 'Shift'].includes(event.key)) {
+      this.scheduleSentenceHover(this.lastPointer.x, this.lastPointer.y);
+      return;
+    }
+    if (event.key === 'Alt' && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       this.altKeyHeld = true;
       if (
         this.lastPointer &&
@@ -718,6 +800,7 @@ export class WebLearningController {
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
     if (!this.active) return;
+    if (!this.matchesSentenceShortcut(event)) this.cancelSentenceHover();
     if (event.key === 'Alt' || !event.altKey) {
       this.altKeyHeld = false;
       this.win.clearTimeout(this.hoverTimer);
@@ -731,6 +814,7 @@ export class WebLearningController {
   };
 
   private readonly onWindowBlur = (): void => {
+    this.cancelSentenceHover();
     this.altKeyHeld = false;
     this.win.clearTimeout(this.hoverTimer);
     if (this.openedBy === 'hover' && !this.popup?.isPinned()) {
@@ -746,6 +830,7 @@ export class WebLearningController {
 
   private readonly onSelectionChange = (): void => {
     if (!this.active) return;
+    if (!this.doc.getSelection()?.isCollapsed) this.cancelSentenceHover();
     this.scheduleSelectionEvaluation(this.selectionDelayMs);
   };
 
@@ -865,7 +950,11 @@ export class WebLearningController {
     this.openedBy = 'hover';
     this.activeSpanRange = null;
     this.lastAnchorRect = hit.anchorRect;
-    if (this.switchToTranslateBtn) this.switchToTranslateBtn.hidden = true;
+    this.popupHit = hit;
+    if (this.switchToTranslateBtn) {
+      this.switchToTranslateBtn.textContent = en ? 'Translate sentence' : 'Dịch câu';
+      this.switchToTranslateBtn.hidden = false;
+    }
     this.popup.openShell(hit.anchorRect, false);
     this.popup.setHeadword(hit.text[hit.anchorOffset] || '', '', hit.contextSentence);
     this.popup.showLoading(en);
@@ -902,6 +991,7 @@ export class WebLearningController {
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
 
+    this.popupHit = null;
     this.openedBy = 'selection';
     this.lastSelectionSnapshot = selection;
     this.activeHoverKey = '';

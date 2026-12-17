@@ -111,7 +111,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
     const old = live.readingAppearance;
     const ratio = live.pinyinFontSize / live.zhFontSize;
     // The opt-in HSK filter took precedence over the older caption rank slider.
-    if (old?.filterPinyin && old.hsk !== undefined) {
+    if ((old?.filterPinyin || old?.filterHanViet) && old.hsk !== undefined) {
       stored.hidePinyinThreshold = [0, 150, 300, 600, 1200, 2500, 5000][old.hsk] ?? live.hidePinyinThreshold;
     }
     stored.readingAppearance = normalizeReadingAppearance({
@@ -123,6 +123,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
       highlightColor: live.highLevelColor
     });
     stored.youtube = { enabled: live.showFloatingBox, pinyin: live.showPinyin,
+      hideNative: live.hideNativeCaptions,
       hanViet: old?.captionHanViet ?? false, ...stored.youtube };
   }
   const explicitMode = data[TRANSLATION_MODE_KEY] as TranslationEngineMode | undefined;

@@ -448,6 +448,18 @@ it('inherits live caption ratios once and shares edits without changing visibili
   expect(env.store.mbt_settings_v1).toMatchObject({ hidePinyinThreshold: 300 });
 });
 
+it('preserves a Hán Việt-only HSK limit and visible native CC on upgrade', async () => {
+  setupSettingsHarness({ initialSettings: {
+    hideNativeCaptions: false, hidePinyinThreshold: 150,
+    readingAppearance: { hsk: 4, filterHanViet: true, filterPinyin: false }
+  } });
+  const { getSettings } = await import('../src/shared/storage');
+  expect(await getSettings()).toMatchObject({
+    youtube: { hideNative: false },
+    readingAppearance: { rankLimit: 1200, filterHanViet: true }
+  });
+});
+
 it('exposes one pair of reading sliders and independent view switches', async () => {
   vi.useFakeTimers();
   const env = setupSettingsHarness();

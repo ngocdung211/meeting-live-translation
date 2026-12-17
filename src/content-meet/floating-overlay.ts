@@ -1,3 +1,4 @@
+import { normalizeForMatch } from '../shared/segmenter';
 import { CaptionReadings } from '../shared/learning-readings';
 import {
   AnalyzedToken,
@@ -1180,8 +1181,15 @@ export class FloatingSubtitleOverlay {
     return true;
   }
 
-  public syncVideoCue(active: boolean): boolean {
+  public syncVideoCue(cue: string): boolean {
     this.syncHostMount();
+    const latest = this.segments[this.segments.length - 1];
+    const source = normalizeForMatch(latest?.sourceText ?? '');
+    const current = normalizeForMatch(cue);
+    // Rolling captions can include the previous line or just the newest suffix.
+    const active = Boolean(source && current && latest.translatedText &&
+      (latest.status === 'done' || latest.status === 'draft') &&
+      (source.endsWith(current) || current.endsWith(source)));
     this.setInActiveRoom(active);
     return this.hostEl.isConnected && !this.boxEl.classList.contains('hidden') &&
       this.segments.length > 0;

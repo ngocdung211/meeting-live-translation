@@ -13,11 +13,16 @@ export async function knownReadings(prefs?: ReadingAppearance): Promise<Set<stri
 
 export function readingVisibility(text: string, known: Set<string>, prefs?: ReadingAppearance) {
   const key = toSimplifiedKey(text);
-  const difficulty = lookupWordDifficulty(key);
-  const familiar = known.has(key) || (prefs?.rankLimit === undefined
+  return visibilityForDifficulty(lookupWordDifficulty(key), known.has(key), prefs);
+}
+
+function visibilityForDifficulty(
+  difficulty: Pick<AnalyzedToken, 'level' | 'rank'>, known: boolean, prefs?: ReadingAppearance
+) {
+  const familiar = known || (prefs?.rankLimit === undefined
     ? difficulty.level <= (prefs?.hsk ?? 0) : difficulty.rank <= prefs.rankLimit);
   return {
-    difficult: !known.has(key) && (prefs?.highlightRank === undefined ? !familiar : difficulty.rank > prefs.highlightRank),
+    difficult: !known && (prefs?.highlightRank === undefined ? !familiar : difficulty.rank > prefs.highlightRank),
     pinyin: !(familiar && prefs?.filterPinyin),
     hanViet: !(familiar && prefs?.filterHanViet)
   };
@@ -54,10 +59,9 @@ export class CaptionReadings {
   append(parent: HTMLElement, token: AnalyzedToken, settings: CaptionSettings,
     legacyPinyin: boolean, prefix: 'seg' | 'mbt'): void {
     const prefs = settings.readingAppearance;
-    const familiar = this.known.has(token.simplified) || token.rank <= settings.hidePinyinThreshold;
-    const show = prefs?.rankLimit !== undefined
-      ? settings.showPinyin && !(prefs.filterPinyin && familiar)
-      : prefs?.filterPinyin ? settings.showPinyin && !familiar : legacyPinyin;
+    const visible = visibilityForDifficulty(token, this.known.has(token.simplified), prefs);
+    const show = prefs?.rankLimit !== undefined || prefs?.filterPinyin
+      ? settings.showPinyin && visible.pinyin : legacyPinyin;
     const base = prefix === 'seg' ? 14.5 : settings.zhFontSize;
     if (show && token.pinyin) {
       const py = parent.ownerDocument.createElement('span');
@@ -67,7 +71,7 @@ export class CaptionReadings {
       if (prefs?.pinyinColor) py.style.color = prefs.pinyinColor;
       parent.appendChild(py);
     }
-    if (!prefs?.captionHanViet || (prefs.filterHanViet && familiar)) return;
+    if (!prefs?.captionHanViet || !visible.hanViet) return;
     const hv = parent.ownerDocument.createElement('span');
     hv.className = prefix + '-hv';
     hv.style.order = '3';

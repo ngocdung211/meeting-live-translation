@@ -649,7 +649,6 @@ const geminiGroupEl = document.getElementById('gemini-config-group') as HTMLDivE
 const advancedAiGroupEl = document.getElementById('advanced-ai-group') as HTMLDivElement;
 const savedNotebookGroupEl = document.getElementById('saved-notebook-group') as HTMLDivElement;
 const chineseSettingsGroupEl = document.getElementById('chinese-settings-group') as HTMLDivElement;
-const rowShowPinyinEl = document.getElementById('row-show-pinyin') as HTMLLabelElement;
 const rowShowInlineGlossEl = document.getElementById('row-show-inline-gloss') as HTMLLabelElement | null;
 const previewBoxEl = document.getElementById('live-preview-box') as HTMLDivElement;
 const sidepanelGloss = new InlineGlossClient();
@@ -2591,7 +2590,6 @@ function setupSettingsActions(): void {
     const srcLang = (document.getElementById('sel-source-lang') as HTMLSelectElement).value;
     const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
     chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
-    rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
     rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
     const enableLvlColor = (document.getElementById('chk-enable-level-color') as HTMLInputElement)
@@ -2647,7 +2645,6 @@ function setupSettingsActions(): void {
       meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,
       hideNativeCaptions: (document.getElementById('chk-hide-native') as HTMLInputElement).checked,
       showFloatingBox: (document.getElementById('chk-show-floating') as HTMLInputElement).checked,
-      showPinyin: (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked,
       showSentenceTranslation,
       showInlineGloss,
       wordLookupMode,
@@ -2779,7 +2776,6 @@ function setupSettingsActions(): void {
     'sel-sentences-per-block',
     'rng-min-units',
     'rng-clause-gap',
-    'chk-show-pinyin',
     'chk-show-sentence-trans',
     'chk-show-inline-gloss',
     'sel-word-lookup',
@@ -3194,7 +3190,6 @@ function populateSettingsForm(s: ExtensionSettings): void {
 
   const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
   chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
-  rowShowPinyinEl.classList.toggle('hidden', !isChineseOrAuto);
   rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
   renderKeys(s);
@@ -3260,7 +3255,6 @@ function populateSettingsForm(s: ExtensionSettings): void {
   (document.getElementById('chk-show-speaker') as HTMLInputElement).checked =
     Boolean(s.showSpeakerInOverlay);
 
-  (document.getElementById('chk-show-pinyin') as HTMLInputElement).checked = s.showPinyin;
   const chkSentenceTrans = document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null;
   if (chkSentenceTrans) chkSentenceTrans.checked = s.showSentenceTranslation !== false;
   const chkInlineGloss = document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null;

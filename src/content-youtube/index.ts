@@ -43,9 +43,16 @@ const activeSegments = new Set<string>();
 
 function syncCue(): void {
   const container = findYouTubeCaptionContainer();
-  const active = Boolean(currentVideoCode && container && !isYouTubeAdPlaying() &&
-    getYouTubeCaptionState() === 'on' && extractYouTubeCaptionText(container));
-  const visible = overlay?.syncVideoCue(active);
+  const cue = currentVideoCode && container && !isYouTubeAdPlaying() &&
+    getYouTubeCaptionState() === 'on' ? extractYouTubeCaptionText(container) : '';
+  if (!cue && activeSegments.size) {
+    // Keep the transcript but invalidate late translations across silent gaps.
+    dispatchEmittedSegments(currentVideoCode, processor.flushAll(Date.now()));
+    captionStream.reset();
+    processor.reset();
+    clearCue();
+  }
+  const visible = overlay?.syncVideoCue(cue);
   applyYouTubeNativeCaptionVisibility(!!visible && currentSettings.youtube?.hideNative !== false);
 }
 
@@ -260,7 +267,7 @@ async function initYouTubeExtension(): Promise<void> {
         platform: 'youtube'
       });
     } else if (msg.type === 'RESET_OVERLAY_POSITION') {
-      overlay?.resetPosition();
+      // Only meeting overlays have draggable positions.
       sendResponse({ ok: true });
     }
   });

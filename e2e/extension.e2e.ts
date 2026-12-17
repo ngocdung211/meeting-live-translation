@@ -183,7 +183,11 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       const original = globalThis.fetch;
       Object.assign(globalThis, { restoreCaptionFetch: () => { globalThis.fetch = original; } });
       globalThis.fetch = (input, init) => String(input).includes('translate.googleapis.com')
-        ? Promise.resolve(Response.json([[['Hôm nay trời rất đẹp.']]])) : original(input, init);
+        ? (async () => {
+          const second = String(input).includes(encodeURIComponent('明天'));
+          if (second) await new Promise(resolve => setTimeout(resolve, 600));
+          return Response.json([[[second ? 'Ngày mai gặp lại.' : 'Hôm nay trời rất đẹp.']]]);
+        })() : original(input, init);
     });
     try {
       await page.goto(url);
@@ -201,6 +205,14 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');
       await page.keyboard.press('Alt+s');
       await expect(box).toBeVisible();
+      const cue = player.locator('.ytp-caption-segment');
+      await cue.evaluate(el => el.textContent = '');
+      await expect(box).toBeHidden();
+      await cue.evaluate(el => el.textContent = '明天再見。');
+      await expect(box.getByText('Hôm nay trời rất đẹp.')).toBeHidden();
+      await expect(box.locator('.mbt-vi').last()).toContainText('Ngày mai');
+      await expect(box.locator('.mbt-item:visible')).toHaveCount(1);
+      await expect(box.locator('.mbt-item:visible')).not.toContainText('Hôm nay');
       await player.locator('button.ytp-subtitles-button').evaluate(el => el.setAttribute('aria-pressed','false'));
       await expect(box).toBeHidden();
       await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');

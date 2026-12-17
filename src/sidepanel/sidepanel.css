@@ -160,14 +160,6 @@ body {
   cursor: not-allowed;
 }
 
-.site-bar-reading {
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .site-reading-label {
   font-size: 11px;
   color: var(--subtext);
@@ -223,7 +215,7 @@ body {
 }
 
 .top-tab {
-  flex: 1;
+  flex: 1 0 auto;
   appearance: none;
   background: transparent;
   border: none;
@@ -231,7 +223,7 @@ body {
   color: var(--muted);
   font-size: 11.5px;
   font-weight: 500;
-  padding: 8px 4px;
+  padding: 8px 3px;
   cursor: pointer;
   text-align: center;
   white-space: nowrap;
@@ -2069,14 +2061,6 @@ input.box-height-field {
 
 #tab-settings > details > :not(summary) { margin-top: 10px; }
 #tab-settings :focus-visible { scroll-margin-top: 56px; }
-#reading-appearance .setting-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 10px;
-}
-#reading-appearance input[type="number"] { width: 6em; }
 #appearance-preview {
   max-width: 100%;
   border-radius: 10px;
@@ -2089,7 +2073,7 @@ input.box-height-field {
 #appearance-preview span { display: block; }
 
 #reading-appearance {
-  padding: 12px;
+  padding: 10px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
@@ -2100,10 +2084,12 @@ input.box-height-field {
   gap: 6px;
   flex-wrap: wrap;
 }
+.reading-tabs { gap: 3px; font-size: 11px; }
 .reading-tabs button {
+  flex: 1 0 auto;
   border: 0;
   border-radius: 8px;
-  padding: 7px 6px;
+  padding: 7px 4px;
   background: var(--surface-hover);
   color: var(--subtext);
   font: inherit;
@@ -2115,8 +2101,8 @@ input.box-height-field {
   display: grid;
   justify-items: center;
   align-content: center;
-  min-height: 135px;
-  margin: 12px auto;
+  min-height: 96px;
+  margin: 4px auto;
   background: var(--primary-soft);
   color: var(--text);
 }
@@ -2132,9 +2118,18 @@ input.box-height-field {
   grid-template-columns: 65px minmax(0,1fr) 42px 30px;
   align-items: center;
   gap: 6px;
-  margin-block: 10px;
+  margin-block: 3px;
 }
 .reading-scale input { width: 100%; min-width: 0; accent-color: var(--primary); }
 .reading-scale output { text-align: right; font-variant-numeric: tabular-nums; }
 #youtube-options input[type=number] { width: 5em; }
 #youtube-options input[type=range] { width: 45%; }
+
+.site-bar-reading { display: block; }
+.site-bar-reading summary { cursor: pointer; color: var(--primary); }
+.site-bar-reading[open] summary { margin-bottom: 6px; }
+#tab-settings { display: grid; gap: 10px; padding: 10px 12px 22px; grid-template-columns: minmax(0, 1fr); }
+#tab-settings #quick-settings > summary { padding-block: 7px; }
+#quick-settings .row-item input[type="number"] { width: 5em; }
+#known-settings { flex: none; }
+#known-settings-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

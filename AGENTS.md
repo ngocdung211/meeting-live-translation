@@ -11,3 +11,10 @@ Uses the five default triage labels (`needs-triage`, `needs-info`, `ready-for-ag
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Project navigation
+
+- For runtime flows and module ownership, see [architecture](docs/architecture.md).
+- For shared styles and per-view switches, see [ADR 0005](docs/adr/0005-shared-reading-preferences.md).
+- For caption capture, start at [Meet](src/content-meet/index.ts) or [YouTube](src/content-youtube/index.ts). Both use the [floating overlay](src/content-meet/floating-overlay.ts).
+- For release verification, use the [release checklist](docs/release-checklist.md).

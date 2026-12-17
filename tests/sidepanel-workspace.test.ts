@@ -123,7 +123,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
+describe('Side Panel Current Site Bar & Workspace', () => {
   it('displays active tab hostname and toggles Reading Mode and Site Blacklist controls', async () => {
     vi.useFakeTimers();
     const env = setupSidePanelEnvironment();
@@ -193,7 +193,7 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     expect(offBtn.disabled).toBe(true);
   });
 
-  it('switches four top-level tabs cleanly with keyboard navigation, Vietnamese/English copy, and dark mode CSS', async () => {
+  it('switches five top-level tabs cleanly with keyboard navigation, Vietnamese/English copy, and dark mode CSS', async () => {
     vi.useFakeTimers();
     setupSidePanelEnvironment();
     document.body.innerHTML = loadSidePanelHtml();
@@ -205,7 +205,8 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
       'live',
       'dictionary',
       'translate',
-      'vocabulary'
+      'vocabulary',
+      'settings'
     ]);
     expect(topTabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.getElementById('top-panel-live')?.hidden).toBe(false);
@@ -220,12 +221,12 @@ describe('Side Panel Current Site Bar & Four-Tab Workspace', () => {
     expect(document.getElementById('top-panel-dictionary')?.hidden).toBe(false);
     expect(document.getElementById('top-panel-live')?.hidden).toBe(true);
 
-    // End jumps to Vocabulary, Home jumps back to Live Captions
+    // End jumps to Settings, Home jumps back to Live Captions
     topTabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
-    expect(topTabs[3].getAttribute('aria-selected')).toBe('true');
-    expect(document.getElementById('top-panel-vocabulary')?.hidden).toBe(false);
+    expect(topTabs[4].getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('top-panel-settings')?.hidden).toBe(false);
 
-    topTabs[3].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    topTabs[4].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     expect(topTabs[0].getAttribute('aria-selected')).toBe('true');
     expect(document.getElementById('top-panel-live')?.hidden).toBe(false);
 

@@ -243,7 +243,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     await import('../src/sidepanel/index');
     await vi.advanceTimersByTimeAsync(0);
 
-    document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')?.click();
+    document.querySelector<HTMLButtonElement>('#top-tab-settings')?.click();
     await vi.advanceTimersByTimeAsync(0);
 
     // Gemini key & model controls are accessible in Settings even when live caption mode is google_free
@@ -466,7 +466,7 @@ it('exposes one pair of reading sliders and independent view switches', async ()
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
-  expect(document.querySelectorAll('#tab-settings > details[open]')).toHaveLength(0);
+  expect(document.querySelectorAll('#tab-settings > details[open]')).toHaveLength(1);
   expect(document.querySelectorAll('[data-reading-pref$="Size"]')).toHaveLength(2);
   const size = document.querySelector<HTMLInputElement>('[data-reading-pref="hanVietSize"]')!;
   size.value = '85';
@@ -578,4 +578,27 @@ it('resets card dimensions without resetting reading filters, credentials or pri
   document.getElementById('reset-card')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({ ...protectedSettings, cardWidth: 390 });
+});
+
+const upgradeCases = [
+  { name: 'missing fields', stored: {}, rank: 150, py: true, hv: false },
+  { name: 'defaults', stored: DEFAULT_SETTINGS, rank: 150, py: true, hv: false },
+  ...[false, true].flatMap(py => [false, true].map(hv => ({
+    name: `Pinyin ${py}, Hán Việt ${hv}`,
+    stored: { showPinyin: py, hidePinyinThreshold: 0, zhFontSize: 24, pinyinFontSize: 12,
+      readingAppearance: { captionHanViet: hv, filterPinyin: py, filterHanViet: hv, hsk: 3 } },
+    rank: py || hv ? 600 : 0, py, hv
+  })))
+];
+
+it.each(upgradeCases)('upgrades $name once across restarts', async ({stored, rank, py, hv}) => {
+  const { store } = setupSettingsHarness();
+  store.mbt_settings_v1 = structuredClone(stored);
+  const storage = await import('../src/shared/storage');
+  const first = await storage.getSettings();
+  expect(first).toMatchObject({ youtube: { pinyin: py, hanViet: hv }, readingAppearance: { rankLimit: rank } });
+  await storage.saveSettings({ readingAppearance: { ...first.readingAppearance, pinyinSize: 83 } });
+  vi.resetModules();
+  const restarted = await import('../src/shared/storage');
+  expect((await restarted.getSettings()).readingAppearance).toMatchObject({ pinyinSize: 83, rankLimit: rank });
 });

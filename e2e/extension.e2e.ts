@@ -174,7 +174,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await page.route(url, route => route.fulfill({
       contentType: 'text/html',
       body: `<main id="movie_player" class="html5-video-player" style="position:relative;width:640px;height:360px;margin:48px;background:#345">
-        <button class="ytp-subtitles-button" aria-pressed="true">CC</button>
+        <video hidden></video><button class="ytp-subtitles-button" aria-pressed="true">CC</button>
         <div class="ytp-caption-window-container"><span class="ytp-caption-segment">今天的天氣非常好。</span></div>
       </main>`
     }));
@@ -184,7 +184,14 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       Object.assign(globalThis, { restoreCaptionFetch: () => { globalThis.fetch = original; } });
       globalThis.fetch = (input, init) => String(input).includes('translate.googleapis.com')
         ? (async () => {
-          const second = String(input).includes(encodeURIComponent('明天'));
+          const request = decodeURIComponent(String(input));
+          if (request.includes('等待')) {
+            // Hold the old response until the replacement is already visible.
+            await new Promise<void>(resolve => Object.assign(globalThis, { releaseOldCue: resolve }));
+            return Response.json([[['Bản dịch cũ']]]);
+          }
+          if (request.includes('新的')) return Response.json([[['Câu mới']]]);
+          const second = request.includes('明天');
           if (second) await new Promise(resolve => setTimeout(resolve, 600));
           return Response.json([[[second ? 'Ngày mai gặp lại.' : 'Hôm nay trời rất đẹp.']]]);
         })() : original(input, init);
@@ -213,9 +220,52 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(box.locator('.mbt-vi').last()).toContainText('Ngày mai');
       await expect(box.locator('.mbt-item:visible')).toHaveCount(1);
       await expect(box.locator('.mbt-item:visible')).not.toContainText('Hôm nay');
-      await player.locator('button.ytp-subtitles-button').evaluate(el => el.setAttribute('aria-pressed','false'));
+      // Exercise player resizing, the browser fullscreen API and CC restoration.
+      await player.evaluate(el => { el.style.width = '95vw'; el.style.height = '70vh'; });
+      await expect.poll(gap).toBeLessThan(40);
+      await player.evaluate(el => el.requestFullscreen());
+      await expect(box).toBeVisible();
+      await expect.poll(gap).toBeLessThan(60);
+      await page.evaluate(() => document.exitFullscreen());
+      await player.evaluate(el => el.classList.add('ad-showing'));
       await expect(box).toBeHidden();
       await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');
+      await player.evaluate(el => el.classList.remove('ad-showing'));
+      await expect(box).toBeVisible();
+      for (const action of ['seek', 'navigate']) {
+        await cue.evaluate(el => el.textContent = '');
+        await expect(box).toBeHidden();
+        await cue.evaluate((el, text) => el.textContent = text,
+          action === 'seek' ? '等待第一次翻譯。' : '等待第二次翻譯。');
+        await expect.poll(() => worker.evaluate(() => 'releaseOldCue' in globalThis)).toBe(true);
+        await cue.evaluate((el, action) => {
+          el.textContent = action === 'seek' ? '新的開始。' : '新的影片。';
+          if (action === 'seek') document.querySelector('video')!.dispatchEvent(new Event('seeked'));
+          else {
+            history.pushState({}, '', '/watch?v=NextTest123');
+            window.dispatchEvent(new Event('yt-navigate-finish'));
+          }
+        }, action);
+        const visible = box.locator('.mbt-item:visible');
+        await expect(visible).toContainText('Câu mới');
+        await worker.evaluate(() => {
+          const scope = globalThis as typeof globalThis & { releaseOldCue?: () => void };
+          scope.releaseOldCue!();
+          delete scope.releaseOldCue;
+        });
+        await expect(visible).toContainText('Câu mới');
+        await expect(box).not.toContainText('Bản dịch cũ');
+      }
+      const cc = player.locator('button.ytp-subtitles-button');
+      for (const state of ['false', 'true', 'false']) {
+        await cc.evaluate((el, value) => el.setAttribute('aria-pressed', value), state);
+        await expect(box).toBeVisible({ visible: state === 'true' });
+      }
+      await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');
+      // Other panel tests must not request inline glosses for this synthetic transcript.
+      await page.goto(`chrome-extension://${extensionId}/manifest.json`);
+      const cleared = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'CLEAR_SESSION' }));
+      expect(cleared.session.segments).toEqual([]);
     } finally {
       await page.close();
       await worker.evaluate(() => (globalThis as typeof globalThis & {restoreCaptionFetch(): void}).restoreCaptionFetch());
@@ -330,8 +380,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   test('card appearance persists and respects narrow screens and keyboard focus', async () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
-    await panel.locator('.tab[data-tab="settings"]').click();
-    await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(0);
+    await panel.locator('#top-tab-settings').click();
+    await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(1);
     await panel.locator('summary[data-i18n="appearanceGroup"]').click();
     for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56, cardChineseSize: 36, cardVietnameseSize: 28})) {
       await panel.locator('#' + id).fill(String(size), {timeout: 3000});
@@ -387,7 +437,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await page.close();
   });
 
-  test('verifies Alt+Hover caret hit-testing, selection trigger, Reading Mode toggle/restore, Side Panel 4-tab navigation, and zero remote traffic', async () => {
+  test('verifies Alt+Hover caret hit-testing, selection trigger, Reading Mode toggle/restore, Side Panel 5-tab navigation, and zero remote traffic', async () => {
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
 
@@ -488,7 +538,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     });
 
     const topTabs = sidePanelPage.locator('.top-tab');
-    await expect(topTabs).toHaveCount(4);
+    await expect(topTabs).toHaveCount(5);
     await expect(sidePanelPage.locator('#top-tab-live')).toHaveAttribute('aria-selected', 'true');
     await expect(sidePanelPage.locator('#top-panel-live')).toBeVisible();
 
@@ -515,7 +565,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(sidePanelPage.locator('#top-tab-live')).toHaveAttribute('aria-selected', 'true');
 
     // Verify Settings UI exposes Ticket #10 controls
-    await sidePanelPage.locator('.tab[data-tab="settings"]').click();
+    await sidePanelPage.locator('#top-tab-settings').click();
     await sidePanelPage.locator('summary[data-i18n="learningGroup"]').click();
     await expect(sidePanelPage.locator('#chk-web-learning-enabled')).toBeVisible();
     await expect(sidePanelPage.locator('#chk-web-hover-lookup')).toBeVisible();
@@ -590,11 +640,57 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     expect(remoteRequests).toEqual([]);
   });
 
+  test('keeps common controls accessible across panel widths, locales and themes', async () => {
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await panel.locator('#top-tab-settings').click();
+    const quick = panel.locator('#quick-settings');
+    await expect(quick.locator('#view-py')).toBeVisible();
+    await expect(quick.locator('#view-hv')).toBeVisible();
+    await expect(quick.locator('#sel-hide-pinyin-preset')).toBeVisible();
+    await expect(panel.locator('#inp-api-key')).toBeHidden();
+    await expect(panel.locator('#sel-live-model')).toBeHidden();
+    await expect(panel.locator('#site-reading-mode-group')).toBeHidden();
+    await expect(panel.locator('#top-panel-vocabulary #known-settings')).toHaveCount(1);
+    for (const locale of ['vi', 'en']) {
+      await expect(panel.locator('#settings-search')).toHaveAccessibleName(
+        locale === 'vi' ? 'Tìm cài đặt' : 'Search settings');
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await panel.emulateMedia({ colorScheme });
+        for (const width of [320, 400, 480]) {
+          await panel.setViewportSize({ width, height: 740 });
+          const overflow = await panel.evaluate(() => {
+            const elements = document.querySelectorAll('.top-tabs, .top-tab, #top-panel-settings, #quick-settings, .reading-scale');
+            return [...elements].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className);
+          });
+          expect(overflow, `${locale} ${colorScheme} ${width}`).toEqual([]);
+          for (const id of ['view-py', 'view-hv', 'pinyin-size', 'hanViet-size', 'sel-hide-pinyin-preset']) {
+            await panel.locator('#' + id).click({ trial: true, timeout: 2000 });
+          }
+          const preview = panel.locator('#appearance-preview');
+          for (const id of ['view-py', 'view-hv']) {
+            if (!await panel.locator('#' + id).isChecked()) await panel.locator('#' + id).check();
+          }
+          await expect.poll(() => preview.evaluate(el => {
+            const [py, zh, hv] = [...el.children].map(child => child.getBoundingClientRect());
+            return py.height > 0 && hv.height > 0 && py.bottom <= zh.top && zh.bottom <= hv.top;
+          })).toBe(true);
+        }
+      }
+      await panel.locator('#btn-ui-lang').click();
+    }
+    await expect(panel.locator('#settings-search')).toHaveAccessibleName('Tìm cài đặt');
+    await panel.locator('#ai-settings summary').click();
+    await expect(panel.locator('#inp-api-key')).toBeVisible();
+    await expect(panel.locator('#sel-live-model')).toBeVisible();
+    await panel.close();
+  });
+
   test('settings search, keyboard, preview, scoped reset and study data', async () => {
     const panel = await context.newPage();
     panel.setDefaultTimeout(3500);
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
-    await panel.locator('.tab[data-tab="settings"]').click();
+    await panel.locator('#top-tab-settings').click();
     const search = panel.locator('#settings-search');
     await expect(search).toHaveAccessibleName('Tìm cài đặt');
     await search.fill('giao dien');
@@ -611,10 +707,12 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.locator('#btn-ui-lang').click();
     await expect(search).toHaveAccessibleName('Search settings');
     await panel.evaluate(() => chrome.runtime.sendMessage({type:'KNOWN_WORD_SET', word:'中国', known:true}));
-    await search.fill('Known Words');
+    await panel.locator('#top-tab-vocabulary').click();
+    await panel.locator('#known-settings summary').click();
     await expect(panel.locator('#known-settings-list')).toContainText('中国');
     await panel.locator('#known-settings-list button').filter({hasText:'中国'}).click();
     await expect(panel.locator('#known-settings-list')).not.toContainText('中国');
+    await panel.locator('#top-tab-settings').click();
     await search.fill('privacy');
     await panel.locator('#manage-history').click();
     await expect(panel.locator('#history-enabled')).toBeVisible();

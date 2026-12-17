@@ -218,7 +218,7 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(document.querySelector('[data-lookup-word]')).toBe(token);
     expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(false);
 
-    document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')!.click();
+    document.querySelector<HTMLButtonElement>('#top-tab-settings')!.click();
     expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(true);
     document.querySelector<HTMLButtonElement>('.tab[data-tab="transcript"]')!.click();
 

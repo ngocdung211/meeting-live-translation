@@ -117,7 +117,7 @@ let pendingVocabImport: {
   filename: string;
   preview: VocabularyImportPreview;
 } | null = null;
-type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary';
+type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary' | 'settings';
 let activeTopTab: TopTabId = 'live';
 
 interface ReadingBlock {
@@ -164,9 +164,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     readingHanViet: 'Hán Việt',
     readingBoth: 'Cả hai',
     readingCharacters: 'Từng chữ',
-    topTabLive: 'Phụ đề trực tiếp',
+    topTabLive: 'Phụ đề',
     topTabDictionary: 'Từ điển',
-    topTabTranslate: 'Dịch trang',
+    topTabTranslate: 'Dịch',
     topTabVocabulary: 'Từ vựng',
     lblDictSearch: 'Tra từ điển tiếng Trung',
     dictSearchPlaceholder: 'Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)...',
@@ -185,7 +185,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
     lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
-    generalGroup: 'Chung & quyền riêng tư',
+    quickGroup: 'Cài đặt chung',
+    aiGroup: 'Khóa API & mô hình AI',
+    generalGroup: 'Giọng đọc, phím tắt & quyền riêng tư',
     viewWeb: 'Web',
     viewPanel: 'Bảng dịch',
     viewMeet: 'Họp',
@@ -196,13 +198,13 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     ytBottom: 'Vị trí từ đáy',
     ytOpacity: 'Độ đậm nền',
     ytLines: 'Số cụm phụ đề',
-    viewOnly: 'Chỉ bật hoặc tắt cho nơi đang xem',
+    viewOnly: 'Bật/tắt riêng cho từng mục',
     viewDisabled: 'Chọn trang web hỗ trợ để tùy chỉnh',
 
     translationGroup: 'Dịch thuật',
-    appearanceGroup: 'Giao diện',
+    appearanceGroup: 'Giao diện thẻ dịch',
     learningGroup: 'Đọc & học',
-    liveGroup: 'Phụ đề trực tiếp',
+    liveGroup: 'Khung phụ đề YouTube & Meet',
     keyboardGroup: 'Phím tắt',
     privacyGroup: 'Quyền riêng tư & dữ liệu',
     settingsSearch: 'Tìm cài đặt',
@@ -285,7 +287,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     posAbove: 'Trên chữ',
     posBelow: 'Dưới chữ',
     lblWordGap: 'Khoảng cách cụm từ',
-    lblHideFamiliar: 'Ẩn Pinyin từ quen',
+    lblHideFamiliar: 'Ẩn đến cấp',
     lblHideLookupFamiliar: 'Ẩn nghĩa ngắn từ quen',
     lblHighlightHigh: 'Đổi màu từ khó',
     secStyle: 'MÀU SẮC & KÍCH THƯỚC',
@@ -403,7 +405,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     readingHanViet: 'Hán Việt',
     readingBoth: 'Both',
     readingCharacters: 'By character',
-    topTabLive: 'Live Captions',
+    topTabLive: 'Captions',
     topTabDictionary: 'Dictionary',
     topTabTranslate: 'Translate',
     topTabVocabulary: 'Vocabulary',
@@ -424,10 +426,12 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
     lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
-    generalGroup: 'General & privacy',
+    quickGroup: 'General settings',
+    aiGroup: 'API keys & AI models',
+    generalGroup: 'Speech, shortcuts & privacy',
     viewWeb: 'Web',
     viewPanel: 'Panel',
-    viewMeet: 'Meetings',
+    viewMeet: 'Meet',
     sharedStyles: 'Shared across all views',
     ytEnabled: 'Enable subtitles',
     ytNative: 'Hide original CC while active',
@@ -439,9 +443,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     viewDisabled: 'Choose an available website first',
 
     translationGroup: 'Translation',
-    appearanceGroup: 'Appearance',
+    appearanceGroup: 'Translation card appearance',
     learningGroup: 'Reading & Learning',
-    liveGroup: 'Live Captions',
+    liveGroup: 'YouTube & Meet overlays',
     keyboardGroup: 'Keyboard Shortcuts',
     privacyGroup: 'Privacy & Data',
     settingsSearch: 'Search settings',
@@ -524,7 +528,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     posAbove: 'Above',
     posBelow: 'Below',
     lblWordGap: 'Word spacing',
-    lblHideFamiliar: 'Hide familiar Pinyin',
+    lblHideFamiliar: 'Hide through level',
     lblHideLookupFamiliar: 'Hide short meaning for familiar words',
     lblHighlightHigh: 'Highlight hard words',
     secStyle: 'COLORS & SIZES',
@@ -569,7 +573,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnRetry: 'Retry',
     btnExplain: 'Explain',
     secPageTranslation: 'PAGE TRANSLATION & CACHE',
-    cardReadings: 'Translation Card',
+    cardReadings: 'Card',
     translateReadings: 'Side Panel Translate',
     captionReadings: 'Live Captions',
     hidepinyin: 'Hide familiar Pinyin',
@@ -978,6 +982,7 @@ function setupCurrentSiteBar(): void {
 
 function switchTopTab(target: TopTabId, closeCaptionLookup?: () => void): void {
   activeTopTab = target;
+  if (target === 'settings') refreshTranslationCacheStats().catch(() => {});
   if (target !== 'live') closeCaptionLookup?.();
   if (target === 'vocabulary') {
     refreshVocabularyList().catch(() => {});
@@ -1388,8 +1393,13 @@ async function initSidePanel(): Promise<void> {
     copyText: safeCopyText,
     onActivateTranslateTab: () => switchTopTab('translate', closeLookup),
     onOpenSettings: () => {
-      switchTopTab('live', closeLookup);
-      document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')?.click();
+      switchTopTab('settings', closeLookup);
+      const search = document.querySelector<HTMLInputElement>('#settings-search')!;
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+      const mode = document.getElementById('sel-page-translation-mode')!;
+      mode.closest('details')!.open = true;
+      mode.focus();
     }
   });
   setupVocabularyTab(closeLookup);
@@ -1621,7 +1631,7 @@ function applyUiLocale(locale: UiLocale): void {
   }
 
   const cacheStatusEl = document.getElementById('translation-cache-status');
-  if (cacheStatusEl && document.getElementById('tab-settings')?.classList.contains('active')) {
+  if (cacheStatusEl && document.getElementById('top-panel-settings')?.classList.contains('active')) {
     refreshTranslationCacheStats().catch(() => {});
   }
   updateLiveStatusBar();
@@ -1743,8 +1753,6 @@ function setupTabs(closeCaptionLookup: () => void): void {
     panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
     if (target === 'export') {
       updateExportButtonsState();
-    } else if (target === 'settings') {
-      refreshTranslationCacheStats().catch(() => {});
     }
   };
 
@@ -1977,7 +1985,7 @@ function setupTranscriptActions(): void {
     }
     const groqKey = (settings?.groqApiKey || '').trim();
     if (!groqKey) {
-      const settingsTab = document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]');
+      const settingsTab = document.querySelector<HTMLButtonElement>('#top-tab-settings');
       settingsTab?.click();
       const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
       const groqRes = document.getElementById('groq-key-test-result');
@@ -3840,8 +3848,8 @@ function setupSettingsSearch(): void {
   const previous = new Map<HTMLDetailsElement, boolean>();
   for (const group of groups) {
     group.addEventListener('toggle', () => {
-      if (!group.open || search.value.trim()) return;
-      for (const other of groups) if (other !== group) other.open = false;
+      if (!group.open || group.id === 'quick-settings' || search.value.trim()) return;
+      for (const other of groups) if (other !== group && other.id !== 'quick-settings') other.open = false;
     });
   }
   const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\p{M}]/gu, '').replaceAll('đ', 'd');
@@ -3888,10 +3896,10 @@ function setupPreferenceActions(): void {
     saveSettings({ readingAppearance, pinyinColor: undefined, highLevelColor: DEFAULT_SETTINGS.highLevelColor }).catch(console.warn);
   };
   setupReadingViews();
-  document.getElementById('reading-appearance')!.closest('details')!.oninput = event => {
+  document.getElementById('tab-settings')!.oninput = event => {
     previewAppearance();
     const input = event.target;
-    if (input instanceof HTMLInputElement && input.type === 'color') {
+    if (input instanceof HTMLInputElement && input.type === 'color' && input.dataset.readingPref) {
       const preview = document.querySelectorAll<HTMLElement>('#appearance-preview span');
       preview[input.id === 'inp-pinyin-color' ? 0 : 1].style.color = input.value;
     }

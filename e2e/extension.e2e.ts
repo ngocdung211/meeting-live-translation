@@ -159,9 +159,56 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       }));
       await page.goto(url);
       await expect(page.locator('#mbt-overlay-host')).toBeAttached();
+      if (url.includes('youtube')) {
+        await expect(page.locator('#movie_player > #mbt-overlay-host')).toBeAttached({ timeout: 2000 });
+        await expect(page.locator('.mbt-top-strip')).toBeHidden();
+      }
       await page.close();
     });
   }
+
+  test('places bilingual cues inside the player and gives YouTube controls and CC priority', async () => {
+    const page = await context.newPage();
+    const worker = context.serviceWorkers()[0];
+    const url = 'https://www.youtube.com/watch?v=VideoTest123';
+    await page.route(url, route => route.fulfill({
+      contentType: 'text/html',
+      body: `<main id="movie_player" class="html5-video-player" style="position:relative;width:640px;height:360px;margin:48px;background:#345">
+        <button class="ytp-subtitles-button" aria-pressed="true">CC</button>
+        <div class="ytp-caption-window-container"><span class="ytp-caption-segment">今天的天氣非常好。</span></div>
+      </main>`
+    }));
+    // Keep the caption pipeline deterministic without contacting translation providers.
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      Object.assign(globalThis, { restoreCaptionFetch: () => { globalThis.fetch = original; } });
+      globalThis.fetch = (input, init) => String(input).includes('translate.googleapis.com')
+        ? Promise.resolve(Response.json([[['Hôm nay trời rất đẹp.']]])) : original(input, init);
+    });
+    try {
+      await page.goto(url);
+      const player = page.locator('#movie_player');
+      const box = player.locator('.mbt-box');
+      await expect(box.locator('.mbt-vi').last()).toContainText('Hôm nay', {timeout: 10000});
+      await expect(page.locator('html')).toHaveAttribute('data-mbt-hide-yt-captions', '1');
+      const gap = async () => (await player.evaluate(el => el.getBoundingClientRect().bottom)) -
+        (await box.evaluate(el => el.getBoundingClientRect().bottom));
+      expect(await gap()).toBeGreaterThanOrEqual(60);
+      await player.evaluate(el => el.classList.add('ytp-autohide'));
+      await expect.poll(gap).toBeLessThan(30);
+      await page.keyboard.press('Alt+s');
+      await expect(box).toBeHidden();
+      await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');
+      await page.keyboard.press('Alt+s');
+      await expect(box).toBeVisible();
+      await player.locator('button.ytp-subtitles-button').evaluate(el => el.setAttribute('aria-pressed','false'));
+      await expect(box).toBeHidden();
+      await expect(page.locator('html')).not.toHaveAttribute('data-mbt-hide-yt-captions', '1');
+    } finally {
+      await page.close();
+      await worker.evaluate(() => (globalThis as typeof globalThis & {restoreCaptionFetch(): void}).restoreCaptionFetch());
+    }
+  });
 
   for (const scope of ['global', 'site']) {
     test(`Local Only (${scope}) blocks online providers with consent and keeps pinned cards open`, async () => {
@@ -272,6 +319,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('.tab[data-tab="settings"]').click();
+    await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(0);
+    await panel.locator('summary[data-i18n="appearanceGroup"]').click();
     for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56, cardChineseSize: 36, cardVietnameseSize: 28})) {
       await panel.locator('#' + id).fill(String(size), {timeout: 3000});
       await panel.locator('#' + id).press('Tab');
@@ -455,16 +504,19 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
 
     // Verify Settings UI exposes Ticket #10 controls
     await sidePanelPage.locator('.tab[data-tab="settings"]').click();
+    await sidePanelPage.locator('summary[data-i18n="learningGroup"]').click();
     await expect(sidePanelPage.locator('#chk-web-learning-enabled')).toBeVisible();
     await expect(sidePanelPage.locator('#chk-web-hover-lookup')).toBeVisible();
     await expect(sidePanelPage.locator('#chk-web-selection-lookup')).toBeVisible();
+    await sidePanelPage.locator('summary[data-i18n="generalGroup"]').click();
     await expect(sidePanelPage.locator('#sel-speech-lang')).toBeVisible();
     await expect(sidePanelPage.locator('#sel-speech-voice')).toBeVisible();
     await expect(sidePanelPage.locator('#rng-speech-rate')).toBeVisible();
-    await expect(sidePanelPage.locator('#sel-page-translation-mode')).toBeVisible();
     await expect(sidePanelPage.locator('#gemini-vault-notice')).toBeVisible();
     await expect(sidePanelPage.locator('#site-blacklist-group')).toBeVisible();
 
+    await sidePanelPage.locator('summary[data-i18n="translationGroup"]').click();
+    await expect(sidePanelPage.locator('#sel-page-translation-mode')).toBeVisible();
     // 5. Reading Mode (Pinyin / Hán Việt / Off) toggle & exact DOM restoration preserving links & event handlers
     const originalHtml = await page.locator('#reading-container').innerHTML();
     await page.locator('#handler-btn').click();

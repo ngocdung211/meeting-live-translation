@@ -244,42 +244,7 @@
     <main id="tab-settings" class="tab-panel">
       <input type="search" id="settings-search" />
       <p hidden role="status" id="settings-empty" data-i18n="settingsEmpty"></p>
-      <details open>
-        <summary data-i18n="generalGroup"></summary>
-      <!-- Group 1d: Chinese Speech Settings -->
-      <div id="speech-settings-group" class="group">
-        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
-        <section class="card">
-          <div class="row-item">
-            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
-            <select id="sel-speech-lang" class="row-select">
-              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
-              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
-            </select>
-          </div>
-
-          <div class="row-item">
-            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
-            <select id="sel-speech-voice" class="row-select">
-              <option value="">Tự động theo hệ thống</option>
-            </select>
-          </div>
-
-          <div class="slider-block">
-            <div class="row-item no-border">
-              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
-              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
-            </div>
-            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
-          </div>
-
-          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
-            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
-          </p>
-        </section>
-      </div>
-      </details>
-      <details open>
+      <details>
         <summary data-i18n="translationGroup"></summary>
       <!-- Group 1: Languages & Engine -->
       <div class="group">
@@ -333,7 +298,47 @@
         </section>
       </div>
 
-      <!-- Group 1a: Page Translation Cache & Local Key Disclosure -->
+      <!-- Advanced AI Models -->
+          <div id="advanced-ai-group" class="group">
+            <div class="group-title" data-i18n="secAiModels">MODEL AI & NGỮ CẢNH</div>
+            <section class="card">
+              <div class="row-item">
+                <label class="row-label" for="sel-live-model" data-i18n="lblLiveModel">
+                  Model dịch chính
+                </label>
+                <select id="sel-live-model" class="row-select">
+                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                </select>
+              </div>
+
+              <div class="row-item">
+                <label class="row-label" for="sel-fallback-model" data-i18n="lblFallbackModel">
+                  Model dự phòng
+                </label>
+                <select id="sel-fallback-model" class="row-select">
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                  <option value="none">Chỉ Google Translate</option>
+                </select>
+              </div>
+
+              <div class="sub-box">
+                <label class="sr-only" for="inp-meeting-context" data-i18n="lblMeetingContext">
+                  Chủ đề họp / thuật ngữ
+                </label>
+                <input
+                  id="inp-meeting-context"
+                  type="text"
+                  placeholder="Chủ đề họp / từ chuyên ngành (tuỳ chọn)"
+                />
+                <div class="model-hint" data-i18n="modelQuotaHint">
+                  Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.
+                </div>
+              </div>
+            </section>
+          </div>
+
       <div id="page-translation-settings-group" class="group">
         <div class="group-title" data-i18n="secPageTranslation">DỊCH TRANG & BỘ NHỚ ĐỆM</div>
         <section class="card">
@@ -351,8 +356,41 @@
         </section>
       </div>
       </details>
-      <details open>
+      <details>
         <summary data-i18n="appearanceGroup"></summary>
+      <section class="group" id="reading-appearance">
+        <div class="reading-tabs"><button type="button" data-view="web" data-i18n="viewWeb">viewWeb</button><button type="button" data-view="card" data-i18n="cardReadings">cardReadings</button><button type="button" data-view="panel" data-i18n="viewPanel">viewPanel</button><button type="button" data-view="youtube" aria-label="YouTube">YouTube</button><button type="button" data-view="meet" data-i18n="viewMeet">viewMeet</button></div>
+        <div id="appearance-preview" lang="zh">
+          <span>xué xí</span>
+          <strong>學習</strong>
+          <span lang="vi">học tập</span>
+          <span lang="vi">Việc học</span>
+        </div>
+
+        <div class="reading-switches">
+          <label><input type="checkbox" id="view-py"> Pinyin</label>
+          <label><input type="checkbox" id="view-hv"> Hán Việt</label>
+        </div>
+        <p class="model-hint" id="view-note" aria-live="polite"></p>
+        <h4 data-i18n="sharedStyles"></h4>
+        <div class="reading-scale">
+          <label for="pinyin-size">Pinyin</label>
+          <input type="range" min="10" max="300" id="pinyin-size" data-reading-pref="pinyinSize">
+          <output for="pinyin-size"></output>
+          <input type="color" aria-label="Pinyin" id="inp-pinyin-color" data-reading-pref="pinyinColor">
+        </div>
+        <div class="reading-scale">
+          <label for="hanViet-size">Hán Việt</label>
+          <input type="range" min="10" max="300" id="hanViet-size" data-reading-pref="hanVietSize">
+          <output for="hanViet-size"></output>
+          <input type="color" aria-label="Hán Việt" id="inp-hanViet-color" data-reading-pref="hanVietColor">
+        </div>
+        <label class="setting-row"><span data-i18n="readingOpacity"></span>
+          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100">
+        </label>
+        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
+      </section>
+        <h4 data-i18n="cardReadings"></h4>
         <section class="card">
           <label class="row-item" for="cardWidth">
             <span class="row-label" data-i18n="cardWidth">Chiều rộng thẻ (px)</span>
@@ -380,61 +418,84 @@
           </label>
         </section>
         <button type="button" class="btn btn-secondary" id="reset-card" data-i18n="resetCard"></button>
-      <section class="group" id="reading-appearance">
-        <div id="appearance-preview" lang="zh">
-          <span>xué xí</span>
-          <strong>學習</strong>
-          <span lang="vi">học tập</span>
-          <span lang="vi">Việc học</span>
-        </div>
-        <label class="setting-row">HSK (0–6)
-          <input type="number" data-reading-pref="hsk" min="0" max="6" />
-        </label>
-        <label class="setting-row">
-          <span data-i18n="hidepinyin">Ẩn Pinyin cho từ đã biết</span>
-          <input type="checkbox" data-reading-pref="filterPinyin" />
-        </label>
-        <label class="setting-row">Pinyin (%)
-          <input type="number" data-reading-pref="pinyinSize" min="50" max="150" />
-        </label>
-        <label class="setting-row">Pinyin
-          <input type="color" data-reading-pref="pinyinColor" />
-        </label>
-        <label class="setting-row">
-          <span data-i18n="hidehanViet">Ẩn Hán Việt cho từ đã biết</span>
-          <input type="checkbox" data-reading-pref="filterHanViet" />
-        </label>
-        <label class="setting-row">Hán Việt (%)
-          <input type="number" data-reading-pref="hanVietSize" min="50" max="150" />
-        </label>
-        <label class="setting-row">Hán Việt
-          <input type="color" data-reading-pref="hanVietColor" />
-        </label>
-        <label class="setting-row">
-          <span data-i18n="readingHighlight">Tô màu từ khó</span>
-          <input type="color" data-reading-pref="highlightColor" />
-        </label>
-        <label class="setting-row">
-          <span data-i18n="readingOpacity">Độ đậm (%)</span>
-          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100" />
-        </label>
-        <h4 data-i18n="cardReadings">Thẻ dịch</h4>
-        <label class="setting-row">Pinyin (%) <input type="number" data-reading-pref="cardPinyinSize" min="50" max="150" /></label>
-        <label class="setting-row">Hán Việt (%) <input type="number" data-reading-pref="cardHanVietSize" min="50" max="150" /></label>
-        <h4 data-i18n="translateReadings">Dịch ở bảng bên</h4>
-        <label class="setting-row">Pinyin <input type="checkbox" data-reading-pref="translatePinyin" /></label>
-        <label class="setting-row">Pinyin (%) <input type="number" data-reading-pref="translatePinyinSize" min="50" max="150" /></label>
-        <label class="setting-row">Hán Việt <input type="checkbox" data-reading-pref="translateHanViet" /></label>
-        <label class="setting-row">Hán Việt (%) <input type="number" data-reading-pref="translateHanVietSize" min="50" max="150" /></label>
-        <h4 data-i18n="captionReadings">Phụ đề trực tiếp</h4>
-        <label class="setting-row">Pinyin (%) <input type="number" data-reading-pref="captionPinyinSize" min="50" max="150" /></label>
-        <label class="setting-row">Hán Việt <input type="checkbox" data-reading-pref="captionHanViet" /></label>
-        <label class="setting-row">Hán Việt (%) <input type="number" data-reading-pref="captionHanVietSize" min="50" max="150" /></label>
-        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
-      </section>
       </details>
-      <details open>
+      <details>
         <summary data-i18n="learningGroup"></summary>
+      <section class="card">
+        <label class="row-item"><span data-i18n="hidepinyin"></span><input type="checkbox" data-reading-pref="filterPinyin"></label>
+        <label class="row-item"><span data-i18n="hidehanViet"></span><input type="checkbox" data-reading-pref="filterHanViet"></label>
+      </section>
+      <section class="card">
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="sel-hide-pinyin-preset" data-i18n="lblHideFamiliar">
+                    Ẩn Pinyin từ quen
+                  </label>
+                  <select id="sel-hide-pinyin-preset" class="mini-select">
+                    <option value="0">0 (HSK 0)</option>
+                    <option value="150">HSK 1 (150)</option>
+                    <option value="300">HSK 2 (300)</option>
+                    <option value="600">HSK 3 (600)</option>
+                    <option value="1200">HSK 4 (1,200)</option>
+                    <option value="2500">HSK 5 (2,500)</option>
+                    <option value="5000">HSK 6 (5,000)</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="slider-with-num">
+                  <label class="sr-only" for="rng-hide-pinyin">Hide Pinyin threshold</label>
+                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
+                  <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
+                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
+                </div>
+              </div>
+
+              <div id="hide-lookup-threshold-block" class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="sel-hide-lookup-preset" data-i18n="lblHideLookupFamiliar">
+                    Ẩn nghĩa ngắn từ quen
+                  </label>
+                  <select id="sel-hide-lookup-preset" class="mini-select">
+                    <option value="0">0 (HSK 0)</option>
+                    <option value="150">HSK 1 (150)</option>
+                    <option value="300">HSK 2 (300)</option>
+                    <option value="600">HSK 3 (600)</option>
+                    <option value="1200">HSK 4 (1,200)</option>
+                    <option value="2500">HSK 5 (2,500)</option>
+                    <option value="5000">HSK 6 (5,000)</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="slider-with-num">
+                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
+                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
+                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
+                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
+                </div>
+              </div>
+
+              <div class="slider-block">
+                <label class="row-item no-border clickable" for="chk-enable-level-color">
+                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
+                  <input type="checkbox" id="chk-enable-level-color" />
+                </label>
+                <div id="high-level-threshold-wrap" class="slider-with-num">
+                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
+                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
+                  <label class="sr-only" for="inp-high-level">Hard word number</label>
+                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
+                </div>
+              </div>
+              <div id="row-high-color" class="row-item">
+                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
+                  Màu từ khó
+                </label>
+                <span class="color-dot">
+                  <input id="inp-high-color" type="color" value="#fbbf24" />
+                </span>
+              </div>
+
+</section>
       <!-- Group 1c: Web Reading & Lookup Controls -->
       <div id="web-reading-settings-group" class="group">
         <div class="group-title" data-i18n="secWebReading">ĐỌC & TRA TỪ TRÊN TRANG WEB</div>
@@ -480,8 +541,18 @@
           <div id="known-settings-list"></div>
         </details>
       </details>
-      <details open>
+      <details>
         <summary data-i18n="liveGroup"></summary>
+      <h4>YouTube</h4>
+      <section class="card" id="youtube-options">
+        <label class="row-item"><span data-i18n="ytEnabled"></span><input type="checkbox" data-yt="enabled"></label>
+        <label class="row-item"><span data-i18n="ytNative"></span><input type="checkbox" data-yt="hideNative"></label>
+        <label class="row-item"><span data-i18n="ytSize"></span><input type="number" min="12" max="48" data-yt="fontSize"></label>
+        <label class="row-item"><span data-i18n="ytBottom"></span><input type="range" min="0" max="60" data-yt="bottom"></label>
+        <label class="row-item"><span data-i18n="ytOpacity"></span><input type="range" min="0" max="100" data-yt="opacity"></label>
+        <label class="row-item"><span data-i18n="ytLines"></span><select data-yt="lines"><option>1</option><option>2</option></select></label>
+      </section>
+      <h4 data-i18n="viewMeet"></h4>
       <!-- Preview + Dark/Light Presets -->
       <div class="group">
         <div class="group-header">
@@ -587,12 +658,6 @@
             <span class="color-dot"><input id="inp-zh-color" type="color" value="#ffffff" /></span>
           </div>
           <div class="row-item caption-style-row">
-            <span id="font-label-pinyin" class="row-label">Pinyin</span>
-            <div id="font-levels-pinyin" class="font-levels" role="group" aria-labelledby="font-label-pinyin"></div>
-            <label class="sr-only" for="inp-pinyin-color" data-i18n="colPinyin">Màu Pinyin</label>
-            <span class="color-dot"><input id="inp-pinyin-color" type="color" value="#ffffff" /></span>
-          </div>
-          <div class="row-item caption-style-row">
             <span id="font-label-vi" class="row-label" data-i18n="szTrans">Bản dịch</span>
             <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
             <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
@@ -613,47 +678,6 @@
         </summary>
 
         <div class="advanced-body">
-          <!-- Advanced AI Models -->
-          <div id="advanced-ai-group" class="group">
-            <div class="group-title" data-i18n="secAiModels">MODEL AI & NGỮ CẢNH</div>
-            <section class="card">
-              <div class="row-item">
-                <label class="row-label" for="sel-live-model" data-i18n="lblLiveModel">
-                  Model dịch chính
-                </label>
-                <select id="sel-live-model" class="row-select">
-                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                </select>
-              </div>
-
-              <div class="row-item">
-                <label class="row-label" for="sel-fallback-model" data-i18n="lblFallbackModel">
-                  Model dự phòng
-                </label>
-                <select id="sel-fallback-model" class="row-select">
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
-                  <option value="none">Chỉ Google Translate</option>
-                </select>
-              </div>
-
-              <div class="sub-box">
-                <label class="sr-only" for="inp-meeting-context" data-i18n="lblMeetingContext">
-                  Chủ đề họp / thuật ngữ
-                </label>
-                <input
-                  id="inp-meeting-context"
-                  type="text"
-                  placeholder="Chủ đề họp / từ chuyên ngành (tuỳ chọn)"
-                />
-                <div class="model-hint" data-i18n="modelQuotaHint">
-                  Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.
-                </div>
-              </div>
-            </section>
-          </div>
-
           <!-- Advanced Segmentation & Layout -->
           <div class="group">
             <div class="group-title" data-i18n="secSegmentation">NGẮT ĐOẠN & KHOẢNG CÁCH</div>
@@ -724,66 +748,6 @@
                 <input id="rng-word-gap" type="range" min="0" max="28" step="1" value="11" />
               </div>
 
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="sel-hide-pinyin-preset" data-i18n="lblHideFamiliar">
-                    Ẩn Pinyin từ quen
-                  </label>
-                  <select id="sel-hide-pinyin-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
-                    <option value="150">HSK 1 (150)</option>
-                    <option value="300">HSK 2 (300)</option>
-                    <option value="600">HSK 3 (600)</option>
-                    <option value="1200">HSK 4 (1,200)</option>
-                    <option value="2500">HSK 5 (2,500)</option>
-                    <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </div>
-                <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-pinyin">Hide Pinyin threshold</label>
-                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
-                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
-                </div>
-              </div>
-
-              <div id="hide-lookup-threshold-block" class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="sel-hide-lookup-preset" data-i18n="lblHideLookupFamiliar">
-                    Ẩn nghĩa ngắn từ quen
-                  </label>
-                  <select id="sel-hide-lookup-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
-                    <option value="150">HSK 1 (150)</option>
-                    <option value="300">HSK 2 (300)</option>
-                    <option value="600">HSK 3 (600)</option>
-                    <option value="1200">HSK 4 (1,200)</option>
-                    <option value="2500">HSK 5 (2,500)</option>
-                    <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </div>
-                <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
-                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
-                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
-                </div>
-              </div>
-
-              <div class="slider-block">
-                <label class="row-item no-border clickable" for="chk-enable-level-color">
-                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
-                  <input type="checkbox" id="chk-enable-level-color" />
-                </label>
-                <div id="high-level-threshold-wrap" class="slider-with-num">
-                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
-                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
-                  <label class="sr-only" for="inp-high-level">Hard word number</label>
-                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
-                </div>
-              </div>
             </section>
           </div>
 
@@ -791,15 +755,6 @@
           <div class="group">
             <div class="group-title" data-i18n="secStyle">MÀU SẮC & KÍCH THƯỚC</div>
             <section class="card">
-              <div id="row-high-color" class="row-item">
-                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
-                  Màu từ khó
-                </label>
-                <span class="color-dot">
-                  <input id="inp-high-color" type="color" value="#fbbf24" />
-                </span>
-              </div>
-
               <div class="row-item">
                 <label class="row-label" for="inp-bg-color" data-i18n="colBg">
                   Màu nền khung
@@ -828,8 +783,41 @@
         </div>
       </details>
       </details>
-      <details open>
-        <summary data-i18n="keyboardGroup"></summary>
+      <details>
+        <summary data-i18n="generalGroup"></summary>
+      <!-- Group 1d: Chinese Speech Settings -->
+      <div id="speech-settings-group" class="group">
+        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
+        <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
+            <select id="sel-speech-lang" class="row-select">
+              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
+              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
+            </select>
+          </div>
+
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
+            <select id="sel-speech-voice" class="row-select">
+              <option value="">Tự động theo hệ thống</option>
+            </select>
+          </div>
+
+          <div class="slider-block">
+            <div class="row-item no-border">
+              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
+              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
+            </div>
+            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
+          </div>
+
+          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
+            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
+          </p>
+        </section>
+      </div>
+<h4 data-i18n="keyboardGroup"></h4>
         <section class="card">
           <label class="row-item" for="sentence-shortcut">
             <span class="row-label" data-i18n="lblSentenceShortcut">Dịch câu khi di chuột</span>
@@ -841,9 +829,7 @@
           </label>
 
         </section>
-      </details>
-      <details open>
-        <summary data-i18n="privacyGroup"></summary>
+      <h4 data-i18n="privacyGroup"></h4>
         <section class="card">
           <label class="row-item clickable">
             <span data-i18n="pageOnlineConsent"></span>

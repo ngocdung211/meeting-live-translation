@@ -2006,11 +2006,11 @@ input.box-height-field {
 }
 .translate-source-preview [data-pinyin]::before {
   content: attr(data-pinyin);
-  font-size: var(--translate-py);
+  color: var(--translate-py-color); font-size: var(--translate-py);
 }
 .translate-source-preview [data-han-viet]::after {
   content: attr(data-han-viet);
-  font-size: var(--translate-hv);
+  color: var(--translate-hv-color); font-size: var(--translate-hv);
 }
 
 #translation-history summary {
@@ -2087,3 +2087,54 @@ input.box-height-field {
   color: CanvasText;
 }
 #appearance-preview span { display: block; }
+
+#reading-appearance {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.reading-tabs, .reading-switches, .reading-switches label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.reading-tabs button {
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 6px;
+  background: var(--surface-hover);
+  color: var(--subtext);
+  font: inherit;
+  cursor: pointer;
+}
+.reading-tabs button[aria-pressed="true"] { color: white; background: var(--primary); }
+.reading-switches { justify-content: space-around; }
+#appearance-preview {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 135px;
+  margin: 12px auto;
+  background: var(--primary-soft);
+  color: var(--text);
+}
+#appearance-preview[data-view="youtube"], #appearance-preview[data-view="meet"] {
+  background: #0f172a;
+  color: white;
+}
+#appearance-preview span[hidden] { display: none; }
+#view-note { text-align: center; color: var(--subtext); }
+#tab-settings h4 { margin: 14px 0 8px; color: var(--text); }
+.reading-scale {
+  display: grid;
+  grid-template-columns: 65px minmax(0,1fr) 42px 30px;
+  align-items: center;
+  gap: 6px;
+  margin-block: 10px;
+}
+.reading-scale input { width: 100%; min-width: 0; accent-color: var(--primary); }
+.reading-scale output { text-align: right; font-variant-numeric: tabular-nums; }
+#youtube-options input[type=number] { width: 5em; }
+#youtube-options input[type=range] { width: 45%; }

@@ -16,12 +16,14 @@ describe('Caption controls', () => {
     expect(root?.querySelector('style')?.textContent).toContain('min(1050px, 90vw)');
   });
 
-  it('exposes a size group and a color picker for each of the three caption rows', () => {
+  it('shares the Pinyin slider while retaining source and translation font controls', () => {
     const document = new DOMParser().parseFromString(
       captionHtml(),
       'text/html'
     );
-    for (const row of ['zh', 'pinyin', 'vi']) {
+    expect(document.querySelector('#pinyin-size[type="range"]')).not.toBeNull();
+    expect(document.querySelectorAll('#inp-pinyin-color')).toHaveLength(1);
+    for (const row of ['zh', 'vi']) {
       expect(document.querySelector(`#font-levels-${row}[role="group"]`)).not.toBeNull();
       expect(document.querySelector(`#inp-${row}-color[type="color"]`)).not.toBeNull();
       expect(document.querySelector(`#inp-${row}-size[type="number"]`)).toBeNull();

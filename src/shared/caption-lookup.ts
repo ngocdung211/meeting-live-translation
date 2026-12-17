@@ -181,12 +181,14 @@ export class CaptionLookup {
 
   private readonly onOver = (event: MouseEvent): void => {
     const word = this.token(event.target);
-    if (!word || word === this.token(event.relatedTarget) || this.settings().wordLookupMode !== 'hover') return;
+    const canHover = () => this.settings().wordLookupMode === 'hover' ||
+      (event.altKey && this.settings().wordLookupMode === 'click');
+    if (!word || word === this.token(event.relatedTarget) || !canHover()) return;
     this.win.clearTimeout(this.hoverTimer);
     this.win.clearTimeout(this.closeTimer);
     if (word === this.anchor || this.popup.isPinned()) return;
     this.hoverTimer = this.win.setTimeout(() => {
-      if (this.captions.contains(word) && this.settings().wordLookupMode === 'hover') {
+      if (this.captions.contains(word) && canHover()) {
         this.open(word, false);
       }
     }, HOVER_DELAY_MS);

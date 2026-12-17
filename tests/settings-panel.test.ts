@@ -433,28 +433,38 @@ describe('Settings UI Wiring (Ticket #10)', () => {
   });
 });
 
-it('persists independent reading filters and sizes', async () => {
+it('inherits live caption ratios once and shares edits without changing visibility', async () => {
+  const env = setupSettingsHarness({ initialSettings: {
+    zhFontSize: 20, pinyinFontSize: 12, pinyinColor: '#7298ff', hidePinyinThreshold: 300,
+    readingAppearance: { captionPinyinSize: 125, pinyinSize: 90, captionHanViet: true }
+  } });
+  const { getSettings, saveSettings } = await import('../src/shared/storage');
+  const first = await getSettings();
+  expect(first.readingAppearance).toMatchObject({
+    pinyinSize: 75, hanVietSize: 60, pinyinColor: '#7298ff', rankLimit: 300
+  });
+  await saveSettings({ readingAppearance: { ...first.readingAppearance, pinyinSize: 80 } });
+  expect((await getSettings()).readingAppearance).toMatchObject({ pinyinSize: 80, captionHanViet: true });
+  expect(env.store.mbt_settings_v1).toMatchObject({ hidePinyinThreshold: 300 });
+});
+
+it('exposes one pair of reading sliders and independent view switches', async () => {
   vi.useFakeTimers();
   const env = setupSettingsHarness();
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
-  document.querySelector<HTMLInputElement>('[data-reading-pref="filterPinyin"]')!.click();
+  expect(document.querySelectorAll('#tab-settings > details[open]')).toHaveLength(0);
+  expect(document.querySelectorAll('[data-reading-pref$="Size"]')).toHaveLength(2);
   const size = document.querySelector<HTMLInputElement>('[data-reading-pref="hanVietSize"]')!;
-  size.value = '135';
+  size.value = '85';
   size.dispatchEvent(new Event('change', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(0);
-  for (const [key, value] of Object.entries({cardPinyinSize: 90, translateHanVietSize: 125, captionPinyinSize: 115})) {
-    const field = document.querySelector<HTMLInputElement>(`[data-reading-pref="${key}"]`)!;
-    field.value = String(value);
-    field.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.advanceTimersByTimeAsync(0);
-  }
+  document.querySelector<HTMLButtonElement>('[data-view="panel"]')!.click();
+  document.getElementById('view-hv')!.click();
+  await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({
-    readingAppearance: {cardPinyinSize: 90, translateHanVietSize: 125, captionPinyinSize: 115}
-  });
-  expect(env.store.mbt_settings_v1).toMatchObject({
-    readingAppearance: { filterPinyin: true, filterHanViet: false, pinyinSize: 100, hanVietSize: 135 }
+    readingAppearance: { translateHanViet: true, captionHanViet: false, hanVietSize: 85 }
   });
 });
 it('migrates a masked key once and keeps it saved after a failed test', async () => {

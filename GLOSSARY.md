@@ -22,6 +22,10 @@ _Avoid_: Ruby gloss, inline translation, caption pinyin
 
 ## Web Reading & Lookup
 
+**Shared Reading Preferences**:
+The learner’s common choices for reading size, color and familiar-word filtering across **Reading Mode**, the **Translation Card**, **Side Panel** translation and **Live Captions**. Each view can show or hide Pinyin and **Hán Việt** independently.
+_Avoid_: Per-view reading styles
+
 **Hover Lookup**:
 An offline lookup of the longest matching **Dictionary Entry** under the pointer, shown in the **Lookup Popup**.
 _Avoid_: Mouseover popup, auto-hover

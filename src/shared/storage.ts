@@ -3,6 +3,7 @@ import {
   ExtensionSettings,
   MeetingSession,
   normalizeSiteHostname,
+  normalizeReadingAppearance,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
   PendingPageTranslation,
@@ -11,6 +12,7 @@ import {
   TranslationEngineMode
 } from './types';
 
+const SHARED_READING_KEY = 'mbt_shared_readings_v21';
 const SETTINGS_KEY = 'mbt_settings_v1';
 const TRANSLATION_MODE_KEY = 'mbt_translation_mode_v1';
 const OVERLAY_SIZE_MIGRATION_KEY = 'mbt_overlay_size_v2';
@@ -92,7 +94,7 @@ async function kvRemove(key: string): Promise<void> {
 
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
-    SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
+    SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
   const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
@@ -101,6 +103,28 @@ export async function getSettings(): Promise<ExtensionSettings> {
   if (migrateKey) {
     stored.geminiKeys = [{ id: 'legacy', name: 'Key 1', apiKey: migrateKey, enabled: true }];
   }
+  // v2.0 scaled each caption reading relative to the Pinyin font in pixels.
+  // Convert once to a percentage of the source font, including custom scales.
+  const migrateReading = hasChromeStorage() && !data[SHARED_READING_KEY];
+  if (migrateReading) {
+    const live = { ...DEFAULT_SETTINGS, ...stored };
+    const old = live.readingAppearance;
+    const ratio = live.pinyinFontSize / live.zhFontSize;
+    // The opt-in HSK filter took precedence over the older caption rank slider.
+    if (old?.filterPinyin && old.hsk !== undefined) {
+      stored.hidePinyinThreshold = [0, 150, 300, 600, 1200, 2500, 5000][old.hsk] ?? live.hidePinyinThreshold;
+    }
+    stored.readingAppearance = normalizeReadingAppearance({
+      ...old,
+      pinyinSize: ratio * (old?.captionPinyinSize ?? 100),
+      hanVietSize: ratio * (old?.captionHanVietSize ?? 100),
+      filterPinyin: old?.filterPinyin || live.hidePinyinThreshold > 0,
+      pinyinColor: live.pinyinColor,
+      highlightColor: live.highLevelColor
+    });
+    stored.youtube = { enabled: live.showFloatingBox, pinyin: live.showPinyin,
+      hanViet: old?.captionHanViet ?? false, ...stored.youtube };
+  }
   const explicitMode = data[TRANSLATION_MODE_KEY] as TranslationEngineMode | undefined;
   if (explicitMode) stored.translationMode = explicitMode;
   // The old default was saved with the settings even if the box was never resized.
@@ -108,6 +132,17 @@ export async function getSettings(): Promise<ExtensionSettings> {
     stored.overlayHeight === 175 && stored.overlayWidth === undefined;
   if (oldDefaultHeight) stored.overlayHeight = DEFAULT_SETTINGS.overlayHeight;
 
+  if (stored.readingAppearance) {
+    const live = { ...DEFAULT_SETTINGS, ...stored };
+    stored.readingAppearance = normalizeReadingAppearance({
+      ...stored.readingAppearance,
+      rankLimit: live.hidePinyinThreshold,
+      highlightRank: live.enableLevelColor ? live.highLevelThreshold : Number.MAX_SAFE_INTEGER,
+      pinyinColor: live.pinyinColor,
+      highlightColor: live.highLevelColor
+    });
+  }
+  const marker = migrateReading ? { [SHARED_READING_KEY]: true } : {};
   if (!data[GEMMA_FALLBACK_MIGRATION_KEY]) {
     const next: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
@@ -118,6 +153,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
       minBlockUnits: stored.minBlockUnits ?? 12
     };
     await kvSet({
+      ...marker,
       [SETTINGS_KEY]: next,
       [GEMMA_FALLBACK_MIGRATION_KEY]: true,
       [OVERLAY_SIZE_MIGRATION_KEY]: true
@@ -125,10 +161,11 @@ export async function getSettings(): Promise<ExtensionSettings> {
     return next;
   }
 
-  if (migrateKey || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
+  if (migrateReading || migrateKey || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
     await kvSet({
       [OVERLAY_SIZE_MIGRATION_KEY]: true,
-      ...(migrateKey || oldDefaultHeight ? { [SETTINGS_KEY]: stored } : {})
+      ...marker,
+      ...(migrateReading || migrateKey || oldDefaultHeight ? { [SETTINGS_KEY]: stored } : {})
     });
   }
   return {

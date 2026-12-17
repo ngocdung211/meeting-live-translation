@@ -1,7 +1,7 @@
 import { pickWebLearningPublicSettings, type WebLearningPublicSettings, type ExtensionSettings, type RuntimeMessage } from './types';
 
 const captionFields = [
-  'clauseGapPx', 'enableLevelColor', 'glossFontSize', 'hideLookupThreshold',
+  'youtube', 'clauseGapPx', 'enableLevelColor', 'glossFontSize', 'hideLookupThreshold',
   'hideNativeCaptions', 'hidePinyinThreshold', 'highLevelColor', 'highLevelThreshold',
   'overlayBgColor', 'overlayHeight', 'overlayLeft', 'overlayOpacity', 'overlayTop',
   'overlayWidth', 'pinyinColor', 'pinyinFontSize', 'pinyinPosition', 'showFloatingBox',

@@ -1,4 +1,4 @@
-import { lookupWordDifficulty, toSimplifiedKey } from '../shared/chinese-nlp';
+import { highlightReading, readingVisibility } from '../shared/learning-readings';
 import { normalizeReadingAppearance } from '../shared/types';
 import type { ReadingAppearance, ReadingAnnotationToken, ReadingMode } from '../shared/types';
 import { isExcludedWebTarget } from './exclusions';
@@ -573,11 +573,10 @@ export class ReadingModeAnnotator {
       cursor = end;
 
       const prefs = this.appearance;
-      const key = toSimplifiedKey(token.text);
-      const familiar = this.known.has(key) || lookupWordDifficulty(key).level <= (prefs.hsk ?? 0);
+      const visible = readingVisibility(token.text, this.known, prefs);
       const onlyHanViet = this.mode.startsWith('han_viet');
-      const pinyin = onlyHanViet || (familiar && prefs.filterPinyin) ? undefined : token.reading;
-      const hanViet = familiar && prefs.filterHanViet ? undefined
+      const pinyin = onlyHanViet || !visible.pinyin ? undefined : token.reading;
+      const hanViet = !visible.hanViet ? undefined
         : onlyHanViet ? token.reading : token.hanViet;
       if (!pinyin && !hanViet) {
         const plain = this.doc.createTextNode(token.text);
@@ -592,14 +591,11 @@ export class ReadingModeAnnotator {
       ruby.setAttribute(READING_RUBY_ATTR, '1');
       const baseText = this.doc.createTextNode(token.text);
       ruby.append(baseText);
-      if (!familiar && prefs.highlightOpacity) {
-        const alpha = Math.round(prefs.highlightOpacity * 255 / 100).toString(16).padStart(2, '0');
-        ruby.style.backgroundColor = prefs.highlightColor + alpha;
-      }
+      if (visible.difficult) highlightReading(ruby, prefs);
       if (pinyin) {
         const above = this.doc.createElement('rt');
         above.dataset.reading = 'pinyin';
-        above.style.fontSize = Number((0.62 * prefs.pinyinSize / 100).toFixed(4)) + 'em';
+        above.style.fontSize = Number((prefs.pinyinSize / 100).toFixed(4)) + 'em';
         if (prefs.pinyinColor) above.style.color = prefs.pinyinColor;
         above.textContent = pinyin;
         ruby.append(above);
@@ -607,7 +603,7 @@ export class ReadingModeAnnotator {
       if (hanViet) {
         const below = this.doc.createElement('rt');
         below.dataset.reading = 'han-viet';
-        below.style.fontSize = Number((0.62 * prefs.hanVietSize / 100).toFixed(4)) + 'em';
+        below.style.fontSize = Number((prefs.hanVietSize / 100).toFixed(4)) + 'em';
         if (prefs.hanVietColor) below.style.color = prefs.hanVietColor;
         below.textContent = hanViet;
         if (token.hanVietSource) {

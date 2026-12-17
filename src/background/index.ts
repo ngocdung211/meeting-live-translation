@@ -907,7 +907,11 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           if (typeof patch[key] === 'boolean') update[key] = patch[key];
         }
         if (isCaptionPage(sender.url)) {
-          if (typeof patch.showFloatingBox === 'boolean') update.showFloatingBox = patch.showFloatingBox;
+          if (typeof patch.showFloatingBox === 'boolean') {
+            if (sender.url?.startsWith('https://www.youtube.com/')) {
+              update.youtube = { ...(await getSettings()).youtube, enabled: patch.showFloatingBox };
+            } else update.showFloatingBox = patch.showFloatingBox;
+          }
           for (const key of ['overlayWidth', 'overlayHeight', 'overlayLeft', 'overlayTop'] as const) {
             if (patch[key] === null) update[key] = undefined;
             else if (Number.isFinite(patch[key])) update[key] = patch[key];

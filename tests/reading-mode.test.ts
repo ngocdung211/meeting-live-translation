@@ -740,12 +740,12 @@ it('styles difficult readings separately with bounded sizes and highlight opacit
     annotate: async () => [[{ text: '銀行', reading: 'yín háng', hanViet: 'ngân hàng' }]]
   });
   await reader.setMode('both', {
-    hsk: 2, pinyinSize: 160, hanVietSize: 40, highlightOpacity: 50,
+    hsk: 2, pinyinSize: 320, hanVietSize: 5, highlightOpacity: 50,
     highlightColor: '#ff0000', pinyinColor: '#123456', hanVietColor: '#abcdef'
   });
   const [above, below] = document.querySelectorAll('rt');
-  expect(above.style.fontSize).toBe('0.93em');
-  expect(below.style.fontSize).toBe('0.31em');
+  expect(above.style.fontSize).toBe('3em');
+  expect(below.style.fontSize).toBe('0.1em');
   expect(above.style.color).toBeTruthy();
   expect(below.style.color).not.toBe(above.style.color);
   expect(document.querySelector('ruby')!.style.backgroundColor).toBeTruthy();

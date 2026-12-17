@@ -1,6 +1,6 @@
 import { setupHistory } from './history-view';
 import { recordTranslation } from '../shared/translation-history';
-import { annotateWords, knownReadings, readingVisibility } from '../shared/learning-readings';
+import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
 import {
   watchTranslationProgress,
   countUnicodeCharacters,
@@ -74,13 +74,16 @@ export class TranslateTabController {
     try {
       const [[tokens], known] = await Promise.all([annotateWords([text]), knownReadings(prefs)]);
       if (revision !== this.readingRevision || tokens?.map(t => t.text).join('') !== text) return;
-      source.style.setProperty('--translate-py', `${(prefs.translatePinyinSize ?? 100) * 0.7}%`);
-      source.style.setProperty('--translate-hv', `${(prefs.translateHanVietSize ?? 100) * 0.7}%`);
+      source.style.setProperty('--translate-py', `${prefs?.pinyinSize ?? 67}%`);
+      source.style.setProperty('--translate-py-color', prefs?.pinyinColor || 'inherit');
+      source.style.setProperty('--translate-hv', `${prefs?.hanVietSize ?? 67}%`);
+      source.style.setProperty('--translate-hv-color', prefs?.hanVietColor || 'inherit');
       source.replaceChildren(...tokens.map(token => {
         if (!token.reading && !token.hanViet) return token.text;
         const unit = document.createElement('span');
         unit.textContent = token.text;
         const visible = readingVisibility(token.text, known, prefs);
+        if (visible.difficult) highlightReading(unit, prefs);
         if (prefs.translatePinyin && visible.pinyin && token.reading) unit.dataset.pinyin = token.reading;
         if (prefs.translateHanViet && visible.hanViet && token.hanViet) unit.dataset.hanViet = token.hanViet;
         return unit;

@@ -14,14 +14,13 @@ export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode,
 }
 
 export interface ReadingAppearance {
-  cardPinyinSize?: number;
-  cardHanVietSize?: number;
+  rankLimit?: number;
+  highlightRank?: number;
   translatePinyin?: boolean;
-  translatePinyinSize?: number;
   translateHanViet?: boolean;
-  translateHanVietSize?: number;
-  captionPinyinSize?: number;
+  // Legacy scales are read only during the v2.0 migration.
   captionHanViet?: boolean;
+  captionPinyinSize?: number;
   captionHanVietSize?: number;
   hsk?: number;
   filterPinyin?: boolean;
@@ -40,20 +39,16 @@ export function normalizeReadingAppearance(value: ReadingAppearance = {}) {
   const color = (input?: string) => typeof input === 'string' && /^#[a-f0-9]{6}$/i.test(input)
     ? input : '';
   return {
-    cardPinyinSize: bound(value.cardPinyinSize, 50, 150, 100),
-    cardHanVietSize: bound(value.cardHanVietSize, 50, 150, 100),
+    rankLimit: value.rankLimit,
+    highlightRank: value.highlightRank,
     translatePinyin: value.translatePinyin === true,
-    translatePinyinSize: bound(value.translatePinyinSize, 50, 150, 100),
     translateHanViet: value.translateHanViet === true,
-    translateHanVietSize: bound(value.translateHanVietSize, 50, 150, 100),
-    captionPinyinSize: bound(value.captionPinyinSize, 50, 150, 100),
     captionHanViet: value.captionHanViet === true,
-    captionHanVietSize: bound(value.captionHanVietSize, 50, 150, 100),
     hsk: bound(value.hsk, 0, 6, 0),
     filterPinyin: value.filterPinyin === true,
     filterHanViet: value.filterHanViet === true,
-    pinyinSize: bound(value.pinyinSize, 50, 150, 100),
-    hanVietSize: bound(value.hanVietSize, 50, 150, 100),
+    pinyinSize: bound(value.pinyinSize, 10, 300, 67),
+    hanVietSize: bound(value.hanVietSize, 10, 300, 67),
     pinyinColor: color(value.pinyinColor),
     hanVietColor: color(value.hanVietColor),
     highlightColor: color(value.highlightColor) || '#ffcc00',
@@ -212,6 +207,16 @@ export interface ExtensionSettings {
   viColor: string;
   overlayBgColor: string;
   overlayOpacity: number;
+  youtube?: {
+    enabled?: boolean;
+    pinyin?: boolean;
+    hanViet?: boolean;
+    hideNative?: boolean;
+    opacity?: number;
+    bottom?: number;
+    fontSize?: number;
+    lines?: number;
+  };
   overlayHeight: number;
   overlayWidth?: number;
   overlayLeft?: number;

@@ -16,6 +16,7 @@ import {
 export interface OverlayCallbacks {
   onToggleMeetCC?: () => void;
   platformName?: string;
+  playerStyle?: string;
 }
 
 declare global {
@@ -513,6 +514,20 @@ export class FloatingSubtitleOverlay {
   private syncHostMount(forceTopLayerReenter = false): void {
     if (this.disposed) return;
 
+    if (this.callbacks.playerStyle) {
+      const player = document.getElementById('movie_player');
+      if (!player) {
+        this.hostEl.remove();
+        return;
+      }
+      if (this.hostEl.parentElement !== player) {
+        Object.assign(this.hostEl.style, {
+          position: 'absolute', inset: '0', width: '100%', height: '100%', zIndex: '40'
+        });
+        player.appendChild(this.hostEl);
+      }
+      return;
+    }
     const fs = getFullscreenElement(document);
     const usePopoverFallback = Boolean(fs && !canMountOverlayInside(fs));
     const targetParent: HTMLElement =
@@ -560,6 +575,7 @@ export class FloatingSubtitleOverlay {
       s.sourceLang,
       s.targetLang,
       s.showPinyin,
+      s.zhFontSize,
       JSON.stringify(s.readingAppearance),
       s.showSentenceTranslation,
       s.showInlineGloss,
@@ -752,6 +768,7 @@ export class FloatingSubtitleOverlay {
         display: none;
       }
       ${SHARED_SUBTITLE_CSS}
+      ${this.callbacks.playerStyle ?? ''}
     `;
 
     this.boxEl = document.createElement('div');
@@ -1163,6 +1180,13 @@ export class FloatingSubtitleOverlay {
     return true;
   }
 
+  public syncVideoCue(active: boolean): boolean {
+    this.syncHostMount();
+    this.setInActiveRoom(active);
+    return this.hostEl.isConnected && !this.boxEl.classList.contains('hidden') &&
+      this.segments.length > 0;
+  }
+
   public setInActiveRoom(inRoom: boolean): void {
     if (this.inActiveRoom !== inRoom) {
       this.inActiveRoom = inRoom;
@@ -1262,6 +1286,11 @@ export class FloatingSubtitleOverlay {
     }
 
     this.applyCssVars(this.boxEl);
+    if (this.callbacks.playerStyle) {
+      this.hostEl.toggleAttribute('data-pair', settings.youtube?.lines === 2);
+      this.boxEl.style.setProperty('--player-bottom', (settings.youtube?.bottom ?? 5) + '%');
+      this.boxEl.style.setProperty('--player-opacity', String((settings.youtube?.opacity ?? 50) / 100));
+    }
     if (this.pipRootEl && this.pipWindow && !this.pipWindow.closed) {
       this.applyCssVars(this.pipRootEl);
       this.pipWindow.document.body.style.background = settings.overlayBgColor || '#0f172a';

@@ -1,3 +1,4 @@
+import { PLAYER_STYLE, playerSettings } from './player';
 import { EmittedSegment, RollingCaptionProcessor } from '../shared/segmenter';
 import { type CaptionSettings, getSettings, onSettingsChanged, saveSettings } from '../shared/content-settings';
 import { RuntimeMessage } from '../shared/types';
@@ -37,13 +38,28 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-function shouldHideNativeCaptions(s: CaptionSettings, activeVideoCode: string): boolean {
-  return Boolean(activeVideoCode && s.hideNativeCaptions && s.showFloatingBox);
+// Ignore late translations from previous videos and pre-seek segments.
+const activeSegments = new Set<string>();
+
+function syncCue(): void {
+  const container = findYouTubeCaptionContainer();
+  const active = Boolean(currentVideoCode && container && !isYouTubeAdPlaying() &&
+    getYouTubeCaptionState() === 'on' && extractYouTubeCaptionText(container));
+  const visible = overlay?.syncVideoCue(active);
+  applyYouTubeNativeCaptionVisibility(!!visible && currentSettings.youtube?.hideNative !== false);
+}
+
+function clearCue(): void {
+  activeSegments.clear();
+  overlay?.setSegments([]);
+  applyYouTubeNativeCaptionVisibility(false);
 }
 
 function dispatchEmittedSegments(videoCode: string, segments: EmittedSegment[]): void {
   if (!videoCode) return;
   for (const seg of segments) {
+    activeSegments.add(seg.id);
+    if (activeSegments.size > 300) activeSegments.delete(activeSegments.values().next().value!);
     const msg: RuntimeMessage = {
       type: 'CAPTION_SEGMENT_UPSERT',
       segment: {
@@ -100,8 +116,10 @@ function handleVideoSeeked(): void {
   const nextTime = attachedVideoEl.currentTime;
   if (Math.abs(nextTime - lastVideoTime) > 1.5 && currentVideoCode) {
     dispatchEmittedSegments(currentVideoCode, processor.flushAll(Date.now()));
-    captionStream.reset();
   }
+  clearCue();
+  captionStream.reset();
+  processor.reset();
   lastVideoTime = nextTime;
   scheduleCaptionScan();
 }
@@ -134,29 +152,7 @@ function syncVideoContext(): void {
     processor.reset();
     processor.setMeetingCode(currentVideoCode || 'yt-video');
 
-    overlay?.setInActiveRoom(Boolean(currentVideoCode));
-    overlay?.setSegments([]);
-    applyYouTubeNativeCaptionVisibility(
-      shouldHideNativeCaptions(currentSettings, currentVideoCode)
-    );
-
-    if (currentVideoCode) {
-      const expectedCode = currentVideoCode;
-      chrome.runtime
-        .sendMessage({ type: 'GET_SESSION_STATE', meetingCode: expectedCode })
-        .then((res) => {
-          if (
-            res?.ok &&
-            res.session?.meetingCode === expectedCode &&
-            currentVideoCode === expectedCode &&
-            Array.isArray(res.session.segments) &&
-            overlay
-          ) {
-            overlay.setSegments(res.session.segments);
-          }
-        })
-        .catch(() => {});
-    }
+    clearCue();
   }
 
   ensureVideoSeekListener();
@@ -169,10 +165,7 @@ function scanYouTubeCaptionsNow(): void {
     return;
   }
 
-  applyYouTubeNativeCaptionVisibility(
-    shouldHideNativeCaptions(currentSettings, currentVideoCode)
-  );
-
+  syncCue();
   const ccState = getYouTubeCaptionState();
   if (ccState === 'unavailable') {
     const isEn = currentSettings.uiLocale === 'en';
@@ -225,7 +218,8 @@ async function initYouTubeExtension(): Promise<void> {
     minUnits: currentSettings.minBlockUnits ?? 12
   });
 
-  overlay = new FloatingSubtitleOverlay(currentSettings, {
+  overlay = new FloatingSubtitleOverlay(playerSettings(currentSettings), {
+    playerStyle: PLAYER_STYLE,
     platformName: 'YouTube',
     onToggleMeetCC: () => {
       triggerYouTubeCaptionsButton();
@@ -239,20 +233,20 @@ async function initYouTubeExtension(): Promise<void> {
       minSentences: nextSettings.sentencesPerBlock ?? 2,
       minUnits: nextSettings.minBlockUnits ?? 12
     });
-    overlay?.applySettings(nextSettings);
-    applyYouTubeNativeCaptionVisibility(
-      shouldHideNativeCaptions(nextSettings, currentVideoCode)
-    );
+    overlay?.applySettings(playerSettings(nextSettings));
+    syncCue();
   });
 
   chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
     if (msg.type === 'SEGMENT_TRANSLATED') {
-      if (currentVideoCode && msg.segment.meetingCode === currentVideoCode) {
+      if (currentVideoCode && msg.segment.meetingCode === currentVideoCode && activeSegments.has(msg.segment.id)) {
         overlay?.upsertSegment(msg.segment);
+        syncCue();
       }
     } else if (msg.type === 'SESSION_UPDATED') {
       if (currentVideoCode && msg.session.meetingCode === currentVideoCode) {
-        overlay?.setSegments(msg.session.segments);
+        overlay?.setSegments(msg.session.segments.filter(segment => activeSegments.has(segment.id)));
+        syncCue();
       }
     } else if (msg.type === 'TOGGLE_MEET_CC') {
       const ok = triggerYouTubeCaptionsButton();
@@ -281,12 +275,10 @@ async function initYouTubeExtension(): Promise<void> {
 
     if (e.code === 'KeyS') {
       e.preventDefault();
-      const nextShow = !currentSettings.showFloatingBox;
-      currentSettings = { ...currentSettings, showFloatingBox: nextShow };
-      overlay?.applySettings(currentSettings);
-      applyYouTubeNativeCaptionVisibility(
-        shouldHideNativeCaptions(currentSettings, currentVideoCode)
-      );
+      const nextShow = currentSettings.youtube?.enabled === false;
+      currentSettings = { ...currentSettings, youtube: { ...currentSettings.youtube, enabled: nextShow } };
+      overlay?.applySettings(playerSettings(currentSettings));
+      syncCue();
       saveSettings({ showFloatingBox: nextShow }).catch(() => {});
     } else if (e.code === 'KeyW') {
       if (!overlay?.isPictureInPictureSupported()) {

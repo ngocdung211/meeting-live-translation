@@ -97,6 +97,7 @@ let micSeq = 0;
 let micController: MicGroqController | null = null;
 const explanations = new Map<string, string>();
 const EMPTY_SET = new Set<string>();
+let readingView = 'card';
 let activeSiteState: ActiveSiteState = {
   hostname: null,
   url: '',
@@ -184,7 +185,20 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
     lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
-    generalGroup: 'Chung',
+    generalGroup: 'Chung & quyền riêng tư',
+    viewWeb: 'Web',
+    viewPanel: 'Bảng dịch',
+    viewMeet: 'Họp',
+    sharedStyles: 'Kiểu chữ dùng chung',
+    ytEnabled: 'Bật phụ đề',
+    ytNative: 'Ẩn CC gốc khi đang dịch',
+    ytSize: 'Cỡ chữ (px)',
+    ytBottom: 'Vị trí từ đáy',
+    ytOpacity: 'Độ đậm nền',
+    ytLines: 'Số cụm phụ đề',
+    viewOnly: 'Chỉ bật hoặc tắt cho nơi đang xem',
+    viewDisabled: 'Chọn trang web hỗ trợ để tùy chỉnh',
+
     translationGroup: 'Dịch thuật',
     appearanceGroup: 'Giao diện',
     learningGroup: 'Đọc & học',
@@ -410,7 +424,20 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
     lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
-    generalGroup: 'General',
+    generalGroup: 'General & privacy',
+    viewWeb: 'Web',
+    viewPanel: 'Panel',
+    viewMeet: 'Meetings',
+    sharedStyles: 'Shared across all views',
+    ytEnabled: 'Enable subtitles',
+    ytNative: 'Hide original CC while active',
+    ytSize: 'Text size (px)',
+    ytBottom: 'Bottom offset',
+    ytOpacity: 'Background opacity',
+    ytLines: 'Caption blocks',
+    viewOnly: 'Visibility for this view only',
+    viewDisabled: 'Choose an available website first',
+
     translationGroup: 'Translation',
     appearanceGroup: 'Appearance',
     learningGroup: 'Reading & Learning',
@@ -856,6 +883,7 @@ function renderCurrentSiteBar(): void {
   }
 
   const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
+  if (settings && readingView === 'web') renderView(settings);
   const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
   for (const btn of modeBtns) {
     const mode = btn.dataset.readingMode as ReadingMode | undefined;
@@ -1804,10 +1832,10 @@ function renderLivePreview(): void {
           ? settings.highLevelColor || '#fbbf24'
           : settings.zhColor || '#ffffff';
 
-      if (st.showPinyin && tok.pinyin) {
+      if (settings.showPinyin && (!settings.readingAppearance?.filterPinyin || st.showPinyin) && tok.pinyin) {
         const py = document.createElement('span');
         py.className = 'pv-py';
-        py.style.fontSize = `${settings.pinyinFontSize}px`;
+        py.style.fontSize = `${settings.zhFontSize * (settings.readingAppearance?.pinyinSize ?? 67) / 100}px`;
         if (settings.pinyinColor) py.style.color = settings.pinyinColor;
         py.textContent = tok.pinyin;
         wEl.appendChild(py);
@@ -2673,11 +2701,12 @@ function setupSettingsActions(): void {
     saveSettings(next).catch(() => {});
   };
 
-  document.getElementById('reading-appearance')?.addEventListener('change', event => {
+  document.getElementById('tab-settings')?.addEventListener('change', event => {
     const input = event.target;
-    if (!(input instanceof HTMLInputElement) || !input.dataset.readingPref) return;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.readingPref ||
+        input.id === 'inp-pinyin-color') return;
     const value = input.type === 'checkbox' ? input.checked
-      : input.type === 'number' ? input.valueAsNumber : input.value;
+      : ['number', 'range'].includes(input.type) ? input.valueAsNumber : input.value;
     const readingAppearance = normalizeReadingAppearance({
       ...settings.readingAppearance, [input.dataset.readingPref]: value
     });
@@ -3055,7 +3084,6 @@ function populateSpeechVoiceOptions(s: ExtensionSettings): void {
 
 const CAPTION_FONT_SIZES = [
   { row: 'zh', setting: 'zhFontSize', sizes: [12, 15, 18, 24, 32] },
-  { row: 'pinyin', setting: 'pinyinFontSize', sizes: [9, 10, 12, 16, 22] },
   { row: 'vi', setting: 'viFontSize', sizes: [11, 13, 15, 20, 27] },
   { row: 'gloss', setting: 'glossFontSize', sizes: [9, 10, 11, 14, 18] }
 ] as const;
@@ -3200,7 +3228,6 @@ function populateSettingsForm(s: ExtensionSettings): void {
   if (cardVietnameseSize) cardVietnameseSize.value = String(s.cardVietnameseSize ?? 14);
   const cardTheme = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardTheme');
   if (cardTheme) cardTheme.value = String(s.cardTheme ?? 'system');
-  previewAppearance();
   const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;
   if (webSelChk) webSelChk.checked = s.webSelectionLookupEnabled !== false;
   const settingsUrlChk = document.getElementById(
@@ -3303,6 +3330,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   (document.getElementById('inp-bg-color') as HTMLInputElement).value =
     s.overlayBgColor || '#0f172a';
 
+  renderView(s);
   const op = s.overlayOpacity ?? 0.88;
   (document.getElementById('inp-opacity') as HTMLInputElement).value = String(op);
   (document.getElementById('lbl-opacity') as HTMLSpanElement).textContent = `${Math.round(
@@ -3460,6 +3488,7 @@ function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void 
       const st = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
       const tEl = document.createElement('span');
       tEl.className = `seg-token ${st.colorType === 'high' ? 'high' : ''}`;
+      if (st.colorType === 'high') tEl.style.color = settings.highLevelColor;
       captionReadings.append(tEl, tok, settings, st.showPinyin, 'seg');
       if (settings.sourceLang === 'auto' || settings.sourceLang.startsWith('zh')) {
         markLookupToken(tEl, tok.surface, tok.pinyin, settings.wordLookupMode, st.showLookup);
@@ -3815,6 +3844,12 @@ function setupSettingsSearch(): void {
   const search = document.querySelector<HTMLInputElement>('#settings-search')!;
   const groups = document.querySelectorAll<HTMLDetailsElement>('#tab-settings > details');
   const previous = new Map<HTMLDetailsElement, boolean>();
+  for (const group of groups) {
+    group.addEventListener('toggle', () => {
+      if (!group.open || search.value.trim()) return;
+      for (const other of groups) if (other !== group) other.open = false;
+    });
+  }
   const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\p{M}]/gu, '').replaceAll('đ', 'd');
   search.oninput = () => {
     const query = fold(search.value.trim());
@@ -3852,10 +3887,21 @@ function setupPreferenceActions(): void {
   };
   document.getElementById('reset-annotations')!.onclick = () => {
     // Keep proficiency and known-word filters when restoring visual preferences.
-    const { hsk, filterPinyin, filterHanViet } = normalizeReadingAppearance(settings.readingAppearance);
-    saveSettings({ readingAppearance: normalizeReadingAppearance({ hsk, filterPinyin, filterHanViet }) }).catch(console.warn);
+    const readingAppearance = normalizeReadingAppearance({
+      ...settings.readingAppearance, pinyinSize: 67, hanVietSize: 67,
+      pinyinColor: '', hanVietColor: '', highlightOpacity: 0
+    });
+    saveSettings({ readingAppearance, pinyinColor: undefined, highLevelColor: DEFAULT_SETTINGS.highLevelColor }).catch(console.warn);
   };
-  document.getElementById('reading-appearance')!.closest('details')!.oninput = previewAppearance;
+  setupReadingViews();
+  document.getElementById('reading-appearance')!.closest('details')!.oninput = event => {
+    previewAppearance();
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.type === 'color') {
+      const preview = document.querySelectorAll<HTMLElement>('#appearance-preview span');
+      preview[input.id === 'inp-pinyin-color' ? 0 : 1].style.color = input.value;
+    }
+  };
 }
 
 function previewAppearance(): void {
@@ -3863,15 +3909,25 @@ function previewAppearance(): void {
   const [pinyin, chinese, hanViet, vietnamese] = preview.querySelectorAll<HTMLElement>('span,strong');
   const value = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!.value;
   const pref = (name: string) => document.querySelector<HTMLInputElement>(`[data-reading-pref="${name}"]`)!.value;
+  preview.dataset.view = readingView;
+  pinyin.hidden = !document.querySelector<HTMLInputElement>('#view-py')!.checked;
+  hanViet.hidden = !document.querySelector<HTMLInputElement>('#view-hv')!.checked;
+  vietnamese.hidden = readingView === 'web';
+  for (const slider of document.querySelectorAll<HTMLInputElement>('.reading-scale input[type=range]')) {
+    slider.nextElementSibling!.textContent = slider.value + '%';
+  }
   preview.style.colorScheme = value('cardTheme') === 'system' ? 'light dark' : value('cardTheme');
   preview.style.width = value('cardWidth') + 'px';
-  preview.style.fontSize = value('cardChineseSize') + 'px';
+  const base = readingView === 'youtube' ? settings.youtube?.fontSize ?? 20
+    : readingView === 'meet' ? settings.zhFontSize
+    : readingView === 'card' ? Number(value('cardChineseSize')) : 18;
+  preview.style.fontSize = base + 'px';
   vietnamese.style.fontSize = value('cardVietnameseSize') + 'px';
   pinyin.style.fontSize = pref('pinyinSize') + '%';
   hanViet.style.fontSize = pref('hanVietSize') + '%';
-  pinyin.style.color = pref('pinyinColor');
-  hanViet.style.color = pref('hanVietColor');
-  chinese.style.background = `color-mix(in srgb, ${pref('highlightColor')} ${pref('highlightOpacity')}%, transparent)`;
+  pinyin.style.color = settings.pinyinColor || 'inherit';
+  hanViet.style.color = settings.readingAppearance?.hanVietColor || 'inherit';
+  chinese.style.background = `color-mix(in srgb, ${value('inp-high-color')} ${pref('highlightOpacity')}%, transparent)`;
 }
 
 async function renderKnownSettings(word?: string): Promise<void> {
@@ -3892,4 +3948,70 @@ async function renderKnownSettings(word?: string): Promise<void> {
   } catch {
     list.textContent = t('knownError');
   }
+}
+
+
+
+function renderView(s: ExtensionSettings): void {
+  const py = document.querySelector<HTMLInputElement>('#view-py')!;
+  const hv = document.querySelector<HTMLInputElement>('#view-hv')!;
+  const prefs = s.readingAppearance;
+  const mode = activeSiteState.readingMode;
+  const yt = s.youtube;
+  const views: Record<string, boolean[]> = {
+    web: [/^(pinyin|both)/.test(mode), /^(han_viet|both)/.test(mode)],
+    card: [s.cardPinyin !== false, s.cardHanViet !== false],
+    panel: [!!prefs?.translatePinyin, !!prefs?.translateHanViet],
+    youtube: [yt?.pinyin ?? true, !!yt?.hanViet],
+    meet: [s.showPinyin, !!prefs?.captionHanViet]
+  };
+  [py.checked, hv.checked] = views[readingView];
+  py.disabled = hv.disabled = readingView === 'web' &&
+    (!activeSiteState.supported || activeSiteState.blacklisted || !activeSiteState.hostname);
+  const note = document.getElementById('view-note')!;
+  note.textContent = py.disabled ? t('viewDisabled') : readingView === 'web'
+    ? activeSiteState.hostname : t('viewOnly');
+  for (const button of document.querySelectorAll<HTMLElement>('.reading-tabs button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.view === readingView));
+  }
+  const video = { enabled: true, hideNative: true, opacity: 50, bottom: 5, fontSize: 20, lines: 1, ...yt };
+  for (const field of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-yt]')) {
+    const value = video[field.dataset.yt as keyof typeof video];
+    if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = Boolean(value);
+    else field.value = String(value);
+  }
+  previewAppearance();
+}
+
+function setupReadingViews(): void {
+  const py = document.querySelector<HTMLInputElement>('#view-py')!;
+  const hv = document.querySelector<HTMLInputElement>('#view-hv')!;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('.reading-tabs button')) {
+    button.onclick = () => {
+      readingView = button.dataset.view!;
+      renderView(settings);
+    };
+  }
+  py.onchange = hv.onchange = async () => {
+    const pinyin = py.checked, hanViet = hv.checked;
+    const prefs = settings.readingAppearance;
+    switch (readingView) {
+      case 'web': {
+        const mode = pinyin ? (hanViet ? 'both' : 'pinyin') : hanViet ? 'han_viet' : 'off';
+        document.querySelector<HTMLButtonElement>(`.site-mode-btn[data-reading-mode="${mode}"]`)?.click();
+        return;
+      }
+      case 'card': await saveSettings({ cardPinyin: pinyin, cardHanViet: hanViet }); break;
+      case 'panel': await saveSettings({ readingAppearance: { ...prefs, translatePinyin: pinyin, translateHanViet: hanViet } }); break;
+      case 'meet': await saveSettings({ showPinyin: pinyin, readingAppearance: { ...prefs, captionHanViet: hanViet } }); break;
+      case 'youtube': await saveSettings({ youtube: { ...settings.youtube, pinyin, hanViet } }); break;
+    }
+  };
+  document.getElementById('youtube-options')!.onchange = event => {
+    const field = event.target;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement) || !field.dataset.yt) return;
+    if (!field.value || !field.checkValidity()) return renderView(settings);
+    const value = field instanceof HTMLInputElement && field.type === 'checkbox' ? field.checked : Number(field.value);
+    void saveSettings({ youtube: { ...settings.youtube, [field.dataset.yt]: value } });
+  };
 }

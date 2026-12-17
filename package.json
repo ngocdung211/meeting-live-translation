@@ -1,6 +1,6 @@
 {
   "name": "meeting-live-translation",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Live Bilingual Subtitles (Chinese + Vietnamese) for Google Meet powered by Gemini API with Side Panel History & NotebookLM Export",
   "private": true,
   "type": "module",

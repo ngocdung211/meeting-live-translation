@@ -4,7 +4,7 @@ import { lookupWordDifficulty, toSimplifiedKey } from './chinese-nlp';
 import type { ReadingAnnotationToken, ReadingAppearance } from './types';
 
 export async function knownReadings(prefs?: ReadingAppearance): Promise<Set<string>> {
-  if (prefs?.filterPinyin || prefs?.filterHanViet) {
+  if (prefs?.filterPinyin || prefs?.filterHanViet || prefs?.highlightOpacity) {
     const response = await chrome.runtime.sendMessage({ type: 'KNOWN_WORDS_LIST' }).catch(() => null);
     if (response?.ok && Array.isArray(response.words)) return new Set(response.words);
   }
@@ -13,11 +13,21 @@ export async function knownReadings(prefs?: ReadingAppearance): Promise<Set<stri
 
 export function readingVisibility(text: string, known: Set<string>, prefs?: ReadingAppearance) {
   const key = toSimplifiedKey(text);
-  const familiar = known.has(key) || lookupWordDifficulty(key).level <= (prefs?.hsk ?? 0);
+  const difficulty = lookupWordDifficulty(key);
+  const familiar = known.has(key) || (prefs?.rankLimit === undefined
+    ? difficulty.level <= (prefs?.hsk ?? 0) : difficulty.rank <= prefs.rankLimit);
   return {
+    difficult: !known.has(key) && (prefs?.highlightRank === undefined ? !familiar : difficulty.rank > prefs.highlightRank),
     pinyin: !(familiar && prefs?.filterPinyin),
     hanViet: !(familiar && prefs?.filterHanViet)
   };
+}
+
+export function highlightReading(unit: HTMLElement, prefs: ReadingAppearance | undefined): void {
+  if (prefs?.highlightOpacity && prefs.highlightColor) {
+    const alpha = Math.round(prefs.highlightOpacity * 255 / 100).toString(16).padStart(2, '0');
+    unit.style.backgroundColor = prefs.highlightColor + alpha;
+  }
 }
 
 export async function annotateWords(texts: string[]): Promise<ReadingAnnotationToken[][]> {
@@ -44,21 +54,25 @@ export class CaptionReadings {
   append(parent: HTMLElement, token: AnalyzedToken, settings: CaptionSettings,
     legacyPinyin: boolean, prefix: 'seg' | 'mbt'): void {
     const prefs = settings.readingAppearance;
-    const familiar = this.known.has(token.simplified) || token.level <= (prefs?.hsk ?? 0);
-    const show = prefs?.filterPinyin ? settings.showPinyin && !familiar : legacyPinyin;
-    const base = prefix === 'seg' ? 11 : settings.pinyinFontSize;
+    const familiar = this.known.has(token.simplified) || token.rank <= settings.hidePinyinThreshold;
+    const show = prefs?.rankLimit !== undefined
+      ? settings.showPinyin && !(prefs.filterPinyin && familiar)
+      : prefs?.filterPinyin ? settings.showPinyin && !familiar : legacyPinyin;
+    const base = prefix === 'seg' ? 14.5 : settings.zhFontSize;
     if (show && token.pinyin) {
       const py = parent.ownerDocument.createElement('span');
       py.className = prefix + '-py';
       py.textContent = token.pinyin;
-      if (prefs?.captionPinyinSize) py.style.fontSize = `${base * prefs.captionPinyinSize / 100}px`;
+      if (prefs?.pinyinSize) py.style.fontSize = `${base * prefs.pinyinSize / 100}px`;
+      if (prefs?.pinyinColor) py.style.color = prefs.pinyinColor;
       parent.appendChild(py);
     }
     if (!prefs?.captionHanViet || (prefs.filterHanViet && familiar)) return;
     const hv = parent.ownerDocument.createElement('span');
     hv.className = prefix + '-hv';
     hv.style.order = '3';
-    hv.style.fontSize = `${base * (prefs.captionHanVietSize ?? 100) / 100}px`;
+    hv.style.fontSize = `${base * (prefs.hanVietSize ?? 67) / 100}px`;
+    if (prefs.hanVietColor) hv.style.color = prefs.hanVietColor;
     parent.appendChild(hv);
     if (!this.pending.size) queueMicrotask(() => this.fillLabels());
     const nodes = this.pending.get(token.surface) ?? [];

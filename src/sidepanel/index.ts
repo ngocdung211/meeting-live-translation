@@ -185,7 +185,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
     lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
-    quickGroup: 'Cài đặt chung',
+    quickGroup: 'Cài đặt chung · Cơ bản',
     aiGroup: 'Khóa API & mô hình AI',
     generalGroup: 'Giọng đọc, phím tắt & quyền riêng tư',
     viewWeb: 'Web',
@@ -203,8 +203,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
 
     translationGroup: 'Dịch thuật',
     appearanceGroup: 'Giao diện thẻ dịch',
-    learningGroup: 'Đọc & học',
-    liveGroup: 'Khung phụ đề YouTube & Meet',
     keyboardGroup: 'Phím tắt',
     privacyGroup: 'Quyền riêng tư & dữ liệu',
     settingsSearch: 'Tìm cài đặt',
@@ -224,7 +222,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusTranslationError: 'Chưa dịch được. Kiểm tra kết nối hoặc thử lại.',
     statusGoogleFallback: 'Đang dùng bản dịch Google Translate',
     statusEngineSaveError: 'Không lưu được nguồn dịch. Vui lòng chọn lại.',
-    secCaptionText: 'CHỮ PHỤ ĐỀ',
     colPinyin: 'Màu Pinyin',
     translationUnavailable: 'Chưa dịch được',
     statusNoMeet: 'Chưa mở Google Meet',
@@ -248,8 +245,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secPreview: 'XEM TRƯỚC',
     presetDark: 'Tối',
     presetLight: 'Sáng',
-    secLang: 'NGÔN NGỮ & DỊCH',
-    lblSourceLang: 'Ngôn ngữ họp',
+    lblSourceLang: 'Dịch từ',
     lblTargetLang: 'Dịch sang',
     lblEngine: 'Nguồn dịch',
     btnShowKey: 'Hiện',
@@ -269,7 +265,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnResetPos: 'Đặt lại vị trí',
     pipTip:
       'Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.',
-    secAdvanced: 'Tuỳ chỉnh nâng cao',
+    secAdvanced: 'Cài đặt nâng cao',
     secAiModels: 'MODEL AI & NGỮ CẢNH',
     lblLiveModel: 'Model dịch chính',
     lblFallbackModel: 'Model dự phòng',
@@ -331,7 +327,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCopyFail: 'Lỗi — Thử lại',
     btnRetry: 'Thử lại',
     btnExplain: 'Giải thích',
-    secPageTranslation: 'DỊCH TRANG & BỘ NHỚ ĐỆM',
     cardReadings: 'Thẻ dịch',
     translateReadings: 'Dịch ở bảng bên',
     captionReadings: 'Phụ đề trực tiếp',
@@ -426,7 +421,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
     lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
-    quickGroup: 'General settings',
+    quickGroup: 'General settings · Basics',
     aiGroup: 'API keys & AI models',
     generalGroup: 'Speech, shortcuts & privacy',
     viewWeb: 'Web',
@@ -444,8 +439,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
 
     translationGroup: 'Translation',
     appearanceGroup: 'Translation card appearance',
-    learningGroup: 'Reading & Learning',
-    liveGroup: 'YouTube & Meet overlays',
     keyboardGroup: 'Keyboard Shortcuts',
     privacyGroup: 'Privacy & Data',
     settingsSearch: 'Search settings',
@@ -465,7 +458,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusTranslationError: 'Translation unavailable. Check the connection or retry.',
     statusGoogleFallback: 'Showing Google Translate',
     statusEngineSaveError: 'Could not save the engine. Please select it again.',
-    secCaptionText: 'CAPTION TEXT',
     colPinyin: 'Pinyin color',
     translationUnavailable: 'Translation unavailable',
     statusNoMeet: 'Google Meet not open',
@@ -489,8 +481,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secPreview: 'PREVIEW',
     presetDark: 'Dark',
     presetLight: 'Light',
-    secLang: 'LANGUAGE & ENGINE',
-    lblSourceLang: 'Meeting language',
+    lblSourceLang: 'Translate from',
     lblTargetLang: 'Translate to',
     lblEngine: 'Engine',
     btnShowKey: 'Show',
@@ -572,7 +563,6 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCopyFail: 'Failed — Retry',
     btnRetry: 'Retry',
     btnExplain: 'Explain',
-    secPageTranslation: 'PAGE TRANSLATION & CACHE',
     cardReadings: 'Card',
     translateReadings: 'Side Panel Translate',
     captionReadings: 'Live Captions',
@@ -853,6 +843,13 @@ function updateLiveStatusBar(): void {
   updateMicControls();
 }
 
+function readingModeLabel(mode: ReadingMode): string {
+  if (mode === 'off') return t('readingOff');
+  const base = mode.startsWith('both') ? t('readingBoth')
+    : mode.startsWith('han_viet') ? t('readingHanViet') : 'Pinyin';
+  return mode.endsWith('_char') ? base + ' · ' + t('readingCharacters') : base;
+}
+
 function renderCurrentSiteBar(): void {
   const hostEl = document.getElementById('current-site-host');
   const blacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement | null;
@@ -888,10 +885,12 @@ function renderCurrentSiteBar(): void {
   const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
   if (settings && readingView === 'web') renderView(settings);
   const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
+  document.getElementById('current-reading-mode')!.textContent = readingModeLabel(effectiveMode);
   for (const btn of modeBtns) {
     const mode = btn.dataset.readingMode as ReadingMode | undefined;
     const grouping = btn.id === 'site-character-mode';
     const isActive = grouping ? effectiveMode.endsWith('_char') : mode === effectiveMode.replace(/_char$/, '');
+    btn.hidden = !grouping && isActive;
     btn.disabled = disableModes || (grouping && effectiveMode === 'off');
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-pressed', String(isActive));
@@ -953,6 +952,11 @@ function setupCurrentSiteBar(): void {
           }
           settings = { ...settings, siteReadingModes: nextModes };
           renderSiteReadingModes(settings);
+        }
+        const menu = btn.closest('details')!;
+        if (menu.open) {
+          menu.open = false;
+          menu.querySelector('summary')?.focus();
         }
         renderCurrentSiteBar();
       }
@@ -2423,13 +2427,6 @@ function setupSettingsActions(): void {
   const savePinyinColor = () => saveSettings({ pinyinColor: pinyinColor.value }).catch(console.warn);
   pinyinColor.addEventListener('change', savePinyinColor);
 
-  const advDetails = document.getElementById('advanced-settings') as HTMLDetailsElement | null;
-  advDetails?.addEventListener('toggle', () => {
-    if (advDetails.open) {
-      advDetails.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  });
-
   document.getElementById('btn-reset-overlay-pos')?.addEventListener('click', async () => {
     await saveSettings({
       overlayWidth: undefined, overlayHeight: DEFAULT_OVERLAY_HEIGHT,
@@ -2931,12 +2928,9 @@ function renderSiteReadingModes(s: ExtensionSettings): void {
     );
 
     for (const choice of ACTIVE_READING_MODES) {
-      const label = choice.startsWith('both') ? t('readingBoth')
-        : choice.startsWith('han_viet') ? t('readingHanViet') : 'Pinyin';
-      const suffix = choice.endsWith('_char') ? ' · ' + t('readingCharacters') : '';
       const option = document.createElement('option');
       option.value = choice;
-      option.textContent = label + suffix;
+      option.textContent = readingModeLabel(choice);
       modeSelect.append(option);
     }
     modeSelect.value = mode;
@@ -3846,6 +3840,7 @@ function setupSettingsSearch(): void {
   const search = document.querySelector<HTMLInputElement>('#settings-search')!;
   const groups = document.querySelectorAll<HTMLDetailsElement>('#tab-settings > details');
   const previous = new Map<HTMLDetailsElement, boolean>();
+  let beforeSearch: string | undefined;
   for (const group of groups) {
     group.addEventListener('toggle', () => {
       if (!group.open || group.id === 'quick-settings' || search.value.trim()) return;
@@ -3855,6 +3850,22 @@ function setupSettingsSearch(): void {
   const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\p{M}]/gu, '').replaceAll('đ', 'd');
   search.oninput = () => {
     const query = fold(search.value.trim());
+    // Search across views without exposing several sets of controls at once.
+    if (query) beforeSearch ??= readingView;
+    const matches = new Set<string>();
+    if (query) {
+      for (const section of document.querySelectorAll<HTMLElement>('[data-settings-view], .reading-tabs button')) {
+        if (fold(section.textContent || '').includes(query)) {
+          matches.add(section.dataset.settingsView ?? section.dataset.view!);
+        }
+      }
+    }
+    const view = matches.size === 1 ? [...matches][0] : beforeSearch;
+    if (view && view !== readingView) {
+      readingView = view;
+      renderView(settings);
+    }
+    if (!query) beforeSearch = undefined;
     for (const group of groups) {
       group.hidden = !fold(group.textContent || '').includes(query);
       for (const section of [group, ...group.querySelectorAll<HTMLDetailsElement>('details')]) {
@@ -3924,7 +3935,10 @@ function previewAppearance(): void {
     : readingView === 'meet' ? settings.zhFontSize
     : readingView === 'card' ? Number(value('cardChineseSize')) : 18;
   preview.style.fontSize = base + 'px';
-  vietnamese.style.fontSize = value('cardVietnameseSize') + 'px';
+  const translationSize = readingView === 'youtube' ? Math.round(base * 0.9)
+    : readingView === 'meet' ? settings.viFontSize
+    : readingView === 'card' ? Number(value('cardVietnameseSize')) : 14;
+  vietnamese.style.fontSize = translationSize + 'px';
   pinyin.style.fontSize = pref('pinyinSize') + '%';
   hanViet.style.fontSize = pref('hanVietSize') + '%';
   pinyin.style.color = settings.pinyinColor || 'inherit';
@@ -3955,6 +3969,9 @@ async function renderKnownSettings(word?: string): Promise<void> {
 
 
 function renderView(s: ExtensionSettings): void {
+  for (const section of document.querySelectorAll<HTMLElement>('[data-settings-view]')) {
+    section.hidden = section.dataset.settingsView !== readingView;
+  }
   const py = document.querySelector<HTMLInputElement>('#view-py')!;
   const hv = document.querySelector<HTMLInputElement>('#view-hv')!;
   const prefs = s.readingAppearance;
@@ -4009,11 +4026,11 @@ function setupReadingViews(): void {
       case 'youtube': await saveSettings({ youtube: { ...settings.youtube, pinyin, hanViet } }); break;
     }
   };
-  document.getElementById('youtube-options')!.onchange = event => {
+  document.getElementById('quick-settings')!.addEventListener('change', event => {
     const field = event.target;
     if (!(field instanceof HTMLInputElement || field instanceof HTMLSelectElement) || !field.dataset.yt) return;
     if (!field.value || !field.checkValidity()) return renderView(settings);
     const value = field instanceof HTMLInputElement && field.type === 'checkbox' ? field.checked : Number(field.value);
     void saveSettings({ youtube: { ...settings.youtube, [field.dataset.yt]: value } });
-  };
+  });
 }

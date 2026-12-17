@@ -2133,3 +2133,10 @@ input.box-height-field {
 #quick-settings .row-item input[type="number"] { width: 5em; }
 #known-settings { flex: none; }
 #known-settings-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+#current-reading-mode { margin-inline-start: 6px; color: var(--text); }
+#tab-settings [hidden], .site-mode-btn[hidden] { display: none; }
+#quick-settings [data-settings-view] { min-width: 0; }
+#quick-settings > .group-title { padding-inline: 2px; }
+#advanced-settings .advanced-body { padding: 8px; }
+#advanced-settings [data-yt][type=range] { width: 45%; }

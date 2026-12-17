@@ -146,6 +146,10 @@ describe('Side Panel Current Site Bar & Workspace', () => {
     expect(blacklistBtn.getAttribute('aria-pressed')).toBe('false');
     expect(offBtn.getAttribute('aria-pressed')).toBe('true');
 
+    const dropdown = document.querySelector<HTMLDetailsElement>('.site-bar-reading')!;
+    const choice = document.getElementById('current-reading-mode')!;
+    expect(choice.textContent).toBe('Tắt');
+    dropdown.open = true;
     pinyinBtn.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(env.sendMessage).toHaveBeenCalledWith({
@@ -153,6 +157,9 @@ describe('Side Panel Current Site Bar & Workspace', () => {
       hostname: 'zh.wikipedia.org',
       mode: 'pinyin'
     });
+    expect(choice.textContent).toBe('Pinyin');
+    expect(dropdown.open).toBe(false);
+    expect(pinyinBtn.hidden).toBe(true);
     expect(pinyinBtn.getAttribute('aria-pressed')).toBe('true');
     expect(offBtn.getAttribute('aria-pressed')).toBe('false');
 
@@ -164,6 +171,7 @@ describe('Side Panel Current Site Bar & Workspace', () => {
     expect(env.sendMessage).toHaveBeenCalledWith({
       type: 'SET_SITE_READING_MODE', hostname: 'zh.wikipedia.org', mode: 'both_char'
     });
+    expect(choice.textContent).toBe('Cả hai · Từng chữ');
     expect(both.getAttribute('aria-pressed')).toBe('true');
 
     // Blacklisting disables Reading Mode buttons and sets readingMode back to off

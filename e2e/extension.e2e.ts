@@ -382,7 +382,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
     await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(1);
-    await panel.locator('summary[data-i18n="appearanceGroup"]').click();
+    await panel.locator('#advanced-settings > summary').click();
     for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56, cardChineseSize: 36, cardVietnameseSize: 28})) {
       await panel.locator('#' + id).fill(String(size), {timeout: 3000});
       await panel.locator('#' + id).press('Tab');
@@ -566,7 +566,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
 
     // Verify Settings UI exposes Ticket #10 controls
     await sidePanelPage.locator('#top-tab-settings').click();
-    await sidePanelPage.locator('summary[data-i18n="learningGroup"]').click();
+    await sidePanelPage.locator('[data-view="web"]').click();
+    await sidePanelPage.locator('#advanced-settings > summary').click();
     await expect(sidePanelPage.locator('#chk-web-learning-enabled')).toBeVisible();
     await expect(sidePanelPage.locator('#chk-web-hover-lookup')).toBeVisible();
     await expect(sidePanelPage.locator('#chk-web-selection-lookup')).toBeVisible();
@@ -577,7 +578,6 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(sidePanelPage.locator('#gemini-vault-notice')).toBeVisible();
     await expect(sidePanelPage.locator('#site-blacklist-group')).toBeVisible();
 
-    await sidePanelPage.locator('summary[data-i18n="translationGroup"]').click();
     await expect(sidePanelPage.locator('#sel-page-translation-mode')).toBeVisible();
     // 5. Reading Mode (Pinyin / Hán Việt / Off) toggle & exact DOM restoration preserving links & event handlers
     const originalHtml = await page.locator('#reading-container').innerHTML();
@@ -645,6 +645,19 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
     const quick = panel.locator('#quick-settings');
+    await expect(quick.locator('select').first()).toHaveId('sel-source-lang');
+    await expect(quick.locator('#sel-page-translation-mode')).toBeVisible();
+    await expect(quick.locator('#cardChineseSize')).toBeVisible();
+    await expect(quick.locator('#sel-hide-lookup-preset')).toBeVisible();
+    await expect(quick.locator('#cardWidth')).toBeHidden();
+    await expect(panel.locator('#tab-settings > details').last()).toHaveId('ai-settings');
+    await quick.locator('[data-view="youtube"]').click();
+    await expect(quick.locator('[data-yt="fontSize"]')).toBeVisible();
+    await expect(quick.locator('#cardChineseSize')).toBeHidden();
+    await quick.locator('[data-view="meet"]').click();
+    await expect(quick.locator('#font-levels-zh')).toBeVisible();
+    await expect(quick.locator('[data-yt="fontSize"]')).toBeHidden();
+    await quick.locator('[data-view="card"]').click();
     await expect(quick.locator('#view-py')).toBeVisible();
     await expect(quick.locator('#view-hv')).toBeVisible();
     await expect(quick.locator('#sel-hide-pinyin-preset')).toBeVisible();
@@ -693,6 +706,12 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.locator('#top-tab-settings').click();
     const search = panel.locator('#settings-search');
     await expect(search).toHaveAccessibleName('Tìm cài đặt');
+    await search.fill('vi tri tu day');
+    await expect(panel.locator('[data-yt="bottom"]')).toBeVisible();
+    await expect(panel.locator('#cardChineseSize')).toBeHidden();
+    await search.clear();
+    await expect(panel.locator('#cardChineseSize')).toBeVisible();
+    await expect(panel.locator('#advanced-settings')).toHaveJSProperty('open', false);
     await search.fill('giao dien');
     const appearance = panel.locator('#tab-settings > details:visible > summary');
     await appearance.press('Enter');

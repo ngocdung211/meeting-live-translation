@@ -8,5 +8,5 @@ We keep the existing vanilla TypeScript, `esbuild`, plain CSS Shadow DOM, and `V
 
 ## Consequences
 
-- In-page UI (shared `dictionary-popup.ts`, selection trigger) and the four Side Panel tabs stay lightweight with zero framework bundle overhead.
+- In-page UI (shared `dictionary-popup.ts`, selection trigger) and the five Side Panel tabs stay lightweight with zero framework bundle overhead.
 - All new UI components follow the existing imperative DOM and Shadow DOM conventions.

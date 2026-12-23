@@ -18,6 +18,9 @@ it('chooses the first exact phrase containing the anchor and resolves both scrip
     senses: [{ meaning: 'ngân hàng', pos: 'Danh từ' }]
   });
   expect((await lookupCaptionDictionary('银行'))?.traditional).toBe('銀行');
+  expect((await lookupCaptionDictionary('外勞'))?.readings[0].senses.map(s => s.meaning)).toEqual([
+    'viết tắt của 外籍勞工 (外籍劳工) — wài jí láo gōng', 'lao động nước ngoài'
+  ]);
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
 

@@ -227,7 +227,7 @@ export interface ExtensionSettings {
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
-  pageTranslationMode?: 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+  pageTranslationMode?: PageTranslationMode;
   pageOnlineConsent?: boolean;
   localOnlySites?: string[];
   pageTranslationCacheEnabled: boolean;
@@ -443,7 +443,8 @@ export interface PendingDictionaryDetails {
   createdAt: number;
 }
 
-export type PageTranslationMode = 'auto_local' | 'local_only' | 'remote_fallback';
+export type PageTranslationMode = 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+export type PageTranslationRequestMode = 'auto_local' | 'local_only' | 'remote_fallback' | 'ai_first';
 
 export interface PendingPageTranslation {
   text: string;
@@ -658,7 +659,7 @@ export type RuntimeMessage =
       text: string;
       sourceLanguage?: string;
       targetLanguage?: string;
-      mode?: PageTranslationMode;
+      mode?: PageTranslationRequestMode;
       explain?: boolean;
       allowRemoteFallback?: boolean;
       bypassCache?: boolean;

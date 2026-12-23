@@ -185,16 +185,16 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
     lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
-    quickGroup: 'Cài đặt chung · Cơ bản',
+    quickGroup: 'Cài đặt chung',
     aiGroup: 'Khóa API & mô hình AI',
     generalGroup: 'Giọng đọc, phím tắt & quyền riêng tư',
     viewWeb: 'Web',
     viewPanel: 'Bảng dịch',
     viewMeet: 'Họp',
-    sharedStyles: 'Kiểu chữ dùng chung',
+    viewGroup: 'Cài đặt theo chức năng',
     ytEnabled: 'Bật phụ đề',
     ytNative: 'Ẩn CC gốc khi đang dịch',
-    ytSize: 'Cỡ chữ (px)',
+    ytSize: 'Cỡ chữ',
     ytBottom: 'Vị trí từ đáy',
     ytOpacity: 'Độ đậm nền',
     ytLines: 'Số cụm phụ đề',
@@ -337,8 +337,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
     cardWidth: 'Chiều rộng thẻ (px)',
     cardIconSize: 'Biểu tượng chọn (px)',
-    cardChineseSize: 'Chữ Hán (px)',
-    cardVietnameseSize: 'Tiếng Việt (px)',
+    cardChineseSize: 'Chữ Hán',
+    cardVietnameseSize: 'Tiếng Việt',
     cardSystem: 'Hệ thống', cardLight: 'Sáng', cardDark: 'Tối',
     cardTheme: 'Giao diện thẻ',
     lblWebLearningEnabled: 'Bật chế độ học & đọc trên web (Reading Mode)',
@@ -421,16 +421,16 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
     lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
-    quickGroup: 'General settings · Basics',
+    quickGroup: 'General settings',
     aiGroup: 'API keys & AI models',
     generalGroup: 'Speech, shortcuts & privacy',
     viewWeb: 'Web',
     viewPanel: 'Panel',
     viewMeet: 'Meet',
-    sharedStyles: 'Shared across all views',
+    viewGroup: 'Settings by view',
     ytEnabled: 'Enable subtitles',
     ytNative: 'Hide original CC while active',
-    ytSize: 'Text size (px)',
+    ytSize: 'Text size',
     ytBottom: 'Bottom offset',
     ytOpacity: 'Background opacity',
     ytLines: 'Caption blocks',
@@ -573,8 +573,8 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     secWebReading: 'WEB READING & LOOKUP',
     cardWidth: 'Card width (px)',
     cardIconSize: 'Selection icon (px)',
-    cardChineseSize: 'Chinese text (px)',
-    cardVietnameseSize: 'Vietnamese text (px)',
+    cardChineseSize: 'Chinese text',
+    cardVietnameseSize: 'Vietnamese text',
     cardSystem: 'System', cardLight: 'Light', cardDark: 'Dark',
     cardTheme: 'Card theme',
     lblWebLearningEnabled: 'Enable web reading & learning (Reading Mode)',
@@ -885,7 +885,9 @@ function renderCurrentSiteBar(): void {
   const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
   if (settings && readingView === 'web') renderView(settings);
   const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
-  document.getElementById('current-reading-mode')!.textContent = readingModeLabel(effectiveMode);
+  const modeLabel = document.getElementById('current-reading-mode')!;
+  modeLabel.textContent = readingModeLabel(effectiveMode);
+  modeLabel.classList.toggle('active', effectiveMode !== 'off');
   for (const btn of modeBtns) {
     const mode = btn.dataset.readingMode as ReadingMode | undefined;
     const grouping = btn.id === 'site-character-mode';
@@ -2408,7 +2410,7 @@ function setupSettingsActions(): void {
   const highRng = document.getElementById('rng-high-level') as HTMLInputElement;
   const highNum = document.getElementById('inp-high-level') as HTMLInputElement;
 
-  setupCaptionFontSizes();
+  setupFontSizes();
   const engineSelect = document.getElementById('sel-translation-mode') as HTMLSelectElement;
   const engineStatus = document.getElementById('engine-save-status') as HTMLElement;
   engineSelect.addEventListener('change', async () => {
@@ -2733,7 +2735,7 @@ function setupSettingsActions(): void {
       groqTestResultEl.textContent = 'Storage error. Retry saving.';
     }
   };
-  for (const id of ['cardWidth', 'cardIconSize', 'cardChineseSize', 'cardVietnameseSize']) {
+  for (const id of ['cardWidth', 'cardIconSize']) {
     const input = document.querySelector<HTMLInputElement>('#' + id);
     input?.addEventListener('change', () => {
       const size = Math.min(Number(input.max), Math.max(Number(input.min), input.valueAsNumber || Number(input.defaultValue)));
@@ -3080,28 +3082,42 @@ function populateSpeechVoiceOptions(s: ExtensionSettings): void {
   hintEl?.classList.toggle('hidden', voices.length > 0);
 }
 
-const CAPTION_FONT_SIZES = [
+const FONT_SIZES = [
+  { row: 'cardChineseSize', setting: 'cardChineseSize', sizes: [14, 16, 18, 24, 36] },
+  { row: 'cardVietnameseSize', setting: 'cardVietnameseSize', sizes: [12, 13, 14, 18, 28] },
+  { row: 'ytSize', setting: 'fontSize', sizes: [12, 16, 20, 28, 36] },
+  { row: 'pinyin', setting: 'pinyinSize', sizes: [50, 65, 85, 120, 150] },
+  { row: 'hanViet', setting: 'hanVietSize', sizes: [50, 65, 85, 120, 150] },
   { row: 'zh', setting: 'zhFontSize', sizes: [12, 15, 18, 24, 32] },
   { row: 'vi', setting: 'viFontSize', sizes: [11, 13, 15, 20, 27] },
   { row: 'gloss', setting: 'glossFontSize', sizes: [9, 10, 11, 14, 18] }
 ] as const;
 
-function setupCaptionFontSizes(): void {
-  for (const { row, setting, sizes } of CAPTION_FONT_SIZES) {
+function setupFontSizes(): void {
+  for (const { row, setting, sizes } of FONT_SIZES) {
     const group = document.getElementById(`font-levels-${row}`)!;
     sizes.forEach((size, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.textContent = 'A';
       button.style.fontSize = `${12 + index * 3}px`;
-      button.addEventListener('click', () => saveSettings({ [setting]: size }).catch(console.warn));
+      button.addEventListener('click', () => {
+        if (setting === 'pinyinSize' || setting === 'hanVietSize') {
+          const readingAppearance = normalizeReadingAppearance({ ...settings.readingAppearance, [setting]: size });
+          saveSettings({ readingAppearance }).catch(console.warn);
+        } else if (setting === 'fontSize') {
+          saveSettings({ youtube: { ...settings.youtube, fontSize: size } }).catch(console.warn);
+        } else {
+          saveSettings({ [setting]: size }).catch(console.warn);
+        }
+      });
       group.append(button);
     });
   }
-  syncCaptionFontSizes(settings);
+  syncFontSizes(settings);
 }
 
-function syncCaptionFontSizes(current: ExtensionSettings): void {
+function syncFontSizes(current: ExtensionSettings): void {
   const en = current.uiLocale === 'en';
   const levels = en
     ? ['Very small', 'Small', 'Medium', 'Large', 'Very large']
@@ -3110,14 +3126,18 @@ function syncCaptionFontSizes(current: ExtensionSettings): void {
     '--seg-gloss-size',
     `${current.glossFontSize || 11}px`
   );
-  for (const { row, setting, sizes } of CAPTION_FONT_SIZES) {
+  for (const { row, setting, sizes } of FONT_SIZES) {
     const group = document.getElementById(`font-levels-${row}`);
-    const currentVal = current[setting] ?? DEFAULT_SETTINGS[setting];
+    const relative = setting === 'pinyinSize' || setting === 'hanVietSize';
+    const currentVal = relative ? normalizeReadingAppearance(current.readingAppearance)[setting]
+      : setting === 'fontSize' ? current.youtube?.fontSize ?? 20
+      : current[setting] ?? DEFAULT_SETTINGS[setting] ?? sizes[2];
+    // Highlight the nearest preset without rewriting a saved custom size.
     const active = [...sizes].reduce((closest, size) =>
       Math.abs(size - currentVal) < Math.abs(closest - currentVal) ? size : closest
     );
     group?.querySelectorAll('button').forEach((button, index) => {
-      const label = `${levels[index]} (${sizes[index]} px)`;
+      const label = `${levels[index]} (${sizes[index]}${relative ? '%' : ' px'})`;
       button.title = label;
       button.setAttribute('aria-label', label);
       button.setAttribute('aria-pressed', String(sizes[index] === active));
@@ -3219,10 +3239,6 @@ function populateSettingsForm(s: ExtensionSettings): void {
   if (cardWidth) cardWidth.value = String(s.cardWidth ?? 390);
   const cardIconSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardIconSize');
   if (cardIconSize) cardIconSize.value = String(s.cardIconSize ?? 34);
-  const cardChineseSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardChineseSize');
-  if (cardChineseSize) cardChineseSize.value = String(s.cardChineseSize ?? 18);
-  const cardVietnameseSize = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardVietnameseSize');
-  if (cardVietnameseSize) cardVietnameseSize.value = String(s.cardVietnameseSize ?? 14);
   const cardTheme = document.querySelector<HTMLInputElement | HTMLSelectElement>('#cardTheme');
   if (cardTheme) cardTheme.value = String(s.cardTheme ?? 'system');
   const webSelChk = document.getElementById('chk-web-selection-lookup') as HTMLInputElement | null;
@@ -3316,7 +3332,7 @@ function populateSettingsForm(s: ExtensionSettings): void {
   (document.getElementById('rng-high-level') as HTMLInputElement).value = String(highVal);
   (document.getElementById('inp-high-level') as HTMLInputElement).value = String(highVal);
 
-  syncCaptionFontSizes(s);
+  syncFontSizes(s);
   (document.getElementById('inp-pinyin-color') as HTMLInputElement).value =
     s.pinyinColor || s.zhColor;
   (document.getElementById('inp-zh-color') as HTMLInputElement).value = s.zhColor || '#ffffff';
@@ -3843,8 +3859,8 @@ function setupSettingsSearch(): void {
   let beforeSearch: string | undefined;
   for (const group of groups) {
     group.addEventListener('toggle', () => {
-      if (!group.open || group.id === 'quick-settings' || search.value.trim()) return;
-      for (const other of groups) if (other !== group && other.id !== 'quick-settings') other.open = false;
+      if (!group.open || group.hasAttribute('data-basic') || search.value.trim()) return;
+      for (const other of groups) if (other !== group && !other.hasAttribute('data-basic')) other.open = false;
     });
   }
   const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\p{M}]/gu, '').replaceAll('đ', 'd');
@@ -3926,21 +3942,19 @@ function previewAppearance(): void {
   pinyin.hidden = !document.querySelector<HTMLInputElement>('#view-py')!.checked;
   hanViet.hidden = !document.querySelector<HTMLInputElement>('#view-hv')!.checked;
   vietnamese.hidden = readingView === 'web';
-  for (const slider of document.querySelectorAll<HTMLInputElement>('.reading-scale input[type=range]')) {
-    slider.nextElementSibling!.textContent = slider.value + '%';
-  }
+  const prefs = normalizeReadingAppearance(settings.readingAppearance);
   preview.style.colorScheme = value('cardTheme') === 'system' ? 'light dark' : value('cardTheme');
   preview.style.width = value('cardWidth') + 'px';
   const base = readingView === 'youtube' ? settings.youtube?.fontSize ?? 20
     : readingView === 'meet' ? settings.zhFontSize
-    : readingView === 'card' ? Number(value('cardChineseSize')) : 18;
+    : readingView === 'card' ? settings.cardChineseSize ?? 18 : 18;
   preview.style.fontSize = base + 'px';
   const translationSize = readingView === 'youtube' ? Math.round(base * 0.9)
     : readingView === 'meet' ? settings.viFontSize
-    : readingView === 'card' ? Number(value('cardVietnameseSize')) : 14;
+    : readingView === 'card' ? settings.cardVietnameseSize ?? 14 : 14;
   vietnamese.style.fontSize = translationSize + 'px';
-  pinyin.style.fontSize = pref('pinyinSize') + '%';
-  hanViet.style.fontSize = pref('hanVietSize') + '%';
+  pinyin.style.fontSize = prefs.pinyinSize + '%';
+  hanViet.style.fontSize = prefs.hanVietSize + '%';
   pinyin.style.color = settings.pinyinColor || 'inherit';
   hanViet.style.color = settings.readingAppearance?.hanVietColor || 'inherit';
   chinese.style.background = `color-mix(in srgb, ${value('inp-high-color')} ${pref('highlightOpacity')}%, transparent)`;

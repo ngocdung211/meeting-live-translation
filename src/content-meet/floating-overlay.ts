@@ -377,6 +377,7 @@ export class FloatingSubtitleOverlay {
   // Picture-in-Picture window state
   private pipWindow: Window | null = null;
   private pipRootEl: HTMLDivElement | null = null;
+  private pendingPipScroll: HTMLDivElement | null = null;
   private pipScrollEl: HTMLDivElement | null = null;
   private pipJumpBtnEl: HTMLButtonElement | null = null;
   private pipAutoScroll = true;
@@ -1081,9 +1082,11 @@ export class FloatingSubtitleOverlay {
       this.pipWindow.close();
       this.pipWindow = null;
       this.pipRootEl = null;
+      this.pendingPipScroll = null;
       this.pipScrollEl = null;
       this.pipJumpBtnEl = null;
       this.syncBoxVisibility();
+      this.renderSegmentsFull();
       return false;
     }
 
@@ -1169,9 +1172,11 @@ export class FloatingSubtitleOverlay {
       this.pipCaptionLookup = null;
       this.pipWindow = null;
       this.pipRootEl = null;
+      this.pendingPipScroll = null;
       this.pipScrollEl = null;
       this.pipJumpBtnEl = null;
       this.syncBoxVisibility();
+      this.renderSegmentsFull();
     });
 
     this.applyCssVars(root);
@@ -1342,9 +1347,10 @@ export class FloatingSubtitleOverlay {
       }
     }
 
-    this.patchSegmentInContainer(this.scrollEl, seg, this.autoScroll, this.emptyEl);
     if (this.pipScrollEl && this.pipWindow && !this.pipWindow.closed) {
       this.patchSegmentInContainer(this.pipScrollEl, seg, this.pipAutoScroll);
+    } else {
+      this.patchSegmentInContainer(this.scrollEl, seg, this.autoScroll, this.emptyEl);
     }
     this.syncJumpButtonVisibility();
   }
@@ -1425,7 +1431,8 @@ export class FloatingSubtitleOverlay {
             glossEl.textContent = cached;
           } else {
             this.inlineGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
-              this.applyResolvedGloss(gKey, gloss);
+              // Each occurrence has its own callback, even when the request is batched.
+              glossEl.textContent = gloss;
             });
           }
           wordEl.appendChild(glossEl);
@@ -1482,21 +1489,6 @@ export class FloatingSubtitleOverlay {
       srcEl.className = 'mbt-plain-src';
       appendTextWithClauseGaps(srcEl, sourceText);
       srcWrap.replaceChildren(srcEl);
-    }
-  }
-
-  private applyResolvedGloss(glossKey: string, gloss: string): void {
-    const containers: Array<HTMLDivElement | null> = [
-      this.scrollEl,
-      this.pipScrollEl && this.pipWindow && !this.pipWindow.closed ? this.pipScrollEl : null
-    ];
-    for (const container of containers) {
-      if (!container) continue;
-      container.querySelectorAll<HTMLElement>('.mbt-word[data-gloss-key]').forEach((wordEl) => {
-        if (wordEl.dataset.glossKey !== glossKey) return;
-        const glossEl = wordEl.querySelector<HTMLElement>('.mbt-gloss');
-        if (glossEl) glossEl.textContent = gloss;
-      });
     }
   }
 
@@ -1602,7 +1594,17 @@ export class FloatingSubtitleOverlay {
       }
     }
 
-    if (stickBottom) {
+    if (stickBottom && container === this.pipScrollEl && this.pipWindow) {
+      // One layout read per PiP frame, even when multiple translations arrive together.
+      if (this.pendingPipScroll !== container) {
+        this.pendingPipScroll = container;
+        this.pipWindow.requestAnimationFrame(() => {
+          if (this.pendingPipScroll !== container) return;
+          this.pendingPipScroll = null;
+          if (this.pipAutoScroll && !this.disposed) container.scrollTop = container.scrollHeight;
+        });
+      }
+    } else if (stickBottom) {
       container.scrollTop = container.scrollHeight;
     } else if (anchor && container.contains(anchor.el)) {
       const containerTop = container.getBoundingClientRect().top;
@@ -1658,9 +1660,10 @@ export class FloatingSubtitleOverlay {
   }
 
   private renderSegmentsFull(): void {
-    this.rebuildAllInContainer(this.scrollEl, this.autoScroll, this.emptyEl);
     if (this.pipScrollEl && this.pipWindow && !this.pipWindow.closed) {
       this.rebuildAllInContainer(this.pipScrollEl, this.pipAutoScroll);
+    } else {
+      this.rebuildAllInContainer(this.scrollEl, this.autoScroll, this.emptyEl);
     }
     this.syncJumpButtonVisibility();
   }

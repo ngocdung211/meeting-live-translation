@@ -16,12 +16,13 @@ describe('Caption controls', () => {
     expect(root?.querySelector('style')?.textContent).toContain('min(1050px, 90vw)');
   });
 
-  it('shares the Pinyin slider while retaining source and translation font controls', () => {
+  it('shares reading presets while retaining source and translation font controls', () => {
     const document = new DOMParser().parseFromString(
       captionHtml(),
       'text/html'
     );
-    expect(document.querySelector('#pinyin-size[type="range"]')).not.toBeNull();
+    expect(document.querySelector('#shared-settings #chk-enable-level-color')).not.toBeNull();
+    expect(document.querySelectorAll('#shared-settings .font-levels')).toHaveLength(2);
     expect(document.querySelectorAll('#inp-pinyin-color')).toHaveLength(1);
     for (const row of ['zh', 'vi']) {
       expect(document.querySelector(`#font-levels-${row}[role="group"]`)).not.toBeNull();
@@ -140,6 +141,18 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     document.body.innerHTML = captionHtml();
     await import('../src/sidepanel/index');
     await vi.advanceTimersByTimeAsync(0);
+
+    for (const row of ['cardChineseSize', 'cardVietnameseSize', 'ytSize', 'pinyin', 'hanViet']) {
+      const buttons = document.querySelectorAll<HTMLButtonElement>(`#font-levels-${row} button`);
+      expect(buttons).toHaveLength(5);
+      buttons[3].click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(buttons[3].getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(records.mbt_settings_v1).toMatchObject({
+      cardChineseSize: 24, cardVietnameseSize: 18, youtube: { fontSize: 28 },
+      readingAppearance: { pinyinSize: 120, hanVietSize: 120 }
+    });
 
     const sizes = document.querySelectorAll<HTMLButtonElement>('#font-levels-zh button');
     expect(sizes).toHaveLength(5);

@@ -1304,11 +1304,6 @@ input.box-height-field {
   color: var(--text);
 }
 
-.dict-hanviet-note {
-  font-size: 11px;
-  color: var(--muted);
-}
-
 .dict-tag {
   display: inline-block;
   font-size: 10.5px;
@@ -2113,30 +2108,32 @@ input.box-height-field {
 #appearance-preview span[hidden] { display: none; }
 #view-note { text-align: center; color: var(--subtext); }
 #tab-settings h4 { margin: 14px 0 8px; color: var(--text); }
-.reading-scale {
-  display: grid;
-  grid-template-columns: 65px minmax(0,1fr) 42px 30px;
-  align-items: center;
-  gap: 6px;
-  margin-block: 3px;
-}
-.reading-scale input { width: 100%; min-width: 0; accent-color: var(--primary); }
-.reading-scale output { text-align: right; font-variant-numeric: tabular-nums; }
-#youtube-options input[type=number] { width: 5em; }
-#youtube-options input[type=range] { width: 45%; }
-
 .site-bar-reading { display: block; }
 .site-bar-reading summary { cursor: pointer; color: var(--primary); }
 .site-bar-reading[open] summary { margin-bottom: 6px; }
 #tab-settings { display: grid; gap: 10px; padding: 10px 12px 22px; grid-template-columns: minmax(0, 1fr); }
 #tab-settings #quick-settings > summary { padding-block: 7px; }
-#quick-settings .row-item input[type="number"] { width: 5em; }
+#tab-settings [data-basic] .row-item input[type="number"] { width: 5em; }
 #known-settings { flex: none; }
 #known-settings-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
-#current-reading-mode { margin-inline-start: 6px; color: var(--text); }
+.site-bar-reading summary { list-style: none; }
+#current-reading-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+#current-reading-mode.active { background: var(--primary); color: white; }
+#current-reading-mode::after { content: '▾'; }
+.site-bar-reading[open] #current-reading-mode::after { transform: rotate(180deg); }
+.site-reading-label:hover #current-reading-mode { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
 #tab-settings [hidden], .site-mode-btn[hidden] { display: none; }
 #quick-settings [data-settings-view] { min-width: 0; }
-#quick-settings > .group-title { padding-inline: 2px; }
 #advanced-settings .advanced-body { padding: 8px; }
 #advanced-settings [data-yt][type=range] { width: 45%; }

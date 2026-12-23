@@ -697,7 +697,7 @@ it('translates only the stable pointer sentence once, preserving commas and canc
     expect(translatePageText).not.toHaveBeenCalled();
     move(11);
     await vi.advanceTimersByTimeAsync(1);
-    expect(translatePageText).toHaveBeenCalledWith(expect.objectContaining({ text: target }));
+    expect(translatePageText).toHaveBeenCalledWith(expect.objectContaining({ text: target, mode: 'ai_first' }));
     move(12);
     await vi.advanceTimersByTimeAsync(600);
     expect(translatePageText).toHaveBeenCalledTimes(1);

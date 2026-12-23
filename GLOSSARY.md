@@ -99,7 +99,7 @@ An authorized switch to Gemini or Google Translate when an earlier provider cann
 _Avoid_: Cloud translate, silent fallback
 
 **Side Panel**:
-The persistent browser side workspace opened from the extension toolbar icon, housing the Current Site bar (**Reading Mode** and **Site Blacklist** toggles) and four tabs: Live Captions, Dictionary, Translate, and Vocabulary.
+The persistent browser side workspace opened from the extension toolbar icon, housing the Current Site bar (**Reading Mode** and **Site Blacklist** toggles) and five tabs: Live Captions, Dictionary, Translate, Vocabulary, and Settings.
 _Avoid_: Sidebar, drawer, extension popup
 
 **Translation History**:

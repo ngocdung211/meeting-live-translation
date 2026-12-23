@@ -336,9 +336,8 @@
       <div id="tab-settings">
       <input type="search" id="settings-search" />
       <p hidden role="status" id="settings-empty" data-i18n="settingsEmpty"></p>
-      <details id="quick-settings" open>
-        <summary data-i18n="quickGroup"></summary>
-        <div class="group-title" data-i18n="translationGroup"></div>
+      <details id="translation-settings" data-basic open>
+        <summary data-i18n="translationGroup"></summary>
         <section class="card">
           <div class="row-item">
             <label class="row-label" for="sel-source-lang" data-i18n="lblSourceLang">
@@ -377,84 +376,45 @@
             </select>
           </div>
         </section>
-      <section class="group" id="reading-appearance">
-        <div class="reading-tabs">
-          <button type="button" data-view="web" data-i18n="viewWeb">viewWeb</button>
-          <button type="button" data-view="card" data-i18n="cardReadings">cardReadings</button>
-          <button type="button" data-view="panel" data-i18n="viewPanel">viewPanel</button>
-          <button type="button" data-view="youtube" aria-label="YouTube">YouTube</button>
-          <button type="button" data-view="meet" data-i18n="viewMeet">viewMeet</button>
-        </div>
-        <div id="appearance-preview" lang="zh">
-          <span>xué xí</span>
-          <strong>學習</strong>
-          <span lang="vi">học tập</span>
-          <span lang="vi">Việc học</span>
-        </div>
-
-        <div class="reading-switches">
-          <label><input type="checkbox" id="view-py"> Pinyin</label>
-          <label><input type="checkbox" id="view-hv"> Hán Việt</label>
-        </div>
-        <p class="model-hint" id="view-note" aria-live="polite"></p>
-        <div data-settings-view="card">
-          <label class="row-item" for="cardChineseSize">
-            <span class="row-label" data-i18n="cardChineseSize">Chữ Hán (px)</span>
-            <input type="number" id="cardChineseSize" min="14" max="36" value="18" style="width: 5em" />
-          </label>
-          <label class="row-item" for="cardVietnameseSize">
-            <span class="row-label" data-i18n="cardVietnameseSize">Tiếng Việt (px)</span>
-            <input type="number" id="cardVietnameseSize" min="12" max="28" value="14" style="width: 5em" />
-          </label>
-        </div>
-        <div data-settings-view="youtube">
-      <section class="card" id="youtube-options">
-        <label class="row-item"><span data-i18n="ytEnabled"></span><input type="checkbox" data-yt="enabled"></label>
-        <label class="row-item"><span data-i18n="ytNative"></span><input type="checkbox" data-yt="hideNative"></label>
-        <label class="row-item"><span data-i18n="ytSize"></span><input type="number" min="12" max="48" data-yt="fontSize"></label>
-      </section>
-        </div>
-        <div data-settings-view="meet">
-          <label class="row-item clickable" for="chk-show-floating">
-            <span class="row-label" data-i18n="lblShowBox">Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)</span>
-            <input type="checkbox" id="chk-show-floating" />
-          </label>
-
-          <label class="row-item clickable" for="chk-hide-native">
-            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của Meet</span>
-            <input type="checkbox" id="chk-hide-native" />
-          </label>
+      </details>
+      <details id="shared-settings" data-basic open>
+        <summary data-i18n="quickGroup"></summary>
+        <section class="card">
           <div class="row-item caption-style-row">
-            <span id="font-label-zh" class="row-label" data-i18n="szSrc">Gốc</span>
-            <div id="font-levels-zh" class="font-levels" role="group" aria-labelledby="font-label-zh"></div>
-            <label class="sr-only" for="inp-zh-color" data-i18n="colDefault">Màu nguyên văn</label>
-            <span class="color-dot"><input id="inp-zh-color" type="color" value="#ffffff" /></span>
+            <span id="font-label-pinyin" class="row-label">Pinyin</span>
+            <div id="font-levels-pinyin" class="font-levels" role="group" aria-labelledby="font-label-pinyin"></div>
+            <span class="color-dot"><input type="color" aria-label="Pinyin" id="inp-pinyin-color" data-reading-pref="pinyinColor"></span>
           </div>
           <div class="row-item caption-style-row">
-            <span id="font-label-vi" class="row-label" data-i18n="szTrans">Bản dịch</span>
-            <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
-            <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
-            <span class="color-dot"><input id="inp-vi-color" type="color" value="#cbd5e1" /></span>
+            <span id="font-label-hanViet" class="row-label">Hán Việt</span>
+            <div id="font-levels-hanViet" class="font-levels" role="group" aria-labelledby="font-label-hanViet"></div>
+            <span class="color-dot"><input type="color" aria-label="Hán Việt" id="inp-hanViet-color" data-reading-pref="hanVietColor"></span>
           </div>
-          <div id="row-gloss-font-size" class="row-item caption-style-row">
-            <span id="font-label-gloss" class="row-label" data-i18n="szGloss">Nghĩa ngắn</span>
-            <div id="font-levels-gloss" class="font-levels" role="group" aria-labelledby="font-label-gloss"></div>
-            <span class="color-dot-spacer" aria-hidden="true"></span>
-          </div>
-        </div>
-        <h4 data-i18n="sharedStyles"></h4>
-        <div class="reading-scale">
-          <label for="pinyin-size">Pinyin</label>
-          <input type="range" min="10" max="300" id="pinyin-size" data-reading-pref="pinyinSize">
-          <output for="pinyin-size"></output>
-          <input type="color" aria-label="Pinyin" id="inp-pinyin-color" data-reading-pref="pinyinColor">
-        </div>
-        <div class="reading-scale">
-          <label for="hanViet-size">Hán Việt</label>
-          <input type="range" min="10" max="300" id="hanViet-size" data-reading-pref="hanVietSize">
-          <output for="hanViet-size"></output>
-          <input type="color" aria-label="Hán Việt" id="inp-hanViet-color" data-reading-pref="hanVietColor">
-        </div>
+        </section>
+          <section class="card">
+              <div class="slider-block">
+                <label class="row-item no-border clickable" for="chk-enable-level-color">
+                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
+                  <input type="checkbox" id="chk-enable-level-color" />
+                </label>
+                <div id="high-level-threshold-wrap" class="slider-with-num">
+                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
+                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
+                  <label class="sr-only" for="inp-high-level">Hard word number</label>
+                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
+                </div>
+              </div>
+              <div id="row-high-color" class="row-item">
+                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
+                  Màu từ khó
+                </label>
+                <span class="color-dot">
+                  <input id="inp-high-color" type="color" value="#fbbf24" />
+                </span>
+              </div>
+        <label class="row-item"><span data-i18n="readingOpacity"></span>
+          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100">
+        </label>
       </section>
       <section class="card">
         <label class="row-item"><span data-i18n="hidepinyin"></span><input type="checkbox" data-reading-pref="filterPinyin"></label>
@@ -509,6 +469,82 @@
                   <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
                 </div>
               </div>
+      </section>
+        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
+      </details>
+      <details id="quick-settings" data-basic open>
+        <summary data-i18n="viewGroup"></summary>
+      <section class="group" id="reading-appearance">
+        <div class="reading-tabs">
+          <button type="button" data-view="web" data-i18n="viewWeb">viewWeb</button>
+          <button type="button" data-view="card" data-i18n="cardReadings">cardReadings</button>
+          <button type="button" data-view="panel" data-i18n="viewPanel">viewPanel</button>
+          <button type="button" data-view="youtube" aria-label="YouTube">YouTube</button>
+          <button type="button" data-view="meet" data-i18n="viewMeet">viewMeet</button>
+        </div>
+        <div id="appearance-preview" lang="zh">
+          <span>xué xí</span>
+          <strong>學習</strong>
+          <span lang="vi">học tập</span>
+          <span lang="vi">Việc học</span>
+        </div>
+
+        <div class="reading-switches">
+          <label><input type="checkbox" id="view-py"> Pinyin</label>
+          <label><input type="checkbox" id="view-hv"> Hán Việt</label>
+        </div>
+        <p class="model-hint" id="view-note" aria-live="polite"></p>
+        <div data-settings-view="card">
+          <div class="row-item caption-style-row">
+            <span id="font-label-cardChineseSize" class="row-label" data-i18n="cardChineseSize">Chữ Hán</span>
+            <div id="font-levels-cardChineseSize" class="font-levels" role="group" aria-labelledby="font-label-cardChineseSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+          <div class="row-item caption-style-row">
+            <span id="font-label-cardVietnameseSize" class="row-label" data-i18n="cardVietnameseSize">Tiếng Việt</span>
+            <div id="font-levels-cardVietnameseSize" class="font-levels" role="group" aria-labelledby="font-label-cardVietnameseSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div data-settings-view="youtube">
+      <section class="card" id="youtube-options">
+        <label class="row-item"><span data-i18n="ytEnabled"></span><input type="checkbox" data-yt="enabled"></label>
+        <label class="row-item"><span data-i18n="ytNative"></span><input type="checkbox" data-yt="hideNative"></label>
+          <div class="row-item caption-style-row">
+            <span id="font-label-ytSize" class="row-label" data-i18n="ytSize">Cỡ chữ</span>
+            <div id="font-levels-ytSize" class="font-levels" role="group" aria-labelledby="font-label-ytSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+      </section>
+        </div>
+        <div data-settings-view="meet">
+          <label class="row-item clickable" for="chk-show-floating">
+            <span class="row-label" data-i18n="lblShowBox">Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)</span>
+            <input type="checkbox" id="chk-show-floating" />
+          </label>
+
+          <label class="row-item clickable" for="chk-hide-native">
+            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của Meet</span>
+            <input type="checkbox" id="chk-hide-native" />
+          </label>
+          <div class="row-item caption-style-row">
+            <span id="font-label-zh" class="row-label" data-i18n="szSrc">Gốc</span>
+            <div id="font-levels-zh" class="font-levels" role="group" aria-labelledby="font-label-zh"></div>
+            <label class="sr-only" for="inp-zh-color" data-i18n="colDefault">Màu nguyên văn</label>
+            <span class="color-dot"><input id="inp-zh-color" type="color" value="#ffffff" /></span>
+          </div>
+          <div class="row-item caption-style-row">
+            <span id="font-label-vi" class="row-label" data-i18n="szTrans">Bản dịch</span>
+            <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
+            <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
+            <span class="color-dot"><input id="inp-vi-color" type="color" value="#cbd5e1" /></span>
+          </div>
+          <div id="row-gloss-font-size" class="row-item caption-style-row">
+            <span id="font-label-gloss" class="row-label" data-i18n="szGloss">Nghĩa ngắn</span>
+            <div id="font-levels-gloss" class="font-levels" role="group" aria-labelledby="font-label-gloss"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+        </div>
       </section>
       <details id="advanced-settings" class="advanced-details">
         <summary class="advanced-summary" data-i18n="secAdvanced">
@@ -689,32 +725,6 @@
             </section>
           </div>
         </div>
-          <section class="card">
-              <div class="slider-block">
-                <label class="row-item no-border clickable" for="chk-enable-level-color">
-                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
-                  <input type="checkbox" id="chk-enable-level-color" />
-                </label>
-                <div id="high-level-threshold-wrap" class="slider-with-num">
-                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
-                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
-                  <label class="sr-only" for="inp-high-level">Hard word number</label>
-                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
-                </div>
-              </div>
-              <div id="row-high-color" class="row-item">
-                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
-                  Màu từ khó
-                </label>
-                <span class="color-dot">
-                  <input id="inp-high-color" type="color" value="#fbbf24" />
-                </span>
-              </div>
-        <label class="row-item"><span data-i18n="readingOpacity"></span>
-          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100">
-        </label>
-      </section>
-        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
           <!-- Advanced Segmentation & Layout -->
           <div class="group">
             <div class="group-title" data-i18n="secSegmentation">NGẮT ĐOẠN & KHOẢNG CÁCH</div>

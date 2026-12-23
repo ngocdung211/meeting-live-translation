@@ -16,7 +16,7 @@ import {
   type PageTranslationResult
 } from '../shared/page-translation';
 import type { DictionaryEntry } from '../shared/dictionary-types';
-import type { SaveVocabularyInput, PageTranslationMode, WebLearningPublicSettings } from '../shared/types';
+import type { SaveVocabularyInput, PageTranslationRequestMode, WebLearningPublicSettings } from '../shared/types';
 
 export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card {
@@ -218,7 +218,7 @@ export interface TranslationCardHooks {
   translatePageText: (req: {
     requestId: string;
     text: string;
-    mode?: PageTranslationMode;
+    mode?: PageTranslationRequestMode;
     explain?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
@@ -267,7 +267,7 @@ export class TranslationCard {
   private activeRequestId: string | null = null;
   private currentSourceText = '';
   private currentTranslatedText = '';
-  private lastMode: 'auto_local' | 'remote_fallback' = 'auto_local';
+  private lastMode: Exclude<PageTranslationRequestMode, 'local_only'> = 'auto_local';
   private lastRect: RectSnapshot | null = null;
   private copyResetTimer?: number;
 
@@ -487,7 +487,11 @@ export class TranslationCard {
     this.pinButton.setAttribute('aria-pressed', String(pinned));
   }
 
-  openAndTranslate(text: string, rect: RectSnapshot): void {
+  openAndTranslate(
+    text: string,
+    rect: RectSnapshot,
+    mode: Extract<PageTranslationRequestMode, 'auto_local' | 'ai_first'> = 'auto_local'
+  ): void {
     const en = this.getSettings().uiLocale === 'en';
     this.cancelInFlight();
     this.openState = true;
@@ -504,7 +508,7 @@ export class TranslationCard {
     this.element.hidden = false;
     this.reposition();
 
-    void this.runTranslation('auto_local');
+    void this.runTranslation(mode);
   }
 
   applyAppearance(): void {
@@ -703,7 +707,7 @@ export class TranslationCard {
     }
   }
 
-  private async runTranslation(mode: 'auto_local' | 'remote_fallback'): Promise<void> {
+  private async runTranslation(mode: Exclude<PageTranslationRequestMode, 'local_only'>): Promise<void> {
     const locale = this.getSettings().uiLocale || 'vi';
     const en = locale === 'en';
     this.cancelInFlight();

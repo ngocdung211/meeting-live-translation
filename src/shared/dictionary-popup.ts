@@ -151,7 +151,16 @@ export const POPUP_STYLES = `
   }
   .mbt-lookup[hidden] { display: none; }
   .mbt-lookup header { display: flex; align-items: flex-start; gap: 8px; }
-  .mbt-lookup strong { font-size: 21px; overflow-wrap: anywhere; flex: 1 1 auto; }
+  .mbt-lookup strong {
+    font-family: 'PingFang TC', 'Noto Sans TC', 'Hiragino Sans CNS', 'Microsoft JhengHei', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+    font-size: 23px;
+    font-weight: 400;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: anywhere;
+    flex: 1 1 auto;
+  }
   .mbt-lookup-toolbar { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .mbt-lookup button {
     color: #0f172a;
@@ -378,6 +387,17 @@ export function renderDictionaryEntry(
   const document = parent.ownerDocument;
   parent.replaceChildren();
 
+  const contextual = entry.word === '行' && /(?:這樣|这样)$/.test(context.before) && /^[吗嗎]/.test(context.after);
+  const preferred = contextual ? 'xíng' : context.pinyin.trim();
+  const rank = (reading: DictionaryReading) =>
+    (reading.pinyin === preferred ? 0 : 1) + (reading.source === 'cedict' ? 2 : 0);
+  const readings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
+  for (const reading of readings.slice(0, 2)) appendReading(parent, reading, en, translate);
+  if (readings.length > 2) {
+    const extra = disclosure(parent, en ? 'More pronunciations' : 'Xem thêm cách đọc');
+    for (const reading of readings.slice(2)) appendReading(extra, reading, en, translate);
+  }
+
   const trad = (entry.traditional || entry.word).trim();
   const simp = (entry.simplified || entry.word).trim();
   const variant = document.createElement('small');
@@ -389,7 +409,7 @@ export function renderDictionaryEntry(
   } else {
     variant.textContent = en ? `Trad / Simp: ${trad}` : `Phồn / Giản: ${trad}`;
   }
-  parent.append(variant);
+
 
   if (entry.hanViet?.reading) {
     const hvRow = document.createElement('div');
@@ -406,18 +426,11 @@ export function renderDictionaryEntry(
     hvValue.className = 'mbt-lookup-hanviet-value';
     hvValue.textContent = entry.hanViet.reading;
     hvRow.append(hvLabel, ' ', hvValue);
-    if (isDerived) {
-      const hvHint = document.createElement('small');
-      hvHint.className = 'mbt-lookup-example';
-      hvHint.textContent = en
-        ? 'Sino-Vietnamese reading by character · not a translation'
-        : 'Âm đọc theo từng chữ · không phải nghĩa tiếng Việt';
-      hvRow.append(hvHint);
-    }
     parent.append(hvRow);
   }
 
-  const contextual = entry.word === '行' && /(?:這樣|这样)$/.test(context.before) && /^[吗嗎]/.test(context.after);
+  parent.append(variant);
+
   if (contextual) {
     const card = document.createElement('div');
     card.className = 'mbt-lookup-context';
@@ -428,19 +441,6 @@ export function renderDictionaryEntry(
     example.textContent = `${phrase}？ — xíng · được, ổn`;
     card.append(label, example);
     parent.append(card);
-  }
-
-  const section = document.createElement('h3');
-  section.textContent = en ? 'Meanings by pronunciation' : 'Các nghĩa theo cách đọc';
-  parent.append(section);
-  const preferred = contextual ? 'xíng' : context.pinyin.trim();
-  const rank = (reading: DictionaryReading) =>
-    (reading.pinyin === preferred ? 0 : 1) + (reading.source === 'cedict' ? 2 : 0);
-  const readings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
-  for (const reading of readings.slice(0, 2)) appendReading(parent, reading, en, translate);
-  if (readings.length > 2) {
-    const extra = disclosure(parent, en ? 'More pronunciations' : 'Xem thêm cách đọc');
-    for (const reading of readings.slice(2)) appendReading(extra, reading, en, translate);
   }
 
   const lexicalDetails = disclosure(parent, en ? 'Examples & Synonyms' : 'Ví dụ & Từ đồng nghĩa');
@@ -530,7 +530,7 @@ export function renderDictionaryEntry(
     sources.append(' · ');
     appendSource(sources, 'Chinese Open Wordnet', 'https://bond-lab.github.io/cow/');
   }
-  parent.append(sources);
+  lexicalDetails.append(sources);
 }
 
 export interface LookupPopupHooks {
@@ -621,7 +621,7 @@ export class LookupPopup {
     this.closeButton.textContent = '×';
     this.closeButton.addEventListener('click', () => this.close(true));
 
-    toolbar.append(this.speakButton, this.saveVocabButton, this.pinButton, this.closeButton);
+    toolbar.append(this.speakButton, this.pinButton, this.closeButton);
     header.append(this.headword, toolbar);
 
     this.pinyinEl = this.doc.createElement('div');
@@ -642,7 +642,7 @@ export class LookupPopup {
     this.detailsButton.type = 'button';
     this.detailsButton.className = 'mbt-lookup-details';
     this.detailsButton.addEventListener('click', () => void this.handleOpenDetails());
-    footerActions.append(this.detailsButton);
+    footerActions.append(this.saveVocabButton, this.detailsButton);
 
     this.element.append(
       header,
@@ -884,7 +884,7 @@ export class LookupPopup {
     const list = this.doc.createElement('details');
     const summary = this.doc.createElement('summary');
     list.append(summary);
-    this.resultEl.prepend(controls, list);
+    this.resultEl.append(controls, list);
 
     const action = (label: string, word: string, known: boolean, undo = false) => {
       const button = this.doc.createElement('button');

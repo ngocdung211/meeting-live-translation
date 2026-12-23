@@ -22,7 +22,7 @@ import { shouldEnableWebLearning } from '../shared/site-blacklist';
 import {
   getReadingModeForHost,
   normalizeSiteHostname,
-  type PageTranslationMode,
+  type PageTranslationRequestMode,
   type ReadingAnnotationToken,
   type ReadingMode,
   type WebLearningPublicSettings
@@ -81,7 +81,7 @@ export interface WebLearningAdapter {
   translatePageText?: (req: {
     requestId: string;
     text: string;
-    mode?: PageTranslationMode;
+    mode?: PageTranslationRequestMode;
     explain?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
@@ -718,12 +718,15 @@ export class WebLearningController {
     this.sentenceTimer = this.win.setTimeout(() => {
       if (hit.textNode.isConnected && this.doc.getSelection()?.isCollapsed &&
           !this.translationCard?.isPinned() && !this.popup?.isPinned()) {
-        this.translateSentence(hit);
+        this.translateSentence(hit, 'ai_first');
       }
     }, 500);
   }
 
-  private translateSentence(hit: CaretHitResult): void {
+  private translateSentence(
+    hit: CaretHitResult,
+    mode: Extract<PageTranslationRequestMode, 'auto_local' | 'ai_first'> = 'auto_local'
+  ): void {
     const range = hit.createSpanRange(hit.anchorOffset, hit.anchorOffset + 1);
     if (!range) return;
     this.openTranslationForSelection({
@@ -732,7 +735,7 @@ export class WebLearningController {
       contextSentence: hit.sentence,
       rect: hit.anchorRect,
       range
-    });
+    }, mode);
   }
 
   private readonly onMouseMove = (event: MouseEvent): void => {
@@ -978,7 +981,10 @@ export class WebLearningController {
     }
   }
 
-  private openTranslationForSelection(selection: PendingSelection): void {
+  private openTranslationForSelection(
+    selection: PendingSelection,
+    mode: Extract<PageTranslationRequestMode, 'auto_local' | 'ai_first'> = 'auto_local'
+  ): void {
     if (!this.translationCard) return;
     this.activeRequestId += 1;
     this.popup?.close(false);
@@ -986,7 +992,7 @@ export class WebLearningController {
     this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
-    this.translationCard.openAndTranslate(selection.text, selection.rect);
+    this.translationCard.openAndTranslate(selection.text, selection.rect, mode);
   }
 
   private async performHoverLookup(hit: CaretHitResult): Promise<void> {

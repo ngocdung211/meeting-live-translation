@@ -229,8 +229,9 @@ export async function coordinatePageTranslation(
   if (explicit && (localOnly || settings.pageOnlineConsent === false || !message.allowRemoteFallback)) {
     return failure('CONSENT_REQUIRED');
   }
+  const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
-    : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[mode] ?? orders.local_only;
+    : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
   const controller = new AbortController();
   const signal = controller.signal;
   activeControllers.set(requestId, controller);

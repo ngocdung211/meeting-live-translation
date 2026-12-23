@@ -42,6 +42,8 @@ ruby[${READING_RUBY_ATTR}="1"] {
   align-items: center;
   white-space: nowrap;
   vertical-align: middle;
+  margin-inline: 0.09em;
+  line-height: 1.2;
 }
 ruby[${READING_RUBY_ATTR}="1"] > rt[data-reading="pinyin"] {
   order: -1;
@@ -591,6 +593,11 @@ export class ReadingModeAnnotator {
       ruby.setAttribute(READING_RUBY_ATTR, '1');
       const baseText = this.doc.createTextNode(token.text);
       ruby.append(baseText);
+      // Centering each stack only aligns the base text if both reading rows keep their height.
+      if (this.mode.startsWith('both')) {
+        if (!pinyin) ruby.style.paddingTop = (prefs.pinyinSize / 100) * 1.15 + 'em';
+        if (!hanViet) ruby.style.paddingBottom = (prefs.hanVietSize / 100) * 1.15 + 'em';
+      }
       if (visible.difficult) highlightReading(ruby, prefs);
       if (pinyin) {
         const above = this.doc.createElement('rt');

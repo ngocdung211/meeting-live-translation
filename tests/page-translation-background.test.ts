@@ -445,6 +445,49 @@ it.each([
   expect(calls).toEqual(expected);
 });
 
+it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent is missing or site is local-only', async () => {
+  const calls: string[] = [];
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: 'auto_local', pageOnlineConsent: true, geminiApiKey: 'fake' },
+    sidePanelOpen: true,
+    sidePanelLocalHandler: () => {
+      calls.push('Local');
+      return { ok: false, code: 'LOCAL_UNAVAILABLE' };
+    },
+    fetchImpl: async url => {
+      calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+      return new Response('', { status: 400 });
+    }
+  });
+  await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'alt-shift', text: '台灣', mode: 'ai_first' });
+  expect(calls).toEqual(['AI', 'Google', 'Local']);
+
+  for (const restriction of [
+    { pageOnlineConsent: false },
+    { pageTranslationMode: 'local_only' },
+    { localOnlySites: ['wikipedia.org'] }
+  ]) {
+    calls.length = 0;
+    const restricted = await createBackgroundHarness({
+      initialSettings: { pageTranslationMode: 'auto_local', pageOnlineConsent: true, geminiApiKey: 'fake', ...restriction },
+      sidePanelOpen: true,
+      sidePanelLocalHandler: () => {
+        calls.push('Local');
+        return { ok: false, code: 'LOCAL_UNAVAILABLE' };
+      },
+      fetchImpl: async url => {
+        calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+        return new Response('', { status: 400 });
+      }
+    });
+    await restricted.sendToBg(
+      { type: 'TRANSLATE_PAGE_TEXT', requestId: 'alt-shift-blocked', text: '台灣', mode: 'ai_first' },
+      { url: 'https://zh.wikipedia.org/wiki/台灣' }
+    );
+    expect(calls).toEqual(['Local']);
+  }
+});
+
 it.each([{localOnlySites: ['wikipedia.org']}, {siteBlacklist: ['wikipedia.org']}, {pageOnlineConsent: false}])(
   'blocks online requests from either surface under %j', async restriction => {
     const fetchImpl = vi.fn();

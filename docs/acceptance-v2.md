@@ -1,4 +1,4 @@
-# Nghiệm thu Chrome 2.0.0
+# Nghiệm thu Chrome 2.1.0
 
 **Chờ chủ dự án xác nhận.** Chưa gộp vào main hoặc phát hành. Từ thư mục dự án đã cài phụ thuộc và Chromium của Playwright, chạy `npm run check:full`. Lệnh này kiểm tra kiểu, chạy Vitest, dựng extension và PWA rồi chạy Playwright. Vào `chrome://extensions`, bật Developer mode, chọn Load unpacked và mở thư mục `dist/`. Kiểm tra số phiên bản rồi tải lại các trang thử.
 

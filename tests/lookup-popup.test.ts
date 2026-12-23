@@ -99,6 +99,15 @@ describe('Open Details in Side Panel contract', () => {
 });
 
 describe('renderDictionaryEntry upgrades', () => {
+  it('uses crisp unbolded 23px CJK typography for LookupPopup header', async () => {
+    const { POPUP_STYLES } = await import('../src/shared/dictionary-popup');
+    const rule = POPUP_STYLES.match(/\.mbt-lookup strong\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(rule).toContain('font-size: 23px');
+    expect(rule).toContain('font-weight: 400');
+    expect(rule).toContain("'PingFang TC'");
+    expect(rule).toContain("'Noto Sans TC'");
+  });
+
   it('displays both Traditional and Simplified variants and curated Hán Việt reading separately from meanings', async () => {
     const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
     const panel = document.createElement('div');
@@ -180,7 +189,10 @@ describe('renderDictionaryEntry upgrades', () => {
     const hv = panel.querySelector('.mbt-lookup-hanviet');
     expect(hv?.textContent).toContain('character-derived');
     expect(hv?.textContent).toContain('hành tẩu');
-    expect(hv?.textContent).toMatch(/not a translation/i);
+    expect(hv?.textContent).not.toMatch(/not a translation/i);
+    expect(panel.firstElementChild?.tagName).toBe('H4');
+    expect(panel.querySelector('ol')?.nextElementSibling).toBe(hv);
+    expect(panel.querySelector('footer')?.closest('details')?.open).toBe(false);
     expect(panel.querySelector('.mbt-lookup-variants')?.textContent).toContain('行走');
   });
 
@@ -878,7 +890,10 @@ it('marks from lookup and undoes removal from the Known Words list', async () =>
     button()!.click();
   };
   await click('Mark as known');
-  document.querySelector('details')!.open = true;
+  const known = Array.from(document.querySelectorAll('details')).find(
+    section => section.querySelector('summary')?.textContent?.startsWith('Known Words')
+  );
+  known!.open = true;
   await click('Remove 银行');
   await click('Undo');
   await vi.waitFor(() => expect(document.body.textContent).toContain('Remove 银行'));

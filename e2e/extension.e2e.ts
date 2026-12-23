@@ -167,6 +167,83 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     });
   }
 
+  test('Meet Chinese caption replay during video presentation', async () => {
+    const page = await context.newPage();
+    const url = 'https://meet.google.com/abc-defg-hij';
+    await page.route(url, route => route.fulfill({contentType: 'text/html',
+      body: '<video autoplay muted width="640"></video><div role="region" aria-label="Captions"></div>'}));
+    const worker = context.serviceWorkers()[0];
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      Object.assign(globalThis, { restoreReplay: () => { globalThis.fetch = original; } });
+      globalThis.fetch = (input, init) => String(input).includes('translate.googleapis.com')
+        ? Promise.resolve(Response.json([[['Bản dịch thử nghiệm.']]])) : original(input, init);
+    });
+    try {
+      await page.goto(url);
+      await expect(page.locator('#mbt-overlay-host')).toBeAttached();
+      const [pip] = await Promise.all([
+        context.waitForEvent('page', {timeout: 4000}),
+        page.locator('.mbt-strip-btn').filter({hasText: /Tách cửa sổ|Pop out/}).click({force: true, timeout: 3000})
+      ]);
+      const metrics = await page.evaluate(async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 720;
+        const ctx = canvas.getContext('2d')!;
+        const video = document.querySelector('video')!;
+        video.srcObject = canvas.captureStream(30);
+        const captions = document.querySelector('[role=region]')!;
+        const sentence = '今天我們一起討論人工智慧的發展以及未來的工作機會。';
+        for (let i = 0; i < 100; i++) {
+          const block = document.createElement('div');
+          block.textContent = String(i + 1) + sentence;
+          captions.append(block);
+        }
+        const frames: number[] = [];
+        let last = performance.now();
+        for (let i = 0; i < 120; i++) {
+          const now = await new Promise<number>(resolve => requestAnimationFrame(resolve));
+          if (i > 10) frames.push(now - last);
+          last = now;
+          ctx.fillStyle = i % 2 ? '#234' : '#345';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = 'white';
+          ctx.fillText(sentence, i, 100);
+          if (i % 4 === 0) {
+            const block = document.createElement('div');
+            block.textContent = String(i / 4 + 101) + sentence;
+            captions.append(block);
+          }
+        }
+        return {
+          max: Math.max(...frames),
+          slow: frames.filter(ms => ms > 50).length,
+          p95: frames.sort((a, b) => a - b)[Math.floor(frames.length * .95)]
+        };
+      });
+      console.log('Meet frame gaps (ms)', metrics);
+      await expect(pip.locator('.mbt-pip-root')).toContainText('Bản dịch thử nghiệm.');
+      const items = pip.locator('.mbt-item');
+      await expect(items).toHaveCount(130);
+      await expect(page.locator('.mbt-box .mbt-item')).toHaveCount(0);
+      const sources = await page.locator('[aria-label=Captions] > div').allTextContents();
+      expect(await items.evaluateAll(rows => rows.map(row => row.getAttribute('data-source-text')))).toEqual(sources);
+      await pip.close();
+      const restored = page.locator('.mbt-box .mbt-item');
+      await expect(restored).toHaveCount(130);
+      expect(await restored.evaluateAll(rows => rows.map(row => row.getAttribute('data-source-text')))).toEqual(sources);
+      // Timing budgets apply only on an isolated performance run, not on shared CI.
+      if (process.env.MEET_PERF === '1') {
+        expect(metrics.max).toBeLessThan(50);
+        expect(metrics.p95).toBeLessThan(34);
+      }
+    } finally {
+      await page.close();
+      await worker.evaluate(() => (globalThis as any).restoreReplay());
+    }
+  });
+
   test('places bilingual cues inside the player and gives YouTube controls and CC priority', async () => {
     const page = await context.newPage();
     const worker = context.serviceWorkers()[0];
@@ -381,14 +458,17 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
-    await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(1);
+    await expect(panel.locator('#tab-settings > details[open]')).toHaveCount(3);
     await panel.locator('#advanced-settings > summary').click();
-    for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56, cardChineseSize: 36, cardVietnameseSize: 28})) {
+    for (const [id, size] of Object.entries({cardWidth: 720, cardIconSize: 56})) {
       await panel.locator('#' + id).fill(String(size), {timeout: 3000});
       await panel.locator('#' + id).press('Tab');
     }
+    await panel.locator('#font-levels-cardChineseSize button').last().click();
+    await panel.locator('#font-levels-cardVietnameseSize button').last().click();
+    await expect(panel.locator('#font-levels-cardVietnameseSize button').last()).toHaveAttribute('aria-pressed', 'true');
     await panel.reload();
-    await expect(panel.locator('#cardVietnameseSize')).toHaveValue('28');
+    await expect(panel.locator('#font-levels-cardVietnameseSize button').last()).toHaveAttribute('aria-pressed', 'true');
     const page = await context.newPage();
     await page.goto(`${server.baseUrl}/fixture.html`);
     await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached' });
@@ -618,6 +698,45 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       )
       .toContain('tiềm');
 
+    await page.evaluate(() => {
+      const line = document.createElement('p');
+      line.id = 'mixed-readings';
+      line.style.cssText = 'white-space: nowrap; line-height: 1.2';
+      line.textContent = '是不是阿公阿嬤走了';
+      document.body.append(line);
+    });
+    await sidePanelPage.evaluate(() => chrome.runtime.sendMessage({
+      type: 'SET_SITE_READING_MODE', hostname: '127.0.0.1', mode: 'both'
+    }));
+    const mixed = page.locator('#mixed-readings');
+    await expect(mixed.locator('rt[data-reading="pinyin"]').first()).toBeAttached();
+    const tops = await mixed.locator('ruby').evaluateAll(words => words.map(word => {
+      const range = document.createRange();
+      range.selectNodeContents(word.firstChild!);
+      return range.getBoundingClientRect().top;
+    }));
+    expect(tops.length).toBeGreaterThan(1);
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
+
+    // Threads-style narrow post with a manual break and an inline action.
+    const layout = await mixed.evaluate(line => {
+      line.style.cssText = 'width: 300px; line-height: 1.2';
+      const action = document.createElement('span');
+      action.textContent = ' Translate';
+      line.append(document.createElement('br'), '就是家族團滅的開始.....', action);
+      return line.clientWidth;
+    });
+    await expect(mixed.locator('br ~ ruby').first()).toBeAttached();
+    expect(await mixed.evaluate(line => line.scrollWidth)).toBeLessThanOrEqual(layout + 1);
+    const rows = await mixed.locator('ruby').evaluateAll(words => words.map(word => {
+      const rect = word.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+    }));
+    for (let i = 1; i < rows.length; i++) {
+      const prev = rows[i - 1], next = rows[i];
+      expect(next.left >= prev.right || next.top >= prev.bottom - 1).toBe(true);
+    }
+
     // Toggle Reading Mode -> Off and verify exact DOM restoration + preserved link & event handler
     await sidePanelPage.evaluate(async () => {
       await chrome.runtime.sendMessage({
@@ -645,22 +764,22 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
     const quick = panel.locator('#quick-settings');
-    await expect(quick.locator('select').first()).toHaveId('sel-source-lang');
-    await expect(quick.locator('#sel-page-translation-mode')).toBeVisible();
-    await expect(quick.locator('#cardChineseSize')).toBeVisible();
-    await expect(quick.locator('#sel-hide-lookup-preset')).toBeVisible();
+    await expect(panel.locator('#translation-settings select').first()).toHaveId('sel-source-lang');
+    await expect(panel.locator('#sel-page-translation-mode')).toBeVisible();
+    await expect(quick.locator('#font-levels-cardChineseSize')).toBeVisible();
+    await expect(panel.locator('#sel-hide-lookup-preset')).toBeVisible();
     await expect(quick.locator('#cardWidth')).toBeHidden();
     await expect(panel.locator('#tab-settings > details').last()).toHaveId('ai-settings');
     await quick.locator('[data-view="youtube"]').click();
-    await expect(quick.locator('[data-yt="fontSize"]')).toBeVisible();
-    await expect(quick.locator('#cardChineseSize')).toBeHidden();
+    await expect(quick.locator('#font-levels-ytSize')).toBeVisible();
+    await expect(quick.locator('#font-levels-cardChineseSize')).toBeHidden();
     await quick.locator('[data-view="meet"]').click();
     await expect(quick.locator('#font-levels-zh')).toBeVisible();
-    await expect(quick.locator('[data-yt="fontSize"]')).toBeHidden();
+    await expect(quick.locator('#font-levels-ytSize')).toBeHidden();
     await quick.locator('[data-view="card"]').click();
     await expect(quick.locator('#view-py')).toBeVisible();
     await expect(quick.locator('#view-hv')).toBeVisible();
-    await expect(quick.locator('#sel-hide-pinyin-preset')).toBeVisible();
+    await expect(panel.locator('#sel-hide-pinyin-preset')).toBeVisible();
     await expect(panel.locator('#inp-api-key')).toBeHidden();
     await expect(panel.locator('#sel-live-model')).toBeHidden();
     await expect(panel.locator('#site-reading-mode-group')).toBeHidden();
@@ -673,11 +792,11 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         for (const width of [320, 400, 480]) {
           await panel.setViewportSize({ width, height: 740 });
           const overflow = await panel.evaluate(() => {
-            const elements = document.querySelectorAll('.top-tabs, .top-tab, #top-panel-settings, #quick-settings, .reading-scale');
+            const elements = document.querySelectorAll('.top-tabs, .top-tab, #top-panel-settings, #quick-settings, #shared-settings, .font-levels');
             return [...elements].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.id || el.className);
           });
           expect(overflow, `${locale} ${colorScheme} ${width}`).toEqual([]);
-          for (const id of ['view-py', 'view-hv', 'pinyin-size', 'hanViet-size', 'sel-hide-pinyin-preset']) {
+          for (const id of ['view-py', 'view-hv', 'font-levels-pinyin button:first-child', 'font-levels-hanViet button:first-child', 'sel-hide-pinyin-preset']) {
             await panel.locator('#' + id).click({ trial: true, timeout: 2000 });
           }
           const preview = panel.locator('#appearance-preview');
@@ -708,20 +827,19 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(search).toHaveAccessibleName('Tìm cài đặt');
     await search.fill('vi tri tu day');
     await expect(panel.locator('[data-yt="bottom"]')).toBeVisible();
-    await expect(panel.locator('#cardChineseSize')).toBeHidden();
+    await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
     await search.clear();
-    await expect(panel.locator('#cardChineseSize')).toBeVisible();
+    await expect(panel.locator('#font-levels-cardChineseSize')).toBeVisible();
     await expect(panel.locator('#advanced-settings')).toHaveJSProperty('open', false);
     await search.fill('giao dien');
     const appearance = panel.locator('#tab-settings > details:visible > summary');
     await appearance.press('Enter');
-    await expect(panel.locator('#cardChineseSize')).toBeHidden();
+    await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
     await appearance.press('Space');
-    await panel.locator('#cardChineseSize').fill('31');
-    await expect(panel.locator('#appearance-preview strong')).toHaveCSS('font-size', '31px');
-    await panel.locator('#cardChineseSize').press('Tab');
+    await panel.locator('#font-levels-cardChineseSize button').last().click();
+    await expect(panel.locator('#appearance-preview strong')).toHaveCSS('font-size', '36px');
     await panel.locator('#reset-card').click();
-    await expect(panel.locator('#cardChineseSize')).toHaveValue('18');
+    await expect(panel.locator('#font-levels-cardChineseSize button').nth(2)).toHaveAttribute('aria-pressed', 'true');
     await search.clear();
     await panel.locator('#btn-ui-lang').click();
     await expect(search).toHaveAccessibleName('Search settings');

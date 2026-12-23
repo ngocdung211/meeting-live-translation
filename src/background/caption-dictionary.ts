@@ -207,6 +207,14 @@ function formatNumberedPinyin(rawPinyin: string): string {
     .normalize('NFC');
 }
 
+function formatDefinition(meaning: string): string {
+  // CEDICT cross-references embed both scripts and numbered tones.
+  return meaning.normalize('NFC').replace(
+    /(\p{Script=Han}+)\|(\p{Script=Han}+)\[([a-zA-ZüÜ:0-5 ]+)\]/gu,
+    (_, trad, simp, reading) => `${trad} (${simp}) — ${formatNumberedPinyin(reading)}`
+  );
+}
+
 function toReading(
   row: DataRow,
   rawPinyin: string,
@@ -219,11 +227,11 @@ function toReading(
   )?.[1];
   const pinyin = formatNumberedPinyin(rawPinyin);
   const cvdictSenses: DictionarySense[] = filterClassifierDefinitions(cvdictDefs).map((meaning) => ({
-    meaning: meaning.normalize('NFC'),
+    meaning: formatDefinition(meaning),
     source: 'cvdict'
   }));
   const wiktionarySenses: DictionarySense[] = (row[3] ?? []).map(([meaning, pos]) => ({
-    meaning: meaning.normalize('NFC'),
+    meaning: formatDefinition(meaning),
     pos: pos ?? undefined,
     source: 'wiktionary'
   }));
@@ -254,7 +262,7 @@ function toReading(
     };
   }
   const senses = filterClassifierDefinitions(definitions).map((meaning) => ({
-    meaning: meaning.normalize('NFC')
+    meaning: formatDefinition(meaning)
   }));
   return { pinyin, source: 'cedict', senses };
 }

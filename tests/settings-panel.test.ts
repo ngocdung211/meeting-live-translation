@@ -460,23 +460,27 @@ it('preserves a Hán Việt-only HSK limit and visible native CC on upgrade', as
   });
 });
 
-it('exposes one pair of reading sliders and independent view switches', async () => {
+it('exposes shared reading presets and independent view switches', async () => {
   vi.useFakeTimers();
-  const env = setupSettingsHarness();
+  const env = setupSettingsHarness({
+    initialSettings: { readingAppearance: { pinyinSize: 84, hanVietSize: 95 } }
+  });
+  env.store.mbt_shared_readings_v21 = true;
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
-  expect(document.querySelectorAll('#tab-settings > details[open]')).toHaveLength(1);
-  expect(document.querySelectorAll('[data-reading-pref$="Size"]')).toHaveLength(2);
-  const size = document.querySelector<HTMLInputElement>('[data-reading-pref="hanVietSize"]')!;
-  size.value = '85';
-  size.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(document.querySelectorAll('#tab-settings > details[open]')).toHaveLength(3);
+  expect(document.querySelectorAll('#shared-settings .font-levels')).toHaveLength(2);
+  const preview = document.querySelectorAll<HTMLElement>('#appearance-preview span');
+  expect(preview[0].style.fontSize).toBe('84%');
+  expect(preview[1].style.fontSize).toBe('95%');
+  document.querySelectorAll<HTMLButtonElement>('#font-levels-hanViet button')[2].click();
   await vi.advanceTimersByTimeAsync(0);
   document.querySelector<HTMLButtonElement>('[data-view="panel"]')!.click();
   document.getElementById('view-hv')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({
-    readingAppearance: { translateHanViet: true, captionHanViet: false, hanVietSize: 85 }
+    readingAppearance: { translateHanViet: true, captionHanViet: false, pinyinSize: 84, hanVietSize: 85 }
   });
 });
 it('migrates a masked key once and keeps it saved after a failed test', async () => {

@@ -3,7 +3,6 @@ import type {
   DictionaryEntry,
   DictionaryExample,
   DictionaryReading,
-  DictionaryReadingSource,
   DictionarySynonymGroup
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
@@ -23,21 +22,6 @@ export interface DictionaryViewCallbacks {
   onSelectQuery: (query: string) => void;
   onTranslateSenses: (word: string, pinyin: string) => Promise<string[]>;
   noticeEl: HTMLElement | null;
-}
-
-function readingSourceLabel(source: DictionaryReadingSource, en: boolean): string {
-  switch (source) {
-    case 'editorial':
-      return en ? 'Editorial' : 'Biên tập';
-    case 'wiktionary':
-      return 'Wiktionary';
-    case 'cvdict':
-      return 'CVDICT';
-    case 'machine':
-      return en ? 'Machine translation' : 'Dịch máy';
-    case 'cedict':
-      return en ? 'CC-CEDICT (English)' : 'CC-CEDICT (Nghĩa tiếng Anh)';
-  }
 }
 
 function unknownSpan(doc: Document, en: boolean): HTMLElement {
@@ -101,11 +85,15 @@ function renderReadingBlock(
   py.className = 'dict-pinyin';
   py.textContent = reading.pinyin;
 
-  const tag = doc.createElement('span');
-  tag.className = 'dict-tag';
-  tag.textContent = readingSourceLabel(reading.source, en);
-
-  head.append(py, tag);
+  head.append(py);
+  if (reading.source === 'machine' || reading.source === 'cedict') {
+    const tag = doc.createElement('span');
+    tag.className = 'dict-tag';
+    tag.textContent = reading.source === 'machine'
+      ? (en ? 'Machine translation' : 'Dịch máy')
+      : (en ? 'English definitions' : 'Nghĩa tiếng Anh');
+    head.append(tag);
+  }
   block.appendChild(head);
 
   const list = doc.createElement('ol');
@@ -486,7 +474,7 @@ export function renderDictionaryDetailsView(
             en ? 'Simplified' : 'Giản thể'
           }: ${entry.simplified}`;
 
-    headLeft.append(headword, variants);
+    headLeft.append(headword);
 
     const speakBtn = doc.createElement('button');
     speakBtn.id = 'btn-dict-speak';
@@ -499,6 +487,15 @@ export function renderDictionaryDetailsView(
 
     headRow.append(headLeft, speakBtn);
     card.appendChild(headRow);
+
+    const pref = (preferredPinyin || '').trim();
+    const rank = (r: DictionaryReading) =>
+      (pref && r.pinyin === pref ? 0 : 1) + (r.source === 'cedict' ? 2 : 0);
+    const sortedReadings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
+
+    for (const reading of sortedReadings) {
+      renderReadingBlock(card, entry.word, reading, en, callbacks);
+    }
 
     if (entry.hanViet) {
       const hvBox = doc.createElement('div');
@@ -523,26 +520,10 @@ export function renderDictionaryDetailsView(
       hvHeader.append(hvTag, hvReading);
       hvBox.appendChild(hvHeader);
 
-      if (entry.hanViet.source === 'character-derived') {
-        const hvNote = doc.createElement('div');
-        hvNote.className = 'dict-hanviet-note';
-        hvNote.textContent = en
-          ? 'Assembled character-by-character; not a Vietnamese translation.'
-          : 'Âm Hán Việt ghép theo từng chữ, không phải nghĩa dịch tiếng Việt.';
-        hvBox.appendChild(hvNote);
-      }
       card.appendChild(hvBox);
     }
 
-    const pref = (preferredPinyin || '').trim();
-    const rank = (r: DictionaryReading) =>
-      (pref && r.pinyin === pref ? 0 : 1) + (r.source === 'cedict' ? 2 : 0);
-    const sortedReadings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
-
-    for (const reading of sortedReadings) {
-      renderReadingBlock(card, entry.word, reading, en, callbacks);
-    }
-
+    card.appendChild(variants);
     renderExamplesSection(card, entry.examples, en);
     renderSynonymsSection(card, entry.synonyms, en, callbacks.onSelectQuery);
 

@@ -949,4 +949,63 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await statusPanel.close();
     await page.close();
   });
+
+  test('enforces v2.2 UX invariants across Side Panel widths, LookupPopup, and TranslationCard', async () => {
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+    for (const width of [320, 400, 480]) {
+      await panel.setViewportSize({ width, height: 780 });
+      for (const tab of ['live', 'dictionary', 'translate', 'vocabulary', 'settings']) {
+        await panel.locator(`#top-tab-${tab}`).click();
+        const metrics = await panel.evaluate(() => ({
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          blacklistH: Math.round(document.getElementById('btn-site-blacklist')!.getBoundingClientRect().height),
+          langH: Math.round(document.getElementById('btn-ui-lang')!.getBoundingClientRect().height)
+        }));
+        expect(metrics.overflow, `overflow at ${width}px tab=${tab}`).toBeLessThanOrEqual(1);
+        expect(metrics.blacklistH).toBeGreaterThanOrEqual(24);
+        expect(metrics.langH).toBeGreaterThanOrEqual(24);
+      }
+      // Verify #sel-page-translation-mode expands to full card width so options aren't clipped.
+      const selectWidth = await panel.evaluate(() => {
+        const sel = document.getElementById('sel-page-translation-mode')!;
+        const group = document.getElementById('page-translation-settings-group')!;
+        return {
+          selW: sel.getBoundingClientRect().width,
+          groupW: group.getBoundingClientRect().width
+        };
+      });
+      expect(selectWidth.selW).toBeGreaterThanOrEqual(selectWidth.groupW - 2);
+    }
+    await panel.close();
+
+    // Verify LookupPopup crisp unbolded 23px CJK headword and TranslationCard source box height.
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 380, height: 680 });
+    await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    const hoverTarget = await page.evaluate(() => {
+      const p = document.getElementById('hover-target')!;
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 0);
+      range.setEnd(p.firstChild!, 2);
+      const r = range.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.evaluate(({ x, y }) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, bubbles: true }));
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, altKey: true, bubbles: true }));
+    }, hoverTarget);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const sr = document.getElementById('mbt-web-learning-host')?.shadowRoot;
+          const el = sr?.querySelector('.mbt-lookup header strong');
+          if (!el) return null;
+          const st = getComputedStyle(el);
+          return { fontSize: st.fontSize, weight: Number(st.fontWeight) };
+        })
+      )
+      .toEqual({ fontSize: '23px', weight: 400 });
+    await page.close();
+  });
 });

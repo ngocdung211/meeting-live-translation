@@ -137,7 +137,10 @@ body {
   color: var(--subtext);
   font-size: 11px;
   font-weight: 500;
-  padding: 3px 8px;
+  min-height: 24px;
+  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
   border-radius: 6px;
   cursor: pointer;
   white-space: nowrap;
@@ -183,7 +186,10 @@ body {
   color: var(--muted);
   font-size: 11px;
   font-weight: 500;
-  padding: 3px 8px;
+  min-height: 24px;
+  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
   border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
@@ -313,7 +319,10 @@ body {
   color: var(--subtext);
   font-size: 10.5px;
   font-weight: 600;
-  padding: 3px 7px;
+  min-height: 24px;
+  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
   border-radius: 6px;
   cursor: pointer;
   margin-left: 4px;
@@ -817,12 +826,14 @@ input.box-height-field {
 
 .session-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px 12px 6px;
   background: var(--surface);
 }
 .session-bar select {
-  flex: 1;
+  flex: 1 1 180px;
+  min-width: 0;
   font-size: 12px;
 }
 
@@ -2000,9 +2011,22 @@ input.box-height-field {
   color: var(--translate-hv-color); font-size: var(--translate-hv);
 }
 
+#page-translation-settings-group {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+#page-translation-settings-group .row-select {
+  width: 100%;
+  max-width: 100%;
+}
+
 #translation-history summary {
   cursor: pointer;
   font-weight: 600;
+  min-height: 24px;
+  padding: 4px 0;
+  display: list-item;
 }
 
 #translation-history label,

@@ -138,7 +138,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     topTabTranslate: 'Dịch',
     topTabVocabulary: 'Từ vựng',
     lblDictSearch: 'Tra từ điển tiếng Trung',
-    dictSearchPlaceholder: 'Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)...',
+    dictSearchPlaceholder: 'Tra chữ Hán (vd: 潛力, 銀行)...',
     btnDictSearch: 'Tra cứu',
     dictEmptyHint:
       'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.',
@@ -149,7 +149,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     vocabPanelDesc:
       'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
     lblVocabSearch: 'Tìm từ vựng đã lưu',
-    vocabSearchPlaceholder: 'Tìm từ vựng (chữ Hán, Pinyin, Hán Việt, nghĩa)...',
+    vocabSearchPlaceholder: 'Tìm từ vựng...',
     btnVocabExportJson: 'Xuất JSON',
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
@@ -193,7 +193,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusEngineSaveError: 'Không lưu được nguồn dịch. Vui lòng chọn lại.',
     colPinyin: 'Màu Pinyin',
     translationUnavailable: 'Chưa dịch được',
-    statusNoMeet: 'Chưa mở Google Meet',
+    statusNoMeet: 'Chưa mở Meet / Teams / Zoom',
     statusMeetCcOff: 'Meet đang tắt phụ đề (CC)',
     btnToggleMeetCC: 'Bật phụ đề Meet',
     btnMicStart: '🎤 Nghe Mic',
@@ -270,7 +270,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCancel: 'Huỷ',
     btnClear: 'Xoá',
     emptyTranscript:
-      'Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet hoặc thử đoạn mẫu ngay bên dưới.',
+      'Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet, Teams Web hoặc Zoom Web, hoặc thử đoạn mẫu bên dưới.',
     emptySearch: 'Không tìm thấy câu khớp từ khoá.',
     lblNbSession: 'Phiên họp xuất',
     lblNbDest: 'Notebook mặc định',
@@ -374,7 +374,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     topTabTranslate: 'Translate',
     topTabVocabulary: 'Vocabulary',
     lblDictSearch: 'Search Chinese dictionary',
-    dictSearchPlaceholder: 'Enter Chinese word or character (e.g. 潛力, 銀行, 行)...',
+    dictSearchPlaceholder: 'Lookup word (e.g. 潛力)...',
     btnDictSearch: 'Lookup',
     dictEmptyHint:
       'Enter a Chinese word (Traditional or Simplified) or choose "Open Details" from any Lookup Popup to inspect meanings, Hán Việt, and character breakdowns.',
@@ -385,7 +385,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     vocabPanelDesc:
       'Save Chinese vocabulary with Pinyin, Hán Việt, Vietnamese definitions, captured context, and JSON/CSV import & export.',
     lblVocabSearch: 'Search saved vocabulary',
-    vocabSearchPlaceholder: 'Search vocabulary (Hanzi, Pinyin, Hán Việt, meaning)...',
+    vocabSearchPlaceholder: 'Search vocabulary...',
     btnVocabExportJson: 'Export JSON',
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
@@ -429,7 +429,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     statusEngineSaveError: 'Could not save the engine. Please select it again.',
     colPinyin: 'Pinyin color',
     translationUnavailable: 'Translation unavailable',
-    statusNoMeet: 'Google Meet not open',
+    statusNoMeet: 'No Meet / Teams / Zoom tab open',
     statusMeetCcOff: 'Meet captions (CC) are off',
     btnToggleMeetCC: 'Turn on Meet CC',
     btnMicStart: '🎤 Listen Mic',
@@ -506,7 +506,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnCancel: 'Cancel',
     btnClear: 'Clear',
     emptyTranscript:
-      'No captions yet. Turn on CC in Google Meet or try a sample conversation below.',
+      'No captions yet. Turn on CC in Google Meet, Teams Web, or Zoom Web, or try a sample below.',
     emptySearch: 'No captions match your search.',
     lblNbSession: 'Meeting session',
     lblNbDest: 'Default Notebook',

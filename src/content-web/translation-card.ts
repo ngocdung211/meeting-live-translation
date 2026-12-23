@@ -85,13 +85,13 @@ export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card button[hidden] { display: none; }
   .mbt-tr-source {
     margin-top: 8px;
-    padding: 6px 8px;
+    padding: 8px 10px;
     border-radius: 7px;
     background: #f8fafc;
     border: 1px solid #e2e8f0;
     color: #475569;
     font-size: 12.5px;
-    max-height: max(96px, 3em);
+    max-height: min(220px, 32vh);
     overflow-y: auto;
     white-space: pre-wrap;
     word-break: break-word;

@@ -1075,18 +1075,25 @@ export class FloatingSubtitleOverlay {
    * Opens or closes an Always-on-Top Document Picture-in-Picture window
    * so subtitles stay visible even when switching to Notion, Docs, Figma, or VS Code!
    */
+  private resetPipState(closeWindow: boolean): void {
+    this.pipCaptionLookup?.dispose();
+    this.pipCaptionLookup = null;
+    const pipWin = this.pipWindow;
+    this.pipWindow = null;
+    this.pipRootEl = null;
+    this.pendingPipScroll = null;
+    this.pipScrollEl = null;
+    this.pipJumpBtnEl = null;
+    if (closeWindow && pipWin && !pipWin.closed) {
+      pipWin.close();
+    }
+    this.syncBoxVisibility();
+    this.renderSegmentsFull();
+  }
+
   public async togglePictureInPicture(): Promise<boolean> {
     if (this.pipWindow && !this.pipWindow.closed) {
-      this.pipCaptionLookup?.dispose();
-      this.pipCaptionLookup = null;
-      this.pipWindow.close();
-      this.pipWindow = null;
-      this.pipRootEl = null;
-      this.pendingPipScroll = null;
-      this.pipScrollEl = null;
-      this.pipJumpBtnEl = null;
-      this.syncBoxVisibility();
-      this.renderSegmentsFull();
+      this.resetPipState(true);
       return false;
     }
 
@@ -1168,15 +1175,7 @@ export class FloatingSubtitleOverlay {
     this.pipCaptionLookup = lookup;
     pipWin.addEventListener('pagehide', () => {
       if (this.pipCaptionLookup !== lookup) return;
-      lookup.dispose();
-      this.pipCaptionLookup = null;
-      this.pipWindow = null;
-      this.pipRootEl = null;
-      this.pendingPipScroll = null;
-      this.pipScrollEl = null;
-      this.pipJumpBtnEl = null;
-      this.syncBoxVisibility();
-      this.renderSegmentsFull();
+      this.resetPipState(false);
     });
 
     this.applyCssVars(root);

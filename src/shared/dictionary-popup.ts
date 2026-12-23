@@ -1,8 +1,9 @@
-import type {
-  DictionaryEntry,
-  DictionaryExampleSource,
-  DictionaryReading,
-  DictionarySense
+import {
+  type DictionaryEntry,
+  type DictionaryExampleSource,
+  type DictionaryReading,
+  type DictionarySense,
+  sortDictionaryReadings
 } from './dictionary-types';
 import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import { speakChineseText, type SpeechPlaybackResult, type SpeechSettings } from './speech';
@@ -389,9 +390,7 @@ export function renderDictionaryEntry(
 
   const contextual = entry.word === '行' && /(?:這樣|这样)$/.test(context.before) && /^[吗嗎]/.test(context.after);
   const preferred = contextual ? 'xíng' : context.pinyin.trim();
-  const rank = (reading: DictionaryReading) =>
-    (reading.pinyin === preferred ? 0 : 1) + (reading.source === 'cedict' ? 2 : 0);
-  const readings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
+  const readings = sortDictionaryReadings(entry.readings, preferred);
   for (const reading of readings.slice(0, 2)) appendReading(parent, reading, en, translate);
   if (readings.length > 2) {
     const extra = disclosure(parent, en ? 'More pronunciations' : 'Xem thêm cách đọc');
@@ -826,9 +825,7 @@ export class LookupPopup {
     this.currentEntry = entry;
     this.currentWord = entry.word;
     const preferred = context.pinyin.trim();
-    const sorted = [...entry.readings].sort(
-      (a, b) => (a.pinyin === preferred ? 0 : 1) - (b.pinyin === preferred ? 0 : 1)
-    );
+    const sorted = sortDictionaryReadings(entry.readings, preferred);
     const pinyins = [...new Set(sorted.map((r) => r.pinyin).filter(Boolean))];
     this.currentPinyin = pinyins[0] || preferred;
     this.pinyinEl.textContent = pinyins.length ? pinyins.join(' · ') : preferred;

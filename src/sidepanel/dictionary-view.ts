@@ -1,9 +1,10 @@
-import type {
-  CharacterEntry,
-  DictionaryEntry,
-  DictionaryExample,
-  DictionaryReading,
-  DictionarySynonymGroup
+import {
+  type CharacterEntry,
+  type DictionaryEntry,
+  type DictionaryExample,
+  type DictionaryReading,
+  type DictionarySynonymGroup,
+  sortDictionaryReadings
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
 import { speakWithNotice } from '../shared/speech';
@@ -488,10 +489,7 @@ export function renderDictionaryDetailsView(
     headRow.append(headLeft, speakBtn);
     card.appendChild(headRow);
 
-    const pref = (preferredPinyin || '').trim();
-    const rank = (r: DictionaryReading) =>
-      (pref && r.pinyin === pref ? 0 : 1) + (r.source === 'cedict' ? 2 : 0);
-    const sortedReadings = [...entry.readings].sort((a, b) => rank(a) - rank(b));
+    const sortedReadings = sortDictionaryReadings(entry.readings, preferredPinyin);
 
     for (const reading of sortedReadings) {
       renderReadingBlock(card, entry.word, reading, en, callbacks);

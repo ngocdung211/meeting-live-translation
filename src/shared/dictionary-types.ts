@@ -103,3 +103,17 @@ export interface DictionarySpanMatch {
 }
 
 export type CaptionMeaning = DictionaryEntry | { meaning: string; details: string[] };
+
+/**
+ * Orders dictionary readings so the contextual/preferred Pinyin comes first
+ * and machine-imported CC-CEDICT fallbacks come after curated Vietnamese sources.
+ */
+export function sortDictionaryReadings(
+  readings: DictionaryReading[],
+  preferredPinyin?: string
+): DictionaryReading[] {
+  const pref = (preferredPinyin || '').trim();
+  const rank = (reading: DictionaryReading) =>
+    (pref && reading.pinyin === pref ? 0 : 1) + (reading.source === 'cedict' ? 2 : 0);
+  return [...readings].sort((a, b) => rank(a) - rank(b));
+}

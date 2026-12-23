@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CaptionLookup, markLookupToken } from '../src/shared/caption-lookup';
 import { FloatingSubtitleOverlay } from '../src/content-meet/floating-overlay';
 import { DEFAULT_SETTINGS, type ExtensionSettings, type RuntimeMessage, type TranscriptSegment } from '../src/shared/types';
-import type { DictionaryEntry } from '../src/shared/dictionary-types';
+import { type DictionaryEntry, sortDictionaryReadings } from '../src/shared/dictionary-types';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -14,6 +14,35 @@ afterEach(() => {
   document.body.replaceChildren();
   document.getElementById('mbt-overlay-host')?.remove();
   Reflect.deleteProperty(window, 'speechSynthesis');
+});
+
+describe('sortDictionaryReadings', () => {
+  it('prioritizes preferred pinyin and places cedict fallbacks after curated readings', () => {
+    const sorted = sortDictionaryReadings(
+      [
+        { pinyin: 'háng', source: 'cedict', senses: [{ meaning: 'line' }] },
+        { pinyin: 'xíng', source: 'cedict', senses: [{ meaning: 'walk' }] },
+        { pinyin: 'háng', source: 'wiktionary', senses: [{ meaning: 'ngành' }] },
+        { pinyin: 'xíng', source: 'editorial', senses: [{ meaning: 'được' }] }
+      ],
+      'xíng'
+    );
+    expect(sorted.map((r) => `${r.pinyin}:${r.source}`)).toEqual([
+      'xíng:editorial',
+      'háng:wiktionary',
+      'xíng:cedict',
+      'háng:cedict'
+    ]);
+  });
+
+  it('does not mutate the input readings array', () => {
+    const original = [
+      { pinyin: 'háng', source: 'cedict' as const, senses: [{ meaning: 'line' }] },
+      { pinyin: 'xíng', source: 'wiktionary' as const, senses: [{ meaning: 'được' }] }
+    ];
+    sortDictionaryReadings(original, 'xíng');
+    expect(original[0].pinyin).toBe('háng');
+  });
 });
 
 describe('Open Details in Side Panel contract', () => {

@@ -175,12 +175,27 @@ export function lookupWordDifficulty(simplifiedWord: string): { level: number; r
   return { level: boostedLevel, rank: boostedRank };
 }
 
+const MAX_ANALYZE_CACHE = 512;
+const analyzeSentenceCache = new Map<string, AnalyzedToken[]>();
+
+function cloneTokens(tokens: AnalyzedToken[]): AnalyzedToken[] {
+  return tokens.map((tok) => ({ ...tok, charPinyins: [...tok.charPinyins] }));
+}
+
 /**
  * Segments a Chinese/mixed sentence into word tokens and attaches exact character-level
  * contextual Pinyin + HSK difficulty rank in <1ms completely offline.
  */
 export function analyzeChineseSentence(text: string): AnalyzedToken[] {
   if (!text) return [];
+
+  const cached = analyzeSentenceCache.get(text);
+  if (cached) {
+    // Refresh LRU recency
+    analyzeSentenceCache.delete(text);
+    analyzeSentenceCache.set(text, cached);
+    return cloneTokens(cached);
+  }
 
   const simplifiedFull = getToSimplified()(text);
   // Obtain contextual polyphone-aware Pinyin per Unicode codepoint of simplifiedFull
@@ -245,7 +260,13 @@ export function analyzeChineseSentence(text: string): AnalyzedToken[] {
     });
   }
 
-  return tokens;
+  analyzeSentenceCache.set(text, tokens);
+  if (analyzeSentenceCache.size > MAX_ANALYZE_CACHE) {
+    const oldestKey = analyzeSentenceCache.keys().next().value;
+    if (oldestKey !== undefined) analyzeSentenceCache.delete(oldestKey);
+  }
+
+  return cloneTokens(tokens);
 }
 
 /**

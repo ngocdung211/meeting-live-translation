@@ -58,11 +58,23 @@ const NON_CONTENT_SELECTOR = [
   '[aria-hidden="true"]'
 ].join(', ');
 
-function isElementHiddenByStyle(el: Element, win?: Window): boolean {
+function isElementHiddenByStyle(
+  el: Element,
+  win?: Window,
+  hiddenStyleCache?: WeakMap<Element, boolean>
+): boolean {
   const targetWin = win ?? el.ownerDocument?.defaultView;
   if (!targetWin || typeof targetWin.getComputedStyle !== 'function') return false;
+  const visited: Element[] = [];
   let current: Element | null = el;
+  let hidden = false;
   while (current && current.nodeType === Node.ELEMENT_NODE) {
+    const cached = hiddenStyleCache?.get(current);
+    if (cached !== undefined) {
+      hidden = cached;
+      break;
+    }
+    visited.push(current);
     try {
       const style = targetWin.getComputedStyle(current);
       if (
@@ -70,14 +82,21 @@ function isElementHiddenByStyle(el: Element, win?: Window): boolean {
         style.visibility === 'hidden' ||
         style.visibility === 'collapse'
       ) {
-        return true;
+        hidden = true;
+        break;
       }
     } catch {
-      return false;
+      hidden = false;
+      break;
     }
     current = current.parentElement;
   }
-  return false;
+  if (hiddenStyleCache) {
+    for (const node of visited) {
+      hiddenStyleCache.set(node, hidden);
+    }
+  }
+  return hidden;
 }
 
 function isInsideMeetCaptionRegion(el: Element): boolean {
@@ -94,12 +113,16 @@ function isInsideMeetCaptionRegion(el: Element): boolean {
  * Returns true when `node` belongs to extension UI, Meet/YouTube live Caption Surfaces,
  * editable inputs, code blocks, ruby phonetic annotations, or hidden DOM.
  */
-export function isExcludedWebTarget(node: Node | null, win?: Window): boolean {
+export function isExcludedWebTarget(
+  node: Node | null,
+  win?: Window,
+  hiddenStyleCache?: WeakMap<Element, boolean>
+): boolean {
   if (!node) return true;
 
   const root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
   if (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot) {
-    return isExcludedWebTarget(root.host, win);
+    return isExcludedWebTarget(root.host, win, hiddenStyleCache);
   }
 
   const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
@@ -116,7 +139,7 @@ export function isExcludedWebTarget(node: Node | null, win?: Window): boolean {
   if ('isContentEditable' in el && (el as HTMLElement).isContentEditable === true) {
     return true;
   }
-  if (isElementHiddenByStyle(el, win)) return true;
+  if (isElementHiddenByStyle(el, win, hiddenStyleCache)) return true;
 
   return false;
 }

@@ -310,4 +310,101 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(onStay).toHaveBeenCalledTimes(2);
     dialog.remove();
   });
+
+  it('renders the Side Panel transcript only once when readingAppearance settings change', async () => {
+    vi.useFakeTimers();
+    const store: Record<string, unknown> = {
+      mbt_settings_v1: { readingAppearance: { filterPinyin: false, hsk: 1 } },
+      mbt_gemma4_clean_v10: true
+    };
+    const listeners: Array<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void> = [];
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) =>
+            Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+          set: async (fields: Record<string, unknown>) => {
+            const changes: Record<string, chrome.storage.StorageChange> = {};
+            for (const [k, v] of Object.entries(fields)) {
+              changes[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const cb of listeners) cb(changes, 'local');
+          },
+          remove: async (key: string) => { delete store[key]; }
+        },
+        onChanged: {
+          addListener: (cb: (typeof listeners)[number]) => listeners.push(cb),
+          removeListener: () => {}
+        }
+      },
+      tabs: { onActivated: { addListener: () => {} }, onUpdated: { addListener: () => {} } },
+      runtime: {
+        getURL: (p: string) => 'chrome-extension://test/' + p,
+        onMessage: { addListener: () => {} },
+        sendMessage: async (msg: { type: string }) => {
+          if (msg.type === 'GET_SESSION_STATE') {
+            return {
+              ok: true,
+              session: {
+                id: 's1',
+                meetingCode: 'abc-defg-hij',
+                title: 'Meet',
+                startedAt: 1,
+                updatedAt: 1,
+                segments: [
+                  {
+                    id: 'seg-1',
+                    meetingCode: 'abc-defg-hij',
+                    speaker: 'A',
+                    sourceText: '它有呼吸中止症。',
+                    translatedText: 'Nó bị ngưng thở.',
+                    pinyin: '',
+                    status: 'done',
+                    engine: 'google',
+                    isFinal: true,
+                    timestamp: 1000
+                  }
+                ]
+              },
+              archive: []
+            };
+          }
+          if (msg.type === 'KNOWN_WORDS_LIST') {
+            return { ok: true, words: ['呼吸'] };
+          }
+          return { ok: true, archive: [] };
+        }
+      }
+    });
+
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    document.body.innerHTML = readFileSync(
+      resolve(__dirname, '../src/sidepanel/sidepanel.html'),
+      'utf8'
+    ).replace(/<link[^>]*>|<script[^>]*>[\s\S]*?<\/script>/g, '');
+
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const listEl = document.getElementById('transcript-list')!;
+    const addedCards: Node[] = [];
+    const mo = new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n instanceof HTMLElement && n.classList.contains('seg-card')) addedCards.push(n);
+        }
+      }
+    });
+    mo.observe(listEl, { childList: true });
+
+    await chrome.storage.local.set({
+      mbt_settings_v1: { readingAppearance: { filterPinyin: true, hsk: 1 } }
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    mo.disconnect();
+
+    expect(addedCards).toHaveLength(1);
+  });
 });

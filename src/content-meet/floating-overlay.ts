@@ -1537,6 +1537,17 @@ export class FloatingSubtitleOverlay {
     return item;
   }
 
+  private containerItemMaps = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+
+  private getItemMap(container: HTMLElement): Map<string, HTMLElement> {
+    let map = this.containerItemMaps.get(container);
+    if (!map) {
+      map = new Map();
+      this.containerItemMaps.set(container, map);
+    }
+    return map;
+  }
+
   private patchSegmentInContainer(
     container: HTMLDivElement,
     seg: TranscriptSegment,
@@ -1549,13 +1560,11 @@ export class FloatingSubtitleOverlay {
       emptyNode.classList.add('hidden');
     }
 
-    let existing: HTMLElement | null = null;
-    const items = container.querySelectorAll<HTMLElement>('.mbt-item');
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].dataset.segId === seg.id) {
-        existing = items[i];
-        break;
-      }
+    const itemMap = this.getItemMap(container);
+    let existing = itemMap.get(seg.id) ?? null;
+    if (existing && existing.parentNode !== container) {
+      itemMap.delete(seg.id);
+      existing = null;
     }
 
     const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
@@ -1586,10 +1595,15 @@ export class FloatingSubtitleOverlay {
         }
       }
     } else {
-      container.appendChild(this.buildSegmentItemNode(seg));
-      const allItems = container.querySelectorAll<HTMLElement>('.mbt-item');
-      if (allItems.length > 300) {
-        allItems[0].remove();
+      const node = this.buildSegmentItemNode(seg);
+      itemMap.set(seg.id, node);
+      container.appendChild(node);
+      while (itemMap.size > 300) {
+        const oldestKey = itemMap.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestNode = itemMap.get(oldestKey);
+        itemMap.delete(oldestKey);
+        oldestNode?.remove();
       }
     }
 
@@ -1626,6 +1640,8 @@ export class FloatingSubtitleOverlay {
     const anchorOffset = anchor?.offset ?? 0;
 
     container.innerHTML = '';
+    const itemMap = this.getItemMap(container);
+    itemMap.clear();
 
     if (this.segments.length === 0) {
       if (emptyNode) {
@@ -1640,6 +1656,7 @@ export class FloatingSubtitleOverlay {
     let restoredAnchorEl: HTMLElement | null = null;
     for (const seg of this.segments) {
       const node = this.buildSegmentItemNode(seg);
+      itemMap.set(seg.id, node);
       if (anchorSegId && seg.id === anchorSegId) {
         restoredAnchorEl = node;
       }

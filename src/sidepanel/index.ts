@@ -1400,7 +1400,6 @@ async function initSidePanel(): Promise<void> {
   setInterval(() => refreshMeetStatus().catch(() => {}), 5000);
 
   onSettingsChanged((next) => {
-    void captionReadings.refresh(next.readingAppearance, () => renderTranscript(true));
     const localeChanged = next.uiLocale !== settings.uiLocale;
     captionLookup.close();
     settings = next;
@@ -1433,7 +1432,21 @@ async function initSidePanel(): Promise<void> {
     translateController?.syncSettingsState();
     updateLiveStatusBar();
     settingsView?.renderLivePreview();
-    renderTranscript(true);
+    // Refresh known readings and render the transcript once per settings change
+    // instead of firing an immediate render plus a redundant async redraw.
+    const needsKnownLookup = Boolean(
+      next.readingAppearance?.filterPinyin ||
+      next.readingAppearance?.filterHanViet ||
+      next.readingAppearance?.highlightOpacity
+    );
+    if (needsKnownLookup) {
+      void captionReadings.refresh(next.readingAppearance, () => {}).finally(() => {
+        renderTranscript(true);
+      });
+    } else {
+      void captionReadings.refresh(next.readingAppearance, () => {});
+      renderTranscript(true);
+    }
   });
 
   chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {

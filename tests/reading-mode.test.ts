@@ -751,3 +751,36 @@ it('styles difficult readings separately with bounded sizes and highlight opacit
   expect(document.querySelector('ruby')!.style.backgroundColor).toBeTruthy();
   reader.destroy();
 });
+
+it('bounds getComputedStyle calls per traversal pass on a large nested DOM tree', async () => {
+  const article = document.createElement('article');
+  for (let s = 0; s < 10; s++) {
+    const sec = document.createElement('section');
+    for (let p = 0; p < 20; p++) {
+      const para = document.createElement('p');
+      for (let k = 0; k < 5; k++) {
+        const sp = document.createElement('span');
+        sp.textContent = '潛力';
+        para.appendChild(sp);
+      }
+      sec.appendChild(para);
+    }
+    article.appendChild(sec);
+  }
+  document.body.appendChild(article);
+
+  const elementsBefore = document.body.querySelectorAll('*').length;
+  const styleSpy = vi.spyOn(window, 'getComputedStyle');
+  const reader = new ReadingModeAnnotator({
+    batchMaxNodes: 64,
+    batchYieldMs: 0,
+    annotate: async (texts) => texts.map((text) => [{ text, reading: 'qián lì' }])
+  });
+
+  await reader.setMode('pinyin');
+  // Previously called 19,002 times for 1,000 text nodes; with WeakMap caching and
+  // separated read/write phases, calls stay strictly bounded by element count.
+  expect(styleSpy.mock.calls.length).toBeLessThanOrEqual(elementsBefore * 4);
+  expect(document.querySelectorAll('ruby[data-mbt-reading="1"]').length).toBe(1000);
+  reader.destroy();
+});

@@ -93,7 +93,11 @@ interface TextBoundaryMap {
   offset: number;
 }
 
-function isUnsupportedReadingTarget(node: Node, win: Window): boolean {
+function isUnsupportedReadingTarget(
+  node: Node,
+  win: Window,
+  hiddenStyleCache?: WeakMap<Element, boolean>
+): boolean {
   const parent = node.parentElement;
   if (!parent) return true;
   if (parent.namespaceURI && parent.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
@@ -106,22 +110,31 @@ function isUnsupportedReadingTarget(node: Node, win: Window): boolean {
     return true;
   }
 
-  return isExcludedWebTarget(node, win);
+  return isExcludedWebTarget(node, win, hiddenStyleCache);
 }
 
-function isFlexOrGridContainer(el: Element | null, win: Window): boolean {
+function isFlexOrGridContainer(
+  el: Element | null,
+  win: Window,
+  flexGridCache?: WeakMap<Element, boolean>
+): boolean {
   if (!el || typeof win.getComputedStyle !== 'function') return false;
+  const cached = flexGridCache?.get(el);
+  if (cached !== undefined) return cached;
+  let result = false;
   try {
     const display = win.getComputedStyle(el).display;
-    return (
+    result = (
       display === 'flex' ||
       display === 'inline-flex' ||
       display === 'grid' ||
       display === 'inline-grid'
     );
   } catch {
-    return false;
+    result = false;
   }
+  flexGridCache?.set(el, result);
+  return result;
 }
 
 function extractRubyBaseText(ruby: Element): string {
@@ -218,6 +231,7 @@ export class ReadingModeAnnotator {
   private annotatedSet = new WeakSet<Node>();
   private queuedSet = new WeakSet<Text>();
   private queue: Text[] = [];
+  private queueHead = 0;
   private processingQueue = false;
   private activeDrainRunId: number | null = null;
   private batchTimer?: number;
@@ -294,6 +308,7 @@ export class ReadingModeAnnotator {
     this.batchTimer = undefined;
     this.mutationTimer = undefined;
     this.queue = [];
+    this.queueHead = 0;
     this.queuedSet = new WeakSet<Text>();
     this.pendingMutationNodes.clear();
     this.processingQueue = false;
@@ -414,15 +429,16 @@ export class ReadingModeAnnotator {
       if (this.mode === 'off' || this.destroyed) return;
       const nodes = Array.from(this.pendingMutationNodes);
       this.pendingMutationNodes.clear();
+      const hiddenStyleCache = new WeakMap<Element, boolean>();
       for (const node of nodes) {
         if (!node.isConnected || this.annotatedSet.has(node)) continue;
         if (node.nodeType === Node.TEXT_NODE) {
-          this.enqueueTextNode(node as Text);
+          this.enqueueTextNode(node as Text, hiddenStyleCache);
         } else if (node.nodeType === Node.ELEMENT_NODE) {
-          this.enqueueSubtree(node as Element);
+          this.enqueueSubtree(node as Element, hiddenStyleCache);
         }
       }
-      if (this.queue.length > 0) {
+      if (this.queueHead < this.queue.length) {
         void this.drainQueue(this.activeRunId);
       }
     };
@@ -434,21 +450,21 @@ export class ReadingModeAnnotator {
     }
   }
 
-  private enqueueTextNode(node: Text): void {
+  private enqueueTextNode(node: Text, hiddenStyleCache?: WeakMap<Element, boolean>): void {
     if (!node.isConnected || this.annotatedSet.has(node) || this.queuedSet.has(node)) return;
     const val = node.nodeValue;
     if (!val || val.length > MAX_TEXT_NODE_LENGTH || !HAN_CHAR_RE.test(val)) return;
-    if (isUnsupportedReadingTarget(node, this.win)) return;
+    if (isUnsupportedReadingTarget(node, this.win, hiddenStyleCache)) return;
     this.queuedSet.add(node);
     this.queue.push(node);
   }
 
-  private enqueueSubtree(root: Element): void {
-    if (this.annotatedSet.has(root) || isUnsupportedReadingTarget(root, this.win)) return;
+  private enqueueSubtree(root: Element, hiddenStyleCache = new WeakMap<Element, boolean>()): void {
+    if (this.annotatedSet.has(root) || isUnsupportedReadingTarget(root, this.win, hiddenStyleCache)) return;
     const walker = this.doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let current = walker.nextNode();
     while (current) {
-      this.enqueueTextNode(current as Text);
+      this.enqueueTextNode(current as Text, hiddenStyleCache);
       current = walker.nextNode();
     }
   }
@@ -477,26 +493,45 @@ export class ReadingModeAnnotator {
     }
   }
 
+  private dequeueNext(): Text | undefined {
+    if (this.queueHead >= this.queue.length) {
+      this.queue = [];
+      this.queueHead = 0;
+      return undefined;
+    }
+    const item = this.queue[this.queueHead++];
+    if (this.queueHead >= this.queue.length) {
+      this.queue = [];
+      this.queueHead = 0;
+    } else if (this.queueHead > 256 && this.queueHead * 2 >= this.queue.length) {
+      this.queue = this.queue.slice(this.queueHead);
+      this.queueHead = 0;
+    }
+    return item;
+  }
+
   private async drainQueue(runId: number): Promise<void> {
     if (this.processingQueue || runId !== this.activeRunId) return;
     this.processingQueue = true;
     this.activeDrainRunId = runId;
 
     try {
-      while (this.queue.length > 0) {
+      while (this.queueHead < this.queue.length) {
         if (this.destroyed || runId !== this.activeRunId || this.mode === 'off') return;
 
         const mode = this.mode;
         const batch: Array<{ node: Text; text: string }> = [];
+        const hiddenStyleCache = new WeakMap<Element, boolean>();
+        const flexGridCache = new WeakMap<Element, boolean>();
         let batchChars = 0;
 
-        while (this.queue.length > 0 && batch.length < this.batchMaxNodes) {
-          const candidate = this.queue.shift()!;
+        while (this.queueHead < this.queue.length && batch.length < this.batchMaxNodes) {
+          const candidate = this.dequeueNext()!;
           this.queuedSet.delete(candidate);
           if (!candidate.isConnected || this.annotatedSet.has(candidate)) continue;
           const text = candidate.nodeValue ?? '';
           if (!text || text.length > MAX_TEXT_NODE_LENGTH || !HAN_CHAR_RE.test(text)) continue;
-          if (isUnsupportedReadingTarget(candidate, this.win)) continue;
+          if (isUnsupportedReadingTarget(candidate, this.win, hiddenStyleCache)) continue;
 
           batch.push({ node: candidate, text });
           batchChars += text.length;
@@ -523,20 +558,42 @@ export class ReadingModeAnnotator {
           }
         }
 
+        // Read phase: validate targets and compute flex/grid flags before mutating the DOM
+        // so writes never invalidate computed styles mid-loop.
+        const writePlan: Array<{
+          node: Text;
+          text: string;
+          tokens: ReadingAnnotationToken[];
+          wrapForFlexOrGrid: boolean;
+        }> = [];
+        const postAnnotateHiddenCache = new WeakMap<Element, boolean>();
+        for (const item of batch) {
+          if (!item.node.isConnected || item.node.nodeValue !== item.text) continue;
+          if (
+            this.annotatedSet.has(item.node) ||
+            isUnsupportedReadingTarget(item.node, this.win, postAnnotateHiddenCache)
+          ) {
+            continue;
+          }
+          const tokens = this.getCached(mode, item.text);
+          if (!tokens || tokens.length === 0) continue;
+          const wrapForFlexOrGrid = isFlexOrGridContainer(
+            item.node.parentElement,
+            this.win,
+            flexGridCache
+          );
+          writePlan.push({ node: item.node, text: item.text, tokens, wrapForFlexOrGrid });
+        }
+
+        // Write phase: apply all DOM mutations without calling getComputedStyle.
         this.withSuppressedObserver(() => {
-          for (const item of batch) {
-            if (!item.node.isConnected || item.node.nodeValue !== item.text) continue;
-            if (this.annotatedSet.has(item.node) || isUnsupportedReadingTarget(item.node, this.win)) {
-              continue;
-            }
-            const tokens = this.getCached(mode, item.text);
-            if (!tokens || tokens.length === 0) continue;
-            this.applyTokensToTextNode(item.node, item.text, tokens);
+          for (const plan of writePlan) {
+            this.applyTokensToTextNode(plan.node, plan.text, plan.tokens, plan.wrapForFlexOrGrid);
           }
         });
 
         // Yield to the browser event loop between chunks so large pages stay responsive.
-        if (this.queue.length > 0) {
+        if (this.queueHead < this.queue.length) {
           await new Promise<void>((resolve) => {
             this.batchTimer = this.win.setTimeout(() => {
               this.batchTimer = undefined;
@@ -557,7 +614,8 @@ export class ReadingModeAnnotator {
   private applyTokensToTextNode(
     textNode: Text,
     originalText: string,
-    tokens: ReadingAnnotationToken[]
+    tokens: ReadingAnnotationToken[],
+    wrapForFlexOrGrid?: boolean
   ): void {
     const parent = textNode.parentNode;
     if (!parent) return;
@@ -629,7 +687,9 @@ export class ReadingModeAnnotator {
     if (rawNodes.length === 0) return;
 
     let insertedNodes = rawNodes;
-    if (isFlexOrGridContainer(textNode.parentElement, this.win)) {
+    const needsWrapper =
+      wrapForFlexOrGrid ?? isFlexOrGridContainer(textNode.parentElement, this.win);
+    if (needsWrapper) {
       const wrapper = this.doc.createElement('span');
       wrapper.setAttribute(READING_WRAP_ATTR, '1');
       wrapper.style.display = 'inline';

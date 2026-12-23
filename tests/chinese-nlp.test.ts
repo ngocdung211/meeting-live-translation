@@ -110,4 +110,29 @@ describe('chinese-nlp', () => {
     expect(taSaved.showInlineGloss).toBe(true);
     expect(taSaved.colorType).toBe('saved');
   });
+
+  it('caches analyzeChineseSentence results in a bounded LRU cache without leaking mutations', () => {
+    const first = analyzeChineseSentence('它有呼吸中止症，所以比較缺氧。');
+    const second = analyzeChineseSentence('它有呼吸中止症，所以比較缺氧。');
+    expect(second).toEqual(first);
+    // Cached output is isolated from caller mutations (or immutable).
+    const snapshot = structuredClone(first);
+    first.push({
+      surface: 'MUTATED',
+      simplified: 'MUTATED',
+      isChineseWord: false,
+      pinyin: '',
+      charPinyins: [],
+      level: 0,
+      rank: 0
+    });
+    expect(analyzeChineseSentence('它有呼吸中止症，所以比較缺氧。')).toEqual(snapshot);
+
+    // Fill beyond LRU bound (512) and ensure subsequent lookups still succeed accurately.
+    for (let i = 0; i < 600; i++) {
+      const tokens = analyzeChineseSentence(`測試第${i}個句子`);
+      expect(tokens.map((t) => t.surface).join('')).toBe(`測試第${i}個句子`);
+    }
+    expect(analyzeChineseSentence('它有呼吸中止症，所以比較缺氧。')).toEqual(snapshot);
+  });
 });

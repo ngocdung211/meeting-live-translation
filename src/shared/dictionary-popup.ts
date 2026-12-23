@@ -825,7 +825,7 @@ export class LookupPopup {
     this.currentEntry = entry;
     this.currentWord = entry.word;
     const preferred = context.pinyin.trim();
-    const sorted = sortDictionaryReadings(entry.readings, preferred);
+    const sorted = sortDictionaryReadings(entry.readings, preferred, { preferCurated: false });
     const pinyins = [...new Set(sorted.map((r) => r.pinyin).filter(Boolean))];
     this.currentPinyin = pinyins[0] || preferred;
     this.pinyinEl.textContent = pinyins.length ? pinyins.join(' · ') : preferred;

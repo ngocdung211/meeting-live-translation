@@ -953,6 +953,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   test('enforces v2.2 UX invariants across Side Panel widths, LookupPopup, and TranslationCard', async () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+    await panel.emulateMedia({ colorScheme: 'dark' });
     for (const width of [320, 400, 480]) {
       await panel.setViewportSize({ width, height: 780 });
       for (const tab of ['live', 'dictionary', 'translate', 'vocabulary', 'settings']) {
@@ -1006,6 +1007,40 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         })
       )
       .toEqual({ fontSize: '23px', weight: 400 });
+
+    // Open TranslationCard on narrow 380px viewport and assert source box fits wrapped Pinyin + Hán Việt.
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const p = document.getElementById('passage-text')!;
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 160, clientY: 120 }));
+    });
+    await page.locator('.mbt-selection-trigger').click();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => {
+          const sr = document.getElementById('mbt-web-learning-host')?.shadowRoot;
+          const src = sr?.querySelector('.mbt-tr-source');
+          if (!src) return null;
+          const st = getComputedStyle(src);
+          return { maxH: parseFloat(st.maxHeight), right: src.getBoundingClientRect().right, vw: window.innerWidth };
+        })
+      )
+      .toMatchObject({ vw: 380 });
+    const cardSource = await page.evaluate(() => {
+      const sr = document.getElementById('mbt-web-learning-host')?.shadowRoot;
+      const src = sr?.querySelector('.mbt-tr-source')!;
+      return {
+        maxH: parseFloat(getComputedStyle(src).maxHeight),
+        right: src.getBoundingClientRect().right
+      };
+    });
+    expect(cardSource.maxH).toBeGreaterThanOrEqual(200);
+    expect(cardSource.right).toBeLessThanOrEqual(380);
     await page.close();
   });
 });

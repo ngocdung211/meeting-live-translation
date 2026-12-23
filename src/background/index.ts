@@ -267,7 +267,7 @@ async function notifySiteStateUpdated(
 function isCaptionPage(url = ''): boolean {
   return (
     /^https:\/\/(meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|www\.youtube\.com)\//.test(url) ||
-    /^https:\/\/([a-z0-9-]+\.)?zoom\.us\/wc\//.test(url)
+    /^https:\/\/([a-z0-9-]+\.)*zoom\.us\/wc\//.test(url)
   );
 }
 
@@ -839,8 +839,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'INJECT_DEMO_CAPTIONS': {
-        const meetTabs = await chrome.tabs.query({ url: MEETING_TAB_URLS });
-        const targetTab = meetTabs.find((t) => t.active && t.id) || meetTabs.find((t) => t.id);
+        const meetingTabs = await chrome.tabs.query({ url: MEETING_TAB_URLS });
+        const targetTab = meetingTabs.find((t) => t.active && t.id) || meetingTabs.find((t) => t.id);
         if (targetTab?.id) {
           await chrome.tabs.sendMessage(targetTab.id, { type: 'INJECT_DEMO_CAPTIONS' }).catch(async () => {
             await runStandaloneDemo();

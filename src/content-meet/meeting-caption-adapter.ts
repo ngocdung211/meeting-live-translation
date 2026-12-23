@@ -12,7 +12,6 @@ export type MeetingPlatform = 'meet' | 'teams' | 'zoom';
 
 export interface MeetingCaptionAdapter {
   platform: MeetingPlatform;
-  meetingCodePrefix: string;
   defaultMeetingCode: string;
   detectMeetingCode: () => string;
   findCaptionContainer: (customRoot?: Element | null) => HTMLElement | null;

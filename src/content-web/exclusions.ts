@@ -95,8 +95,7 @@ function isElementHiddenByStyle(
         break;
       }
     } catch {
-      hidden = false;
-      break;
+      return false;
     }
     current = current.parentElement;
   }

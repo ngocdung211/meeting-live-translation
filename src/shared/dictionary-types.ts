@@ -105,15 +105,19 @@ export interface DictionarySpanMatch {
 export type CaptionMeaning = DictionaryEntry | { meaning: string; details: string[] };
 
 /**
- * Orders dictionary readings so the contextual/preferred Pinyin comes first
- * and machine-imported CC-CEDICT fallbacks come after curated Vietnamese sources.
+ * Orders dictionary readings so the contextual/preferred Pinyin comes first.
+ * When `preferCurated` is true (default), machine-imported CC-CEDICT fallbacks
+ * are placed after curated Vietnamese sources.
  */
 export function sortDictionaryReadings(
   readings: DictionaryReading[],
-  preferredPinyin?: string
+  preferredPinyin?: string,
+  options: { preferCurated?: boolean } = {}
 ): DictionaryReading[] {
   const pref = (preferredPinyin || '').trim();
+  const preferCurated = options.preferCurated !== false;
   const rank = (reading: DictionaryReading) =>
-    (pref && reading.pinyin === pref ? 0 : 1) + (reading.source === 'cedict' ? 2 : 0);
+    (pref && reading.pinyin === pref ? 0 : 1) +
+    (preferCurated && reading.source === 'cedict' ? 2 : 0);
   return [...readings].sort((a, b) => rank(a) - rank(b));
 }

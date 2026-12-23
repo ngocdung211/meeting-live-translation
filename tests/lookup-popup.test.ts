@@ -43,6 +43,18 @@ describe('sortDictionaryReadings', () => {
     sortDictionaryReadings(original, 'xíng');
     expect(original[0].pinyin).toBe('háng');
   });
+
+  it('keeps preferred cedict reading first when preferCurated is false', () => {
+    const sorted = sortDictionaryReadings(
+      [
+        { pinyin: 'háng', source: 'wiktionary', senses: [{ meaning: 'ngành' }] },
+        { pinyin: 'xíng', source: 'cedict', senses: [{ meaning: 'walk' }] }
+      ],
+      'xíng',
+      { preferCurated: false }
+    );
+    expect(sorted[0].pinyin).toBe('xíng');
+  });
 });
 
 describe('Open Details in Side Panel contract', () => {

@@ -8,7 +8,6 @@ import {
 
 bootstrapMeetingCaptions({
   platform: 'teams',
-  meetingCodePrefix: 'teams-',
   defaultMeetingCode: 'teams-room',
   detectMeetingCode: detectTeamsMeetingCode,
   findCaptionContainer: findTeamsCaptionContainer,

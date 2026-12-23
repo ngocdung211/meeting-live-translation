@@ -8,7 +8,6 @@ import {
 
 bootstrapMeetingCaptions({
   platform: 'zoom',
-  meetingCodePrefix: 'zoom-',
   defaultMeetingCode: 'zoom-room',
   detectMeetingCode: detectZoomMeetingCode,
   findCaptionContainer: findZoomCaptionContainer,

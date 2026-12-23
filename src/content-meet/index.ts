@@ -19,7 +19,6 @@ function confirmInactiveCall(): void {
 
 bootstrapMeetingCaptions({
   platform: 'meet',
-  meetingCodePrefix: '',
   defaultMeetingCode: 'meet-room',
   detectMeetingCode,
   findCaptionContainer,

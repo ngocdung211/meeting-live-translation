@@ -858,4 +858,52 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     expect(remoteRequests).toEqual([]);
     await panel.close();
   });
+
+  test('captures Microsoft Teams Web live captions into FloatingSubtitleOverlay with teams- prefix', async () => {
+    await context.route('https://teams.microsoft.com/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><html><body>
+          <div data-tid="closed-captions-renderer">
+            <div data-tid="closed-caption-renderer-wrapper">
+              <span data-tid="author">Alice Chen</span>
+              <span data-tid="closed-caption-text">我們今天討論這個專案的潛力。這是一個很重要的方向。</span>
+            </div>
+          </div>
+        </body></html>`
+      });
+    });
+
+    const page = await context.newPage();
+    await page.goto(
+      'https://teams.microsoft.com/l/meetup-join/19%3ameeting_TeamFixture01%40thread.v2/0',
+      { waitUntil: 'domcontentloaded' }
+    );
+
+    const overlayHost = page.locator('#mbt-overlay-host');
+    await expect(overlayHost).toBeAttached({ timeout: 10000 });
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const shadow = document.getElementById('mbt-overlay-host')?.shadowRoot;
+            const items = Array.from(shadow?.querySelectorAll<HTMLElement>('.mbt-item') ?? []);
+            return items.map((el) => el.dataset.sourceText || el.textContent || '').join(' ');
+          }),
+        { timeout: 10000 }
+      )
+      .toContain('我們今天討論這個專案的潛力');
+
+    const statusPanel = await context.newPage();
+    await statusPanel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    const status = await statusPanel.evaluate(async () =>
+      chrome.runtime.sendMessage({ type: 'GET_SESSION_STATE', meetingCode: 'teams-teamfixture01' })
+    );
+    expect(status?.ok).toBe(true);
+    expect(status?.session?.meetingCode).toBe('teams-teamfixture01');
+    expect(status?.session?.segments?.length).toBeGreaterThanOrEqual(1);
+    await statusPanel.close();
+    await page.close();
+  });
 });

@@ -12,6 +12,12 @@ const YOUTUBE_CAPTION_SELECTOR = [
   '.caption-visual-line'
 ].join(', ');
 
+const MEETING_CAPTION_SELECTOR = [
+  '[data-tid="closed-captions-renderer"]',
+  '[data-tid="closed-caption-v2-window-wrapper"]',
+  '[data-tid*="closed-caption"]'
+].join(', ');
+
 const MEET_CAPTION_ARIA_KEYWORDS = [
   'caption',
   'captions',
@@ -130,6 +136,7 @@ export function isExcludedWebTarget(
 
   if (el.closest(EXTENSION_HOST_SELECTOR)) return true;
   if (el.closest(YOUTUBE_CAPTION_SELECTOR)) return true;
+  if (el.closest(MEETING_CAPTION_SELECTOR)) return true;
   if (isInsideMeetCaptionRegion(el)) return true;
   if (el.closest(NON_CONTENT_SELECTOR)) return true;
   const editableHost = el.closest('[contenteditable]');
@@ -152,6 +159,7 @@ export function isExtensionOrCaptionContainer(el: Element): boolean {
   return Boolean(
     el.closest(EXTENSION_HOST_SELECTOR) ||
       el.closest(YOUTUBE_CAPTION_SELECTOR) ||
+      el.closest(MEETING_CAPTION_SELECTOR) ||
       isInsideMeetCaptionRegion(el)
   );
 }

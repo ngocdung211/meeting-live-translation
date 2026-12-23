@@ -102,12 +102,23 @@ let engineRevision = 0;
 let recoveringRevision: number | undefined;
 
 const REAL_MEET_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
+const TEAMS_CODE_RE = /^teams-[a-z0-9._-]{1,48}$/i;
 const YOUTUBE_CODE_RE = /^yt-[a-zA-Z0-9_-]{6,20}$/;
-const CAPTION_TAB_URLS = ['https://meet.google.com/*', 'https://www.youtube.com/*'];
+const CAPTION_TAB_URLS = [
+  'https://meet.google.com/*',
+  'https://teams.microsoft.com/*',
+  'https://teams.live.com/*',
+  'https://www.youtube.com/*'
+];
+const MEETING_TAB_URLS = [
+  'https://meet.google.com/*',
+  'https://teams.microsoft.com/*',
+  'https://teams.live.com/*'
+];
 
 function normalizeSessionCode(raw?: string): { code: string; isReal: boolean } {
   const trimmed = (raw || '').trim();
-  if (REAL_MEET_CODE_RE.test(trimmed)) {
+  if (REAL_MEET_CODE_RE.test(trimmed) || TEAMS_CODE_RE.test(trimmed)) {
     return { code: trimmed.toLowerCase(), isReal: true };
   }
   if (YOUTUBE_CODE_RE.test(trimmed)) {
@@ -245,7 +256,7 @@ async function notifySiteStateUpdated(
 }
 
 function isCaptionPage(url = ''): boolean {
-  return /^https:\/\/(meet\.google\.com|www\.youtube\.com)\//.test(url);
+  return /^https:\/\/(meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|www\.youtube\.com)\//.test(url);
 }
 
 function isNotebookPage(url = ''): boolean {
@@ -816,7 +827,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'INJECT_DEMO_CAPTIONS': {
-        const meetTabs = await chrome.tabs.query({ url: 'https://meet.google.com/*' });
+        const meetTabs = await chrome.tabs.query({ url: MEETING_TAB_URLS });
         const targetTab = meetTabs.find((t) => t.active && t.id) || meetTabs.find((t) => t.id);
         if (targetTab?.id) {
           await chrome.tabs.sendMessage(targetTab.id, { type: 'INJECT_DEMO_CAPTIONS' }).catch(async () => {
@@ -851,7 +862,12 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
             .sendMessage(activeTab.id, { type: 'GET_MEET_STATUS' })
             .catch(() => null);
           const platform =
-            r?.platform || (activeTab.url?.includes('youtube.com') ? 'youtube' : 'meet');
+            r?.platform ||
+            (activeTab.url?.includes('youtube.com')
+              ? 'youtube'
+              : activeTab.url?.includes('teams.microsoft.com') || activeTab.url?.includes('teams.live.com')
+              ? 'teams'
+              : 'meet');
           sendResponse({
             ok: true,
             hasMeetTab: true,

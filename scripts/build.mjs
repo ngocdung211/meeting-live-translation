@@ -78,6 +78,14 @@ await Promise.all([
     outfile: 'dist/content-meet.js'
   }),
   esbuild.build({
+    entryPoints: ['src/content-teams/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-teams.js'
+  }),
+  esbuild.build({
     entryPoints: ['src/content-youtube/index.ts'],
     bundle: true,
     minify: true,

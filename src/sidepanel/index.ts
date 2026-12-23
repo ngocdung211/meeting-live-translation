@@ -73,7 +73,7 @@ let meetTabStatus: {
   inRoom: boolean;
   captionDetected: boolean;
   meetingCode: string;
-  platform: 'meet' | 'youtube';
+  platform: 'meet' | 'teams' | 'zoom' | 'youtube';
 } = {
   hasMeetTab: false,
   inRoom: false,
@@ -159,7 +159,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     generalGroup: 'Giọng đọc, phím tắt & quyền riêng tư',
     viewWeb: 'Web',
     viewPanel: 'Bảng dịch',
-    viewMeet: 'Họp',
+    viewMeet: 'Họp trực tuyến',
     viewGroup: 'Cài đặt theo chức năng',
     ytEnabled: 'Bật phụ đề',
     ytNative: 'Ẩn CC gốc khi đang dịch',
@@ -395,7 +395,7 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     generalGroup: 'Speech, shortcuts & privacy',
     viewWeb: 'Web',
     viewPanel: 'Panel',
-    viewMeet: 'Meet',
+    viewMeet: 'Meetings',
     viewGroup: 'Settings by view',
     ytEnabled: 'Enable subtitles',
     ytNative: 'Hide original CC while active',
@@ -696,7 +696,10 @@ async function refreshMeetStatus(): Promise<void> {
         inRoom: Boolean(res.inRoom),
         captionDetected: Boolean(res.captionDetected),
         meetingCode: res.meetingCode || '',
-        platform: res.platform === 'youtube' ? 'youtube' : 'meet'
+        platform:
+          res.platform === 'youtube' || res.platform === 'teams' || res.platform === 'zoom'
+            ? res.platform
+            : 'meet'
       };
       updateLiveStatusBar();
     }

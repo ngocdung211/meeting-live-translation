@@ -101,6 +101,9 @@ let closeActiveCaptionLookup: (() => void) | undefined;
 let settingsView: SettingsViewController | null = null;
 let vocabItems: VocabularyItem[] = [];
 let vocabSearchQuery = '';
+let vocabLoaded = false;
+let vocabDirty = true;
+let vocabNeedsRender = false;
 let pendingVocabImport: {
   format: 'json' | 'csv';
   content: string;
@@ -928,7 +931,12 @@ function switchTopTab(target: TopTabId, closeCaptionLookup?: () => void): void {
   if (target === 'settings') settingsView?.refreshTranslationCacheStats().catch(() => {});
   if (target !== 'live') closeCaptionLookup?.();
   if (target === 'vocabulary') {
-    refreshVocabularyList().catch(() => {});
+    if (!vocabLoaded || vocabDirty) {
+      refreshVocabularyList().catch(() => {});
+    } else if (vocabNeedsRender) {
+      vocabNeedsRender = false;
+      renderVocabularyTabState(closeCaptionLookup);
+    }
   }
 
   const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
@@ -1129,6 +1137,8 @@ async function refreshVocabularyList(): Promise<void> {
   const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' }).catch(() => null);
   if (res?.ok && Array.isArray(res.items)) {
     vocabItems = res.items as VocabularyItem[];
+    vocabLoaded = true;
+    vocabDirty = false;
     if (pendingVocabImport) {
       pendingVocabImport.preview = parseAndValidateVocabularyImport(
         pendingVocabImport.content,
@@ -1136,7 +1146,12 @@ async function refreshVocabularyList(): Promise<void> {
         vocabItems
       );
     }
-    renderVocabularyTabState();
+    if (activeTopTab === 'vocabulary') {
+      vocabNeedsRender = false;
+      renderVocabularyTabState();
+    } else {
+      vocabNeedsRender = true;
+    }
   }
 }
 
@@ -1277,8 +1292,6 @@ function setupVocabularyTab(closeCaptionLookup: () => void): void {
     const next = await saveSettings({ vocabCaptureSourceUrl: chkCaptureUrl.checked });
     settings = next;
   });
-
-  renderVocabularyTabState(closeCaptionLookup);
 }
 
 async function initSidePanel(): Promise<void> {
@@ -1355,8 +1368,6 @@ async function initSidePanel(): Promise<void> {
   setupExportActions();
   settingsView.setup();
 
-  refreshVocabularyList().catch(() => {});
-
   const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
   if (pendingDetails?.word) {
     openDictionaryDetailsInPanel(pendingDetails, closeLookup);
@@ -1407,7 +1418,16 @@ async function initSidePanel(): Promise<void> {
       if (lastDictionaryState) renderDictionaryState(lastDictionaryState);
       translateController?.applyLocale(next.uiLocale || 'vi');
     }
-    renderVocabularyTabState(closeLookup);
+    const chkVocabUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+    if (chkVocabUrl) {
+      chkVocabUrl.checked = Boolean(next.vocabCaptureSourceUrl);
+    }
+    if (activeTopTab === 'vocabulary') {
+      vocabNeedsRender = false;
+      renderVocabularyTabState(closeLookup);
+    } else if (localeChanged && vocabLoaded) {
+      vocabNeedsRender = true;
+    }
     renderCurrentSiteBar();
     settingsView?.populate(next);
     translateController?.syncSettingsState();
@@ -1503,7 +1523,11 @@ async function initSidePanel(): Promise<void> {
       setPendingDictionaryDetails(null).catch(() => {});
       openDictionaryDetailsInPanel(msg, closeLookup);
     } else if (msg.type === 'VOCABULARY_UPDATED') {
-      refreshVocabularyList().catch(() => {});
+      if (activeTopTab === 'vocabulary') {
+        refreshVocabularyList().catch(() => {});
+      } else {
+        vocabDirty = true;
+      }
     }
   });
 }

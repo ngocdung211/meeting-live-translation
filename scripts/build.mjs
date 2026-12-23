@@ -54,9 +54,12 @@ await Promise.all([
     entryPoints: ['src/sidepanel/index.ts'],
     bundle: true,
     minify: true,
+    splitting: true,
     format: 'esm',
     target: 'chrome120',
-    outfile: 'dist/sidepanel.js'
+    outdir: 'dist',
+    entryNames: 'sidepanel',
+    chunkNames: 'chunks/[name]-[hash]'
   }),
   esbuild.build({
     entryPoints: ['src/sidepanel/mic-permission.ts'],

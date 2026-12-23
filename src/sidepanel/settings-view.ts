@@ -1,5 +1,4 @@
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
-import { testGroqApiKey } from '../shared/groq-whisper';
 import { listChineseVoices } from '../shared/speech';
 import {
   saveSettings,
@@ -1056,6 +1055,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       testGroqKeyBtn.disabled = true;
       groqTestResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
       try {
+        const { testGroqApiKey } = await import('../shared/groq-whisper');
         const res = await testGroqApiKey(key);
         groqTestResultEl.textContent = res.ok ? 'OK' : 'Check Groq key and connectivity.';
       } catch {

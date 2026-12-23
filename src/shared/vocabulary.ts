@@ -4,7 +4,13 @@ import type { SaveVocabularyInput, VocabularyItem } from './types';
 
 export { sanitizeVocabularySourceUrl };
 
-const toSimplified: (text: string) => string = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
+let toSimplifiedFn: ((text: string) => string) | null = null;
+function toSimplified(text: string): string {
+  if (!toSimplifiedFn) {
+    toSimplifiedFn = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
+  }
+  return toSimplifiedFn(text);
+}
 
 export function normalizeVocabularyText(text: string): string {
   return (text || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');

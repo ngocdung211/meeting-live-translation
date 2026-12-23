@@ -363,4 +363,65 @@ describe('Side Panel Vocabulary tab', () => {
       query: '潛力'
     });
   });
+
+  it('lazy-loads and lazy-renders Vocabulary only when the Vocabulary tab is opened', async () => {
+    vi.useFakeTimers();
+    const item = createVocabularyItemRecord({
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      pinyin: 'qián lì',
+      hanViet: 'tiềm lực',
+      meaning: 'tiềm năng',
+      contextSentence: '這個市場很有潛力。',
+      createdAt: 1000
+    });
+    const env = setupPanelWithMockRuntime([item]);
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const vocabListCalls = () =>
+      env.sendMessage.mock.calls.filter(([m]) => m?.type === 'VOCABULARY_LIST').length;
+
+    // On initial load (Live Captions active), Vocabulary must NOT be fetched or rendered.
+    expect(vocabListCalls()).toBe(0);
+    expect(document.querySelectorAll('#vocab-list .vocab-card')).toHaveLength(0);
+
+    // Unrelated settings change while on another tab must NOT fetch or render Vocabulary.
+    await chrome.storage.local.set({
+      mbt_settings_v1: { zhFontSize: 22 }
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(0);
+    expect(document.querySelectorAll('#vocab-list .vocab-card')).toHaveLength(0);
+
+    // VOCABULARY_UPDATED while inactive marks dirty without eagerly querying.
+    env.deliverRuntimeMessage({ type: 'VOCABULARY_UPDATED' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(0);
+
+    // Opening the Vocabulary tab loads and renders on demand.
+    document.getElementById('top-tab-vocabulary')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(1);
+    expect(document.querySelectorAll('#vocab-list .vocab-card')).toHaveLength(1);
+
+    // Returning to Live Captions then back to Vocabulary without changes reuses loaded state.
+    document.getElementById('top-tab-live')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    document.getElementById('top-tab-vocabulary')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(1);
+
+    // Updating while inactive then reopening Vocabulary refreshes once.
+    document.getElementById('top-tab-live')?.click();
+    env.deliverRuntimeMessage({ type: 'VOCABULARY_UPDATED' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(1);
+    document.getElementById('top-tab-vocabulary')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vocabListCalls()).toBe(2);
+  });
 });

@@ -22,27 +22,49 @@ export interface TokenVisualStyle {
   isSaved: boolean;
 }
 
-// Initialize Traditional (Taiwan) -> Simplified converter once
-const toSimplified: (text: string) => string = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
+// Initialize Traditional (Taiwan) -> Simplified converter lazily on first use
+let toSimplifiedFn: ((text: string) => string) | null = null;
+function getToSimplified(): (text: string) => string {
+  if (!toSimplifiedFn) {
+    toSimplifiedFn = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
+  }
+  return toSimplifiedFn;
+}
 
-// Build O(1) word rank map (1..5000) and character minimum-level fallback map
-const WORD_RANK_MAP = new Map<string, { level: number; rank: number }>();
-const CHAR_MIN_MAP = new Map<string, { level: number; rank: number }>();
+// Build O(1) word rank map (1..5000) and character minimum-level fallback map lazily
+let wordRankMap: Map<string, { level: number; rank: number }> | null = null;
+let charMinMap: Map<string, { level: number; rank: number }> | null = null;
 
-let runningRank = 1;
-for (let lvl = 1; lvl <= 6; lvl++) {
-  const words = HSK_WORDS_BY_LEVEL[lvl] || [];
-  for (const w of words) {
-    const rank = runningRank++;
-    if (!WORD_RANK_MAP.has(w)) {
-      WORD_RANK_MAP.set(w, { level: lvl, rank });
-    }
-    for (const ch of w) {
-      if (!CHAR_MIN_MAP.has(ch)) {
-        CHAR_MIN_MAP.set(ch, { level: lvl, rank });
+function ensureDifficultyMaps(): {
+  wordMap: Map<string, { level: number; rank: number }>;
+  charMap: Map<string, { level: number; rank: number }>;
+} {
+  if (wordRankMap && charMinMap) {
+    return { wordMap: wordRankMap, charMap: charMinMap };
+  }
+  const wMap = new Map<string, { level: number; rank: number }>();
+  const cMap = new Map<string, { level: number; rank: number }>();
+  let runningRank = 1;
+  for (let lvl = 1; lvl <= 6; lvl++) {
+    const words = HSK_WORDS_BY_LEVEL[lvl] || [];
+    for (const w of words) {
+      const rank = runningRank++;
+      if (!wMap.has(w)) {
+        wMap.set(w, { level: lvl, rank });
+      }
+      for (const ch of w) {
+        if (!cMap.has(ch)) {
+          cMap.set(ch, { level: lvl, rank });
+        }
       }
     }
   }
+  for (const [k, v] of Object.entries(SPOKEN_COMMON_OVERRIDES)) {
+    wMap.set(k, v);
+  }
+  wordRankMap = wMap;
+  charMinMap = cMap;
+  return { wordMap: wMap, charMap: cMap };
 }
 
 // Essential spoken pronouns & particles that every learner treats as core basics
@@ -86,10 +108,6 @@ const SPOKEN_COMMON_OVERRIDES: Record<string, { level: number; rank: number }> =
   大家: { level: 2, rank: 160 }
 };
 
-for (const [k, v] of Object.entries(SPOKEN_COMMON_OVERRIDES)) {
-  WORD_RANK_MAP.set(k, v);
-}
-
 const HANZI_RE = /[\u4e00-\u9fff]/;
 const NUMBER_CN_RE = /^[零一二两三四五六七八九十百千万亿點点第%0-9.]+$/;
 const GRAMMAR_SUFFIXES = new Set(['的', '了', '们', '着', '过', '吗', '呢', '吧', '啊']);
@@ -101,7 +119,7 @@ const zhSegmenter =
     : null;
 
 export function toSimplifiedKey(text: string): string {
-  return toSimplified(text);
+  return getToSimplified()(text);
 }
 
 /**
@@ -109,7 +127,8 @@ export function toSimplifiedKey(text: string): string {
  * (handles both Traditional & Simplified, grammar inflections like 很大 / 他的, and specialized compounds).
  */
 export function lookupWordDifficulty(simplifiedWord: string): { level: number; rank: number } {
-  const direct = WORD_RANK_MAP.get(simplifiedWord);
+  const { wordMap, charMap } = ensureDifficultyMaps();
+  const direct = wordMap.get(simplifiedWord);
   if (direct) return direct;
 
   if (NUMBER_CN_RE.test(simplifiedWord)) {
@@ -118,20 +137,20 @@ export function lookupWordDifficulty(simplifiedWord: string): { level: number; r
 
   const chars = Array.from(simplifiedWord);
   if (chars.length === 1) {
-    return CHAR_MIN_MAP.get(chars[0]) || { level: 7, rank: 6000 };
+    return charMap.get(chars[0]) || { level: 7, rank: 6000 };
   }
 
   // Handle common prefix + word (e.g. 很大, 不好, 最重要)
   if (chars.length >= 2 && GRAMMAR_PREFIXES.has(chars[0])) {
     const rest = chars.slice(1).join('');
-    const sub = WORD_RANK_MAP.get(rest);
+    const sub = wordMap.get(rest);
     if (sub) return sub;
   }
 
   // Handle word + grammar suffix (e.g. 他的, 去了, 朋友们)
   if (chars.length >= 2 && GRAMMAR_SUFFIXES.has(chars[chars.length - 1])) {
     const stem = chars.slice(0, -1).join('');
-    const sub = WORD_RANK_MAP.get(stem);
+    const sub = wordMap.get(stem);
     if (sub) return sub;
   }
 
@@ -141,7 +160,7 @@ export function lookupWordDifficulty(simplifiedWord: string): { level: number; r
   let maxCharLevel = 1;
   for (const ch of chars) {
     if (!HANZI_RE.test(ch)) continue;
-    const cInfo = CHAR_MIN_MAP.get(ch);
+    const cInfo = charMap.get(ch);
     if (!cInfo) {
       return { level: 7, rank: 6000 };
     }
@@ -163,7 +182,7 @@ export function lookupWordDifficulty(simplifiedWord: string): { level: number; r
 export function analyzeChineseSentence(text: string): AnalyzedToken[] {
   if (!text) return [];
 
-  const simplifiedFull = toSimplified(text);
+  const simplifiedFull = getToSimplified()(text);
   // Obtain contextual polyphone-aware Pinyin per Unicode codepoint of simplifiedFull
   const fullChars = Array.from(text);
   const simpChars = Array.from(simplifiedFull);

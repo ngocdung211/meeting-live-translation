@@ -18,6 +18,8 @@
     "https://meet.google.com/*",
     "https://teams.microsoft.com/*",
     "https://teams.live.com/*",
+    "https://*.zoom.us/wc/*",
+    "https://app.zoom.us/wc/*",
     "https://www.youtube.com/*",
     "https://notebook.google.com/*",
     "https://notebooklm.google.com/*",
@@ -59,6 +61,14 @@
         "https://teams.live.com/*"
       ],
       "js": ["content-teams.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.zoom.us/wc/*",
+        "https://app.zoom.us/wc/*"
+      ],
+      "js": ["content-zoom.js"],
       "run_at": "document_idle"
     },
     {

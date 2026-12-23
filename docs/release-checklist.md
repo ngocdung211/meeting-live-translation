@@ -12,6 +12,8 @@ Chạy `npm run check:full` trên commit dự kiến phát hành. Nạp lại `d
 | YouTube thường, rạp hát, toàn màn hình. Phụ đề tránh thanh điều khiển, Option-hover tra đúng từ | ⬜ | ⬜ | |
 | YouTube khi tua, đổi video, ngắt câu, quảng cáo và bật tắt CC. Câu cũ biến mất, CC gốc trở lại khi cần | ⬜ | ⬜ | |
 | Meet bật CC, đổi người nói, di chuyển khung và mở lại. Vị trí độc lập với YouTube | ⬜ | ⬜ | |
+| Microsoft Teams Web (`teams.microsoft.com` / `teams.live.com`) bật Live Captions thật: nhận đúng người nói, ẩn/hiện CC gốc an toàn, phiên lưu tiền tố `teams-` tách biệt và xuất NotebookLM không lẫn Meet/Zoom | ⬜ | ⬜ | |
+| Zoom Web Client (`*.zoom.us/wc/*` / `app.zoom.us/wc/*`) bật Closed Captions / Live Transcription thật: nhận đúng dòng phụ đề & người nói, `Alt+S` / `Alt+W` PiP và tra từ hoạt động bình thường, phiên lưu tiền tố `zoom-` tách biệt | ⬜ | ⬜ | |
 | Từ vựng và Từ đã biết còn sau khi mở lại. Bỏ đánh dấu một từ giữ nguyên các từ còn lại | ⬜ | ⬜ | |
 | Bản ZIP giải nén được, manifest đúng phiên bản, nạp được trên hồ sơ sạch | ⬜ | ⬜ | |
 

@@ -103,22 +103,31 @@ let recoveringRevision: number | undefined;
 
 const REAL_MEET_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
 const TEAMS_CODE_RE = /^teams-[a-z0-9._-]{1,48}$/i;
+const ZOOM_CODE_RE = /^zoom-[a-z0-9._-]{1,48}$/i;
 const YOUTUBE_CODE_RE = /^yt-[a-zA-Z0-9_-]{6,20}$/;
 const CAPTION_TAB_URLS = [
   'https://meet.google.com/*',
   'https://teams.microsoft.com/*',
   'https://teams.live.com/*',
+  'https://*.zoom.us/wc/*',
+  'https://app.zoom.us/wc/*',
   'https://www.youtube.com/*'
 ];
 const MEETING_TAB_URLS = [
   'https://meet.google.com/*',
   'https://teams.microsoft.com/*',
-  'https://teams.live.com/*'
+  'https://teams.live.com/*',
+  'https://*.zoom.us/wc/*',
+  'https://app.zoom.us/wc/*'
 ];
 
 function normalizeSessionCode(raw?: string): { code: string; isReal: boolean } {
   const trimmed = (raw || '').trim();
-  if (REAL_MEET_CODE_RE.test(trimmed) || TEAMS_CODE_RE.test(trimmed)) {
+  if (
+    REAL_MEET_CODE_RE.test(trimmed) ||
+    TEAMS_CODE_RE.test(trimmed) ||
+    ZOOM_CODE_RE.test(trimmed)
+  ) {
     return { code: trimmed.toLowerCase(), isReal: true };
   }
   if (YOUTUBE_CODE_RE.test(trimmed)) {
@@ -256,7 +265,10 @@ async function notifySiteStateUpdated(
 }
 
 function isCaptionPage(url = ''): boolean {
-  return /^https:\/\/(meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|www\.youtube\.com)\//.test(url);
+  return (
+    /^https:\/\/(meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|www\.youtube\.com)\//.test(url) ||
+    /^https:\/\/([a-z0-9-]+\.)?zoom\.us\/wc\//.test(url)
+  );
 }
 
 function isNotebookPage(url = ''): boolean {
@@ -867,6 +879,8 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
               ? 'youtube'
               : activeTab.url?.includes('teams.microsoft.com') || activeTab.url?.includes('teams.live.com')
               ? 'teams'
+              : activeTab.url?.includes('zoom.us/wc/')
+              ? 'zoom'
               : 'meet');
           sendResponse({
             ok: true,

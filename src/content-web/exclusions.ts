@@ -15,7 +15,10 @@ const YOUTUBE_CAPTION_SELECTOR = [
 const MEETING_CAPTION_SELECTOR = [
   '[data-tid="closed-captions-renderer"]',
   '[data-tid="closed-caption-v2-window-wrapper"]',
-  '[data-tid*="closed-caption"]'
+  '[data-tid*="closed-caption"]',
+  '.live-transcription-subtitle__box',
+  '#live-transcription-subtitle',
+  '[class*="live-transcription-subtitle"]'
 ].join(', ');
 
 const MEET_CAPTION_ARIA_KEYWORDS = [

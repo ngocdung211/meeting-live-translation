@@ -906,4 +906,47 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await statusPanel.close();
     await page.close();
   });
+
+  test('captures Zoom Web Client live captions into FloatingSubtitleOverlay with zoom- prefix', async () => {
+    await context.route('https://app.zoom.us/wc/**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        body: `<!doctype html><html><body>
+          <div class="live-transcription-subtitle__box">
+            <span class="live-transcription-subtitle__speaker">Dr. Lin</span>
+            <span class="live-transcription-subtitle__text">我們今天確認睡眠評估報告。下週再討論後續計畫。</span>
+          </div>
+        </body></html>`
+      });
+    });
+
+    const page = await context.newPage();
+    await page.goto('https://app.zoom.us/wc/9988776655/join', { waitUntil: 'domcontentloaded' });
+
+    const overlayHost = page.locator('#mbt-overlay-host');
+    await expect(overlayHost).toBeAttached({ timeout: 10000 });
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(() => {
+            const shadow = document.getElementById('mbt-overlay-host')?.shadowRoot;
+            const items = Array.from(shadow?.querySelectorAll<HTMLElement>('.mbt-item') ?? []);
+            return items.map((el) => el.dataset.sourceText || el.textContent || '').join(' ');
+          }),
+        { timeout: 10000 }
+      )
+      .toContain('我們今天確認睡眠評估報告');
+
+    const statusPanel = await context.newPage();
+    await statusPanel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    const status = await statusPanel.evaluate(async () =>
+      chrome.runtime.sendMessage({ type: 'GET_SESSION_STATE', meetingCode: 'zoom-9988776655' })
+    );
+    expect(status?.ok).toBe(true);
+    expect(status?.session?.meetingCode).toBe('zoom-9988776655');
+    expect(status?.session?.segments?.length).toBeGreaterThanOrEqual(1);
+    await statusPanel.close();
+    await page.close();
+  });
 });

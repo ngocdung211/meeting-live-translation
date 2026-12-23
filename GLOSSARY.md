@@ -8,6 +8,10 @@ Domain language for the extension's dual capabilities: live bilingual captions f
 A recorded or active meeting or video caption stream with its captured source segments and translations.
 _Avoid_: Transcript, history item, room log
 
+**Meeting Platform**:
+A supported browser-based online meeting service (Google Meet, Microsoft Teams Web, or Zoom Web Client) from which the extension captures native captions into a **Live Session** and renders a **Caption Surface**.
+_Avoid_: Call app, video site, meeting tab
+
 **Caption Surface**:
 An extension-rendered caption display (floating overlay, Picture-in-Picture window, or **Side Panel** live view) for a **Live Session**.
 _Avoid_: Caption box, subtitle bar

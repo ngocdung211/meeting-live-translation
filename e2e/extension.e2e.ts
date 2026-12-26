@@ -1011,4 +1011,163 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
 
     await panel.close();
   });
+
+  test('TranslationCard renders 3-section AI output in light/dark themes and unclipped local action bar', async () => {
+    const worker = context.serviceWorkers()[0];
+    const previous = await worker.evaluate(async () => {
+      const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+      await chrome.storage.local.set({
+        mbt_settings_v1: {
+          ...settings,
+          pageTranslationMode: 'ai_first',
+          pageOnlineConsent: true,
+          pageTranslationIncludeStudy: true,
+          pageTranslationCacheEnabled: false,
+          localOnlySites: [],
+          geminiKeys: [{ id: 'e2e-key', name: 'E2E', apiKey: 'test-key-e2e', enabled: true }],
+          liveModel: 'gemini-3.1-flash-lite',
+          fallbackLiveModel: 'none'
+        }
+      });
+
+      const originalFetch = globalThis.fetch;
+      const originalSendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+      Object.assign(globalThis, {
+        restoreTrCardE2E: () => {
+          globalThis.fetch = originalFetch;
+          chrome.runtime.sendMessage = originalSendMessage;
+        }
+      });
+
+      globalThis.fetch = async (input, init) => {
+        if (String(input).includes('generativelanguage.googleapis.com')) {
+          const sse = [
+            'data: {"candidates":[{"content":{"parts":[{"text":"[TRANSLATION]\\nNgành bán dẫn của Đài Loan phát triển rất nhanh.\\n[VOCAB]\\n- 半導體 (bàn dǎo tǐ): chất bán dẫn\\n- 發展 (fā zhǎn): phát triển\\n[NUANCE]\\nNhấn mạnh tốc độ tăng trưởng vượt trội."}]}}]}',
+            '',
+            ''
+          ].join('\n');
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' }
+          });
+        }
+        return originalFetch(input, init);
+      };
+
+      chrome.runtime.sendMessage = (async (msg: { type?: string; requestId?: string; text?: string }) => {
+        if (msg?.type === 'OFFSCREEN_TRANSLATE_PAGE' || msg?.type === 'SIDEPANEL_LOCAL_TRANSLATE') {
+          return {
+            ok: true,
+            requestId: msg.requestId ?? 'e2e-local',
+            sourceText: msg.text ?? '',
+            translatedText: 'Bản dịch trên thiết bị.',
+            provider: 'local_translator',
+            providerLabel: 'Local Translator (Trên thiết bị)',
+            sourceLanguage: 'zh-Hant',
+            targetLanguage: 'vi'
+          };
+        }
+        return originalSendMessage(msg as Parameters<typeof chrome.runtime.sendMessage>[0]);
+      }) as typeof chrome.runtime.sendMessage;
+
+      return settings;
+    });
+
+    const page = await context.newPage();
+    try {
+      await page.setViewportSize({ width: 420, height: 760 });
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached' });
+
+      // 1. Trigger 3-section Gemini TranslationCard in light theme
+      await page.locator('#passage-text').evaluate((el) => {
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.selectAllChildren(el);
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 160, clientY: 120 }));
+      });
+      await page.locator('.mbt-selection-trigger').click();
+
+      const card = page.locator('.mbt-tr-card');
+      await expect(card).toBeVisible();
+      await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(card.locator('.mbt-tr-output')).toContainText('Ngành bán dẫn của Đài Loan');
+
+      const vocabRows = card.locator('.mbt-tr-vocab-row');
+      await expect(vocabRows).toHaveCount(2);
+      const firstSave = vocabRows.first().locator('.mbt-tr-vocab-save');
+      await firstSave.click();
+      await expect(firstSave).toBeDisabled();
+      await expect(firstSave).toHaveText(/Saved|Đã lưu/);
+
+      const nuance = card.locator('.mbt-tr-nuance');
+      await expect(nuance).toBeVisible();
+      await expect(nuance).toContainText('Nhấn mạnh tốc độ tăng trưởng vượt trội.');
+
+      // 2. Verify dark theme styling across card and nuance callout
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(card).toHaveCSS('background-color', 'rgb(15, 23, 42)');
+      await expect(nuance).toHaveCSS('background-color', 'rgb(12, 42, 62)');
+      await expect(vocabRows).toHaveCount(2);
+      await expect(card.locator('.mbt-tr-output')).toBeVisible();
+
+      // 3. Switch to auto_local and verify Local Translator action bar fits without clipping
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+      await worker.evaluate(async () => {
+        const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({
+          mbt_settings_v1: {
+            ...settings,
+            pageTranslationMode: 'auto_local',
+            pageOnlineConsent: true,
+            pageTranslationCacheEnabled: false
+          }
+        });
+      });
+
+      await page.locator('#passage-text').evaluate((el) => {
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.selectAllChildren(el);
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 160, clientY: 120 }));
+      });
+      await page.locator('.mbt-selection-trigger').click();
+      await expect(card.locator('.mbt-tr-output')).toContainText('Bản dịch trên thiết bị.');
+      await expect(card.locator('.mbt-tr-ai-btn')).toBeVisible();
+      await expect(card.locator('.mbt-tr-prioritize-ai-btn')).toBeVisible();
+
+      const actionBarBounds = await card.evaluate((cardEl) => {
+        const cr = cardEl.getBoundingClientRect();
+        const btns = Array.from(cardEl.querySelectorAll<HTMLButtonElement>('.mbt-tr-actions button')).filter(
+          (b) => !b.hidden
+        );
+        return btns.map((b) => {
+          const br = b.getBoundingClientRect();
+          return {
+            cls: b.className,
+            clippedLeft: br.left < cr.left - 1,
+            clippedRight: br.right > cr.right + 1,
+            width: br.width
+          };
+        });
+      });
+      expect(actionBarBounds.length).toBeGreaterThanOrEqual(4);
+      for (const b of actionBarBounds) {
+        expect(b.clippedLeft, `${b.cls} clipped left`).toBe(false);
+        expect(b.clippedRight, `${b.cls} clipped right`).toBe(false);
+        expect(b.width).toBeGreaterThan(0);
+      }
+
+      expect(remoteRequests).toEqual([]);
+    } finally {
+      await page.close();
+      await worker.evaluate(async (settings) => {
+        (globalThis as typeof globalThis & { restoreTrCardE2E?: () => void }).restoreTrCardE2E?.();
+        if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
+        else await chrome.storage.local.remove('mbt_settings_v1');
+      }, previous);
+    }
+  });
 });

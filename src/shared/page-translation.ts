@@ -545,7 +545,7 @@ function stripMarkdownFences(text: string): string {
 }
 
 const SECTION_MARKER_RE = /^[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?\[(TRANSLATION|VOCAB|NUANCE)\][ \t]*:?[ \t]*/gim;
-const EMPTY_NUANCE_RE = /^(?:none|n\/a|không có|khong co|không|null|-|—|\(none\)|\(không có\))\.?$/i;
+const EMPTY_STUDY_VALUE_RE = /^(?:none|n\/a|không có|khong co|không|null|-|—|\(none\)|\(không có\))\.?$/i;
 const VOCAB_PAREN_RE = /^(.+?)\s*[（(]([^()（）]+)[)）]\s*[:：]\s*(.+)$/;
 const VOCAB_DASH_RE = /^(.+?)\s+[-–—]\s+(.+?)\s+[-–—]\s+(.+)$/;
 
@@ -571,7 +571,7 @@ function parseVocabLines(sectionText: string): PageTranslationVocabItem[] {
       .trim()
       .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, '')
       .trim();
-    if (!cleaned || EMPTY_NUANCE_RE.test(cleaned)) continue;
+    if (!cleaned || EMPTY_STUDY_VALUE_RE.test(cleaned)) continue;
 
     const match = cleaned.match(VOCAB_PAREN_RE) || cleaned.match(VOCAB_DASH_RE);
     if (!match) continue;
@@ -629,7 +629,7 @@ export function parseStructuredAiPageTranslation(rawText: string): {
   const vocab = sections.VOCAB ? parseVocabLines(sections.VOCAB) : [];
 
   const rawNuance = sections.NUANCE ? stripMarkdownFences(sections.NUANCE) : '';
-  const nuance = rawNuance && !EMPTY_NUANCE_RE.test(rawNuance) ? rawNuance : undefined;
+  const nuance = rawNuance && !EMPTY_STUDY_VALUE_RE.test(rawNuance) ? rawNuance : undefined;
 
   return {
     translatedText,

@@ -14,11 +14,19 @@ import {
   watchTranslationStream,
   formatPageTranslationError,
   validatePageTranslationText,
-  type PageTranslationResult,
-  type PageTranslationVocabItem
+  type PageTranslationResult
 } from '../shared/page-translation';
+import {
+  createTranslationStudyView,
+  type TranslationStudyView
+} from '../shared/translation-study-view';
 import type { DictionaryEntry } from '../shared/dictionary-types';
-import type { SaveVocabularyInput, PageTranslationRequestMode, WebLearningPublicSettings } from '../shared/types';
+import type {
+  PendingSettingsFocusSection,
+  SaveVocabularyInput,
+  PageTranslationRequestMode,
+  WebLearningPublicSettings
+} from '../shared/types';
 
 export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card {
@@ -315,6 +323,7 @@ export interface TranslationCardHooks {
   onWordLookup?: (word: string, sentence: string, rect: RectSnapshot) => void;
   isEventInsideTarget?: (event: Event) => boolean;
   getAnchorRect?: () => RectSnapshot | null;
+  getSourceHostname?: () => string;
   onClosed?: () => void;
   onSwitchToLookup?: (sourceText: string, rect: RectSnapshot) => void;
   translatePageText: (req: {
@@ -327,7 +336,7 @@ export interface TranslationCardHooks {
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
-  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
+  openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
 }
 
@@ -370,7 +379,7 @@ export class TranslationCard {
   private readonly switchLookupButton: HTMLButtonElement;
 
   private readonly savedVocabWords = new Set<string>();
-  private readonly vocabRowEls = new Map<string, HTMLLIElement>();
+  private readonly studyView: TranslationStudyView;
 
   private readonly win: Window;
   private readonly doc: Document;
@@ -463,6 +472,25 @@ export class TranslationCard {
     this.nuanceBodyEl = this.doc.createElement('div');
     this.nuanceBodyEl.className = 'mbt-tr-nuance-body';
     this.nuanceSectionEl.append(this.nuanceLabelEl, this.nuanceBodyEl);
+    this.studyView = createTranslationStudyView({
+      doc: this.doc,
+      sectionEl: this.vocabSectionEl,
+      listEl: this.vocabListEl,
+      headerEl: this.vocabHeaderEl,
+      nuanceSectionEl: this.nuanceSectionEl,
+      nuanceBodyEl: this.nuanceBodyEl,
+      visibilityMode: 'hidden',
+      classes: {
+        row: 'mbt-tr-vocab-row',
+        main: 'mbt-tr-vocab-main',
+        word: 'mbt-tr-vocab-word',
+        pinyin: 'mbt-tr-vocab-pinyin',
+        meaning: 'mbt-tr-vocab-meaning',
+        saveButton: 'mbt-tr-vocab-save'
+      },
+      savedWords: this.savedVocabWords,
+      onSave: (saveBtn, item) => this.saveVocabulary(saveBtn, item)
+    });
 
     this.errorEl = this.doc.createElement('div');
     this.errorEl.className = 'mbt-tr-error';
@@ -670,7 +698,7 @@ export class TranslationCard {
     this.currentSourceText = text.trim();
     this.currentTranslatedText = '';
     this.savedVocabWords.clear();
-    this.clearStudySections();
+    this.studyView.clear();
     this.setPinned(false);
     this.syncLabels(en);
     this.applyAppearance();
@@ -818,109 +846,6 @@ export class TranslationCard {
     }
   }
 
-  private clearStudySections(): void {
-    this.vocabSectionEl.hidden = true;
-    this.vocabListEl.replaceChildren();
-    this.vocabRowEls.clear();
-    this.nuanceSectionEl.hidden = true;
-    this.nuanceBodyEl.textContent = '';
-  }
-
-  private renderVocab(vocab: PageTranslationVocabItem[] | undefined, en: boolean): void {
-    if (!vocab || vocab.length === 0) {
-      this.vocabSectionEl.hidden = true;
-      this.vocabListEl.replaceChildren();
-      this.vocabRowEls.clear();
-      return;
-    }
-
-    this.vocabHeaderEl.textContent = en ? 'Key Vocabulary' : 'Từ vựng nổi bật';
-    const nextKeys = new Set<string>();
-    const orderedRows: HTMLLIElement[] = [];
-
-    for (const item of vocab) {
-      const word = item.word.trim();
-      if (!word || nextKeys.has(word)) continue;
-      nextKeys.add(word);
-
-      let row = this.vocabRowEls.get(word);
-      const isSaved = this.savedVocabWords.has(word);
-      if (!row) {
-        row = this.doc.createElement('li');
-        row.className = 'mbt-tr-vocab-row';
-        row.dataset.word = word;
-
-        const main = this.doc.createElement('div');
-        main.className = 'mbt-tr-vocab-main';
-
-        const wordEl = this.doc.createElement('span');
-        wordEl.className = 'mbt-tr-vocab-word';
-        const pinyinEl = this.doc.createElement('span');
-        pinyinEl.className = 'mbt-tr-vocab-pinyin';
-        const meaningEl = this.doc.createElement('span');
-        meaningEl.className = 'mbt-tr-vocab-meaning';
-        main.append(wordEl, pinyinEl, meaningEl);
-
-        const saveBtn = this.doc.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'mbt-tr-vocab-save';
-        saveBtn.addEventListener('click', () => {
-          void this.saveVocabulary(saveBtn, {
-            word,
-            pinyin: saveBtn.dataset.pinyin || '',
-            meaning: saveBtn.dataset.meaning || '',
-            contextSentence: this.currentSourceText
-          });
-        });
-
-        row.append(main, saveBtn);
-        this.vocabRowEls.set(word, row);
-      }
-
-      row.querySelector('.mbt-tr-vocab-word')!.textContent = word;
-      const pinyinEl = row.querySelector<HTMLElement>('.mbt-tr-vocab-pinyin')!;
-      pinyinEl.textContent = item.pinyin;
-      pinyinEl.hidden = !item.pinyin;
-      row.querySelector('.mbt-tr-vocab-meaning')!.textContent = item.meaning;
-
-      const saveBtn = row.querySelector<HTMLButtonElement>('.mbt-tr-vocab-save')!;
-      saveBtn.dataset.pinyin = item.pinyin;
-      saveBtn.dataset.meaning = item.meaning;
-      if (isSaved) {
-        saveBtn.disabled = true;
-        saveBtn.textContent = en ? 'Saved' : 'Đã lưu';
-      } else if (!saveBtn.disabled) {
-        saveBtn.textContent = en ? 'Save' : 'Lưu';
-      }
-
-      orderedRows.push(row);
-    }
-
-    for (const [key] of this.vocabRowEls) {
-      if (!nextKeys.has(key)) this.vocabRowEls.delete(key);
-    }
-
-    if (orderedRows.length === 0) {
-      this.vocabSectionEl.hidden = true;
-      this.vocabListEl.replaceChildren();
-      return;
-    }
-
-    this.vocabListEl.replaceChildren(...orderedRows);
-    this.vocabSectionEl.hidden = false;
-  }
-
-  private renderNuance(nuance: string | undefined): void {
-    const trimmed = nuance?.trim() || '';
-    if (!trimmed) {
-      this.nuanceSectionEl.hidden = true;
-      this.nuanceBodyEl.textContent = '';
-      return;
-    }
-    this.nuanceBodyEl.textContent = trimmed;
-    this.nuanceSectionEl.hidden = false;
-  }
-
   private syncLabels(en: boolean): void {
     this.summary.textContent = en ? 'Study' : 'Học thêm';
     this.speakButton.textContent = en ? 'Pronounce' : 'Phát âm';
@@ -949,7 +874,7 @@ export class TranslationCard {
 
   private canExplain(): boolean {
     const settings = this.getSettings();
-    const host = this.win.location.hostname;
+    const host = this.hooks.getSourceHostname?.() ?? this.win.location.hostname;
     return settings.pageOnlineConsent === true && settings.pageTranslationMode !== 'local_only' &&
       !isHostnameBlacklisted(host, settings.localOnlySites) &&
       !isHostnameBlacklisted(host, settings.siteBlacklist);
@@ -1000,7 +925,7 @@ export class TranslationCard {
 
     this.providerEl.hidden = true;
     this.outputEl.hidden = true;
-    this.clearStudySections();
+    this.studyView.clear();
     this.speechNotice.textContent = '';
     this.errorEl.hidden = true;
     this.copyButton.hidden = true;
@@ -1053,8 +978,8 @@ export class TranslationCard {
         this.outputEl.hidden = false;
         this.copyButton.hidden = false;
       }
-      this.renderVocab(chunk.vocab, en);
-      this.renderNuance(chunk.nuance);
+      this.studyView.renderVocab(chunk.vocab, en, this.currentSourceText);
+      this.studyView.renderNuance(chunk.nuance);
       this.reposition();
     });
     try {
@@ -1080,14 +1005,15 @@ export class TranslationCard {
         this.outputEl.hidden = false;
         this.copyButton.hidden = false;
         this.retryButton.hidden = false;
-        this.renderVocab(result.vocab, en);
-        this.renderNuance(result.nuance);
+        this.studyView.renderVocab(result.vocab, en, this.currentSourceText);
+        this.studyView.renderNuance(result.nuance);
 
         if (result.provider === 'local_translator') {
           const settings = this.getSettings();
+          const host = this.hooks.getSourceHostname?.() ?? this.win.location.hostname;
           const isLocalOnly =
             settings.pageTranslationMode === 'local_only' ||
-            isHostnameBlacklisted(this.win.location.hostname, settings.localOnlySites);
+            isHostnameBlacklisted(host, settings.localOnlySites);
           if (!isLocalOnly) {
             if (settings.pageOnlineConsent !== false) {
               this.translateAiButton.hidden = false;
@@ -1101,7 +1027,7 @@ export class TranslationCard {
         return;
       }
 
-      this.clearStudySections();
+      this.studyView.clear();
       if (result.code === 'CANCELLED') return;
 
       this.errorEl.textContent = result.error;
@@ -1122,7 +1048,7 @@ export class TranslationCard {
       if (!this.openState || seq !== this.requestSeq) return;
       this.activeRequestId = null;
       this.loadingEl.hidden = true;
-      this.clearStudySections();
+      this.studyView.clear();
       this.errorEl.textContent = formatPageTranslationError('REMOTE_ERROR', locale);
       this.errorEl.hidden = false;
       this.retryButton.hidden = false;
@@ -1179,7 +1105,7 @@ export class TranslationCard {
     this.currentSourceText = '';
     this.currentTranslatedText = '';
     this.savedVocabWords.clear();
-    this.clearStudySections();
+    this.studyView.clear();
     this.lastRect = null;
     this.element.hidden = true;
     this.hooks.onClosed?.();

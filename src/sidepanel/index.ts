@@ -28,6 +28,7 @@ import {
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
+  type PendingSettingsFocusSection,
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
@@ -1391,7 +1392,7 @@ async function initSidePanel(): Promise<void> {
     await translateController.loadPendingTranslation(pendingTranslation);
   }
 
-  const focusSettingsSection = (section: 'page_translation' | 'ai') => {
+  const focusSettingsSection = (section: PendingSettingsFocusSection) => {
     switchTopTab('settings', closeLookup);
     if (section === 'ai') settingsView?.focusAiSettings();
     else settingsView?.focusTranslationModeSetting();

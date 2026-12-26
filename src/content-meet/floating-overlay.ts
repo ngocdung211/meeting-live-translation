@@ -461,7 +461,8 @@ export class FloatingSubtitleOverlay {
     this.captionSentenceTranslator = new CaptionSentenceTranslator(
       this.scrollEl,
       this.shadow,
-      () => this.settings
+      () => this.settings,
+      { getSourceUrl: () => window.location.href }
     );
     this.syncHostMount();
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
@@ -1189,7 +1190,8 @@ export class FloatingSubtitleOverlay {
     this.pipCaptionSentenceTranslator = new CaptionSentenceTranslator(
       scroll,
       pipWin.document.body,
-      () => this.settings
+      () => this.settings,
+      { getSourceUrl: () => window.location.href }
     );
     pipWin.addEventListener('pagehide', () => {
       if (this.pipCaptionLookup !== lookup) return;

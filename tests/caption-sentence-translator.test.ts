@@ -372,6 +372,61 @@ describe('CaptionSentenceTranslator', () => {
     expect(adapter.translatePageText).toHaveBeenCalledTimes(1);
   });
 
+  it('uses opener source URL in a PiP about:blank window for localOnlySites checks and canExplain()', async () => {
+    vi.useFakeTimers();
+    const pipWin = new HappyWindow({ url: 'about:blank' });
+    pipWin.setTimeout = window.setTimeout.bind(window);
+    pipWin.clearTimeout = window.clearTimeout.bind(window);
+    const pipDoc = pipWin.document as unknown as Document;
+    const pipBody = pipWin.document.body as unknown as HTMLElement;
+    const container = pipDoc.createElement('div');
+    const item = makeItem('會議測試', { doc: pipDoc });
+    container.append(item);
+    pipBody.append(container);
+
+    const adapter = makeMockAdapter();
+    adapter.translatePageText.mockResolvedValue({
+      ok: true,
+      requestId: 'req-local',
+      sourceText: '會議測試',
+      translatedText: 'Kiểm tra cuộc họp',
+      provider: 'local_translator',
+      providerLabel: 'Local Translator',
+      sourceLanguage: 'zh',
+      targetLanguage: 'vi'
+    });
+
+    const translator = new CaptionSentenceTranslator(
+      container,
+      pipBody,
+      () =>
+        makeSettings({
+          pageTranslationMode: 'auto_local',
+          pageOnlineConsent: true,
+          localOnlySites: ['meet.google.com']
+        }),
+      {
+        hoverDelayMs: 500,
+        adapter,
+        getSourceUrl: () => 'https://meet.google.com/abc-defg-hij'
+      }
+    );
+
+    const makePipMouseMove = () =>
+      new pipWin.MouseEvent('mousemove', { bubbles: true, altKey: true, shiftKey: true }) as unknown as Event;
+
+    item.dispatchEvent(makePipMouseMove());
+    await vi.advanceTimersByTimeAsync(500);
+    await flush();
+
+    expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-ai-btn')?.hidden).toBe(true);
+    expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-prioritize-ai-btn')?.hidden).toBe(true);
+    expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-translation-settings-btn')?.hidden).toBe(true);
+    expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-explain')?.disabled).toBe(true);
+
+    translator.dispose();
+  });
+
   it('integrates with FloatingSubtitleOverlay using clean segment sourceText without ruby noise', async () => {
     vi.useFakeTimers();
     const sendMessage = vi.fn(async (msg: { type: string; requestId?: string; text?: string }) => {

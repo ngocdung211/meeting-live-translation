@@ -3,7 +3,13 @@ import type { CaptionSettings } from './content-settings';
 import { LookupPopup, snapshotRect, type RectSnapshot } from './dictionary-popup';
 import type { DictionaryEntry } from './dictionary-types';
 import { formatPageTranslationError, type PageTranslationResult } from './page-translation';
-import type { PageTranslationRequestMode, ReadingAnnotationToken, ReadingMode } from './types';
+import { normalizeSiteHostname } from './site-blacklist';
+import type {
+  PageTranslationRequestMode,
+  PendingSettingsFocusSection,
+  ReadingAnnotationToken,
+  ReadingMode
+} from './types';
 
 const DEFAULT_HOVER_DELAY_MS = 500;
 const CAPTION_ITEM_SELECTOR = '.mbt-item';
@@ -19,7 +25,7 @@ export interface CaptionSentenceTranslatorAdapter {
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
-  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
+  openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   annotateReading?: (
     texts: string[],
     mode: Exclude<ReadingMode, 'off'>
@@ -30,6 +36,7 @@ export interface CaptionSentenceTranslatorAdapter {
 export interface CaptionSentenceTranslatorOptions {
   hoverDelayMs?: number;
   adapter?: CaptionSentenceTranslatorAdapter;
+  getSourceUrl?: () => string;
 }
 
 function createDefaultAdapter(): CaptionSentenceTranslatorAdapter {
@@ -143,6 +150,9 @@ export class CaptionSentenceTranslator {
       },
       // Keep the card anchored to the snapshot rect across live caption scrolls and mutations.
       getAnchorRect: () => this.savedAnchorRect,
+      getSourceHostname: options.getSourceUrl
+        ? () => normalizeSiteHostname(options.getSourceUrl!()) ?? ''
+        : undefined,
       annotate: this.adapter.annotateReading,
       lookupOffline: this.adapter.lookupWordOffline,
       onWordLookup: (word, sentence, rect) => {

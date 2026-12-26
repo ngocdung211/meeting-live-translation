@@ -206,6 +206,31 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
   const rowShowInlineGlossEl = document.getElementById('row-show-inline-gloss') as HTMLLabelElement | null;
   const previewBoxEl = document.getElementById('live-preview-box') as HTMLDivElement;
 
+  function truncatePageContext(raw: string): string {
+    return Array.from(raw).slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS).join('');
+  }
+
+  function updateConsentWarning(): void {
+    const mode = document.getElementById('sel-page-translation-mode') as HTMLSelectElement | null;
+    const consent = document.getElementById('page-online-consent') as HTMLInputElement | null;
+    const warning = document.getElementById('page-online-consent-warning');
+    if (!mode || !consent || !warning) return;
+    const needsOnline = mode.value === 'ai_first' || mode.value === 'google_first';
+    warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
+  }
+
+  function updatePageContextCounter(locale = getSettings()?.uiLocale): void {
+    const pageContextInp = document.getElementById(
+      'inp-page-translation-context'
+    ) as HTMLTextAreaElement | null;
+    const countEl = document.getElementById('lbl-page-translation-context-count');
+    if (!pageContextInp || !countEl) return;
+    const count = countUnicodeCharacters(pageContextInp.value);
+    const loc = locale === 'en' ? 'en-US' : 'vi-VN';
+    countEl.textContent = `${count.toLocaleString(loc)} / ${PAGE_TRANSLATION_CONTEXT_MAX_CHARS.toLocaleString(loc)}`;
+    countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+  }
+
   function renderLivePreview(): void {
     const settings = getSettings();
     if (!previewBoxEl || !settings) return;
@@ -1229,12 +1254,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
 
     const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
     const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
-    const updateConsentWarning = () => {
-      const warning = document.getElementById('page-online-consent-warning');
-      if (!warning) return;
-      const needsOnline = mode.value === 'ai_first' || mode.value === 'google_first';
-      warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
-    };
     mode.onchange = () => {
       consent.disabled = mode.value === 'local_only';
       if (consent.disabled) consent.checked = false;
@@ -1257,17 +1276,9 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     const pageContextInp = document.getElementById(
       'inp-page-translation-context'
     ) as HTMLTextAreaElement | null;
-    const updatePageContextCounter = () => {
-      const countEl = document.getElementById('lbl-page-translation-context-count');
-      if (!pageContextInp || !countEl) return;
-      const count = countUnicodeCharacters(pageContextInp.value);
-      const loc = getSettings()?.uiLocale === 'en' ? 'en-US' : 'vi-VN';
-      countEl.textContent = `${count.toLocaleString(loc)} / ${PAGE_TRANSLATION_CONTEXT_MAX_CHARS.toLocaleString(loc)}`;
-      countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
-    };
-    pageContextInp?.addEventListener('input', updatePageContextCounter);
+    pageContextInp?.addEventListener('input', () => updatePageContextCounter());
     pageContextInp?.addEventListener('change', () => {
-      const trimmed = pageContextInp.value.slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+      const trimmed = truncatePageContext(pageContextInp.value);
       if (trimmed !== pageContextInp.value) pageContextInp.value = trimmed;
       updatePageContextCounter();
       saveSettings({ pageTranslationContext: trimmed }).catch(console.warn);
@@ -1429,11 +1440,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
       consent.disabled = pageModeSel.value === 'local_only';
       consent.checked = !consent.disabled && s.pageOnlineConsent === true;
-      const warning = document.getElementById('page-online-consent-warning');
-      if (warning) {
-        const needsOnline = pageModeSel.value === 'ai_first' || pageModeSel.value === 'google_first';
-        warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
-      }
+      updateConsentWarning();
     }
     const includeStudyChk = document.getElementById(
       'chk-page-translation-include-study'
@@ -1443,14 +1450,8 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       'inp-page-translation-context'
     ) as HTMLTextAreaElement | null;
     if (pageContextInp) {
-      pageContextInp.value = (s.pageTranslationContext || '').slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
-      const countEl = document.getElementById('lbl-page-translation-context-count');
-      if (countEl) {
-        const count = countUnicodeCharacters(pageContextInp.value);
-        const loc = s.uiLocale === 'en' ? 'en-US' : 'vi-VN';
-        countEl.textContent = `${count.toLocaleString(loc)} / ${PAGE_TRANSLATION_CONTEXT_MAX_CHARS.toLocaleString(loc)}`;
-        countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
-      }
+      pageContextInp.value = truncatePageContext(s.pageTranslationContext || '');
+      updatePageContextCounter(s.uiLocale);
     }
     const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
     if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);

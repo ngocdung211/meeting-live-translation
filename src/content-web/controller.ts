@@ -23,6 +23,7 @@ import {
   getReadingModeForHost,
   normalizeSiteHostname,
   type PageTranslationRequestMode,
+  type PendingSettingsFocusSection,
   type ReadingAnnotationToken,
   type ReadingMode,
   type WebLearningPublicSettings
@@ -88,7 +89,7 @@ export interface WebLearningAdapter {
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
-  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
+  openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
   annotateReading?: (
     texts: string[],

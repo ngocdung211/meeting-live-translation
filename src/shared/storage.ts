@@ -7,6 +7,7 @@ import {
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
   PendingPageTranslation,
+  PendingSettingsFocusSection,
   ReadingMode,
   SavedVocabItem,
   TranslationEngineMode
@@ -516,8 +517,6 @@ export async function consumePendingPageTranslation(): Promise<PendingPageTransl
   await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
   return pending;
 }
-
-export type PendingSettingsFocusSection = 'page_translation' | 'ai';
 
 export async function setPendingSettingsFocus(
   section: PendingSettingsFocusSection | null

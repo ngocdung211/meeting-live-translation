@@ -14,9 +14,12 @@ import {
   translateWithLocalTranslator,
   validatePageTranslationText,
   type LocalTranslatorAvailability,
-  type PageTranslationResult,
-  type PageTranslationVocabItem
+  type PageTranslationResult
 } from '../shared/page-translation';
+import {
+  createTranslationStudyView,
+  type TranslationStudyView
+} from '../shared/translation-study-view';
 import {
   getCachedPageTranslation,
   setCachedPageTranslation
@@ -51,7 +54,7 @@ export class TranslateTabController {
   private lastTranslatedText = '';
   private activeStreamSourceText = '';
   private readonly savedVocabWords = new Set<string>();
-  private readonly vocabRowEls = new Map<string, HTMLLIElement>();
+  private studyView: TranslationStudyView | null = null;
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: TranslateTabDeps) {
@@ -256,119 +259,37 @@ export class TranslateTabController {
     this.getEl<HTMLElement>('translate-error-box')?.classList.add('hidden');
   }
 
+  private getStudyView(): TranslationStudyView | null {
+    const sectionEl = this.getEl<HTMLElement>('translate-vocab-section');
+    const listEl = this.getEl<HTMLUListElement>('translate-vocab-list');
+    const nuanceSectionEl = this.getEl<HTMLElement>('translate-nuance-section');
+    const nuanceBodyEl = this.getEl<HTMLElement>('translate-nuance-text');
+    if (!sectionEl || !listEl || !nuanceSectionEl || !nuanceBodyEl) return null;
+    if (!this.studyView) {
+      this.studyView = createTranslationStudyView({
+        doc: document,
+        sectionEl,
+        listEl,
+        nuanceSectionEl,
+        nuanceBodyEl,
+        visibilityMode: 'class',
+        classes: {
+          row: 'translate-vocab-row',
+          main: 'translate-vocab-main',
+          word: 'translate-vocab-word',
+          pinyin: 'translate-vocab-pinyin',
+          meaning: 'translate-vocab-meaning',
+          saveButton: 'btn btn-xs translate-vocab-save'
+        },
+        savedWords: this.savedVocabWords,
+        onSave: (button, item) => this.saveVocabItem(button, item)
+      });
+    }
+    return this.studyView;
+  }
+
   private clearStudySections(): void {
-    const vocabSection = this.getEl<HTMLElement>('translate-vocab-section');
-    const vocabList = this.getEl<HTMLUListElement>('translate-vocab-list');
-    const nuanceSection = this.getEl<HTMLElement>('translate-nuance-section');
-    const nuanceText = this.getEl<HTMLElement>('translate-nuance-text');
-    vocabSection?.classList.add('hidden');
-    vocabList?.replaceChildren();
-    this.vocabRowEls.clear();
-    nuanceSection?.classList.add('hidden');
-    if (nuanceText) nuanceText.textContent = '';
-  }
-
-  private renderVocab(vocab: PageTranslationVocabItem[] | undefined, contextSentence: string): void {
-    const section = this.getEl<HTMLElement>('translate-vocab-section');
-    const list = this.getEl<HTMLUListElement>('translate-vocab-list');
-    if (!section || !list) return;
-
-    if (!vocab || vocab.length === 0) {
-      section.classList.add('hidden');
-      list.replaceChildren();
-      this.vocabRowEls.clear();
-      return;
-    }
-
-    const en = this.isEn();
-    const nextKeys = new Set<string>();
-    const orderedRows: HTMLLIElement[] = [];
-
-    for (const item of vocab) {
-      const word = item.word.trim();
-      if (!word || nextKeys.has(word)) continue;
-      nextKeys.add(word);
-
-      let row = this.vocabRowEls.get(word);
-      const isSaved = this.savedVocabWords.has(word);
-      if (!row) {
-        row = document.createElement('li');
-        row.className = 'translate-vocab-row';
-        row.dataset.word = word;
-
-        const main = document.createElement('div');
-        main.className = 'translate-vocab-main';
-
-        const wordEl = document.createElement('span');
-        wordEl.className = 'translate-vocab-word';
-        const pinyinEl = document.createElement('span');
-        pinyinEl.className = 'translate-vocab-pinyin';
-        const meaningEl = document.createElement('span');
-        meaningEl.className = 'translate-vocab-meaning';
-        main.append(wordEl, pinyinEl, meaningEl);
-
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button';
-        saveBtn.className = 'btn btn-xs translate-vocab-save';
-        saveBtn.addEventListener('click', () => {
-          void this.saveVocabItem(saveBtn, {
-            word,
-            pinyin: saveBtn.dataset.pinyin || '',
-            meaning: saveBtn.dataset.meaning || '',
-            contextSentence: saveBtn.dataset.contextSentence || contextSentence
-          });
-        });
-
-        row.append(main, saveBtn);
-        this.vocabRowEls.set(word, row);
-      }
-
-      row.querySelector('.translate-vocab-word')!.textContent = word;
-      const pinyinEl = row.querySelector<HTMLElement>('.translate-vocab-pinyin')!;
-      pinyinEl.textContent = item.pinyin;
-      pinyinEl.hidden = !item.pinyin;
-      row.querySelector('.translate-vocab-meaning')!.textContent = item.meaning;
-
-      const saveBtn = row.querySelector<HTMLButtonElement>('.translate-vocab-save')!;
-      saveBtn.dataset.pinyin = item.pinyin;
-      saveBtn.dataset.meaning = item.meaning;
-      saveBtn.dataset.contextSentence = contextSentence;
-      if (isSaved) {
-        saveBtn.disabled = true;
-        saveBtn.textContent = en ? 'Saved' : 'Đã lưu';
-      } else if (!saveBtn.disabled) {
-        saveBtn.textContent = en ? 'Save' : 'Lưu';
-      }
-
-      orderedRows.push(row);
-    }
-
-    for (const [key] of this.vocabRowEls) {
-      if (!nextKeys.has(key)) this.vocabRowEls.delete(key);
-    }
-
-    if (orderedRows.length === 0) {
-      section.classList.add('hidden');
-      list.replaceChildren();
-      return;
-    }
-
-    list.replaceChildren(...orderedRows);
-    section.classList.remove('hidden');
-  }
-
-  private renderNuance(nuance: string | undefined): void {
-    const section = this.getEl<HTMLElement>('translate-nuance-section');
-    const textEl = this.getEl<HTMLElement>('translate-nuance-text');
-    if (!section || !textEl) return;
-    const trimmed = nuance?.trim() || '';
-    if (!trimmed) {
-      section.classList.add('hidden');
-      textEl.textContent = '';
-      return;
-    }
-    textEl.textContent = trimmed;
-    section.classList.remove('hidden');
+    this.getStudyView()?.clear();
   }
 
   private async saveVocabItem(
@@ -444,8 +365,9 @@ export class TranslateTabController {
     if (outputEl) outputEl.textContent = result.translatedText;
 
     const isAi = result.provider === 'gemini';
-    this.renderVocab(isAi ? result.vocab : undefined, result.sourceText);
-    this.renderNuance(isAi ? result.nuance : undefined);
+    const studyView = this.getStudyView();
+    studyView?.renderVocab(isAi ? result.vocab : undefined, en, result.sourceText);
+    studyView?.renderNuance(isAi ? result.nuance : undefined);
     card?.classList.remove('hidden');
   }
 
@@ -682,8 +604,9 @@ export class TranslateTabController {
         if (outputEl) outputEl.textContent = chunk.translatedText;
         card?.classList.remove('hidden');
       }
-      this.renderVocab(chunk.vocab, validation.text);
-      this.renderNuance(chunk.nuance);
+      const studyView = this.getStudyView();
+      studyView?.renderVocab(chunk.vocab, en, validation.text);
+      studyView?.renderNuance(chunk.nuance);
     });
     try {
       const response = (await chrome.runtime.sendMessage({

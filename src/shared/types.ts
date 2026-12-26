@@ -451,6 +451,8 @@ export interface PendingDictionaryDetails {
 export type PageTranslationMode = 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
 export type PageTranslationRequestMode = 'auto_local' | 'local_only' | 'remote_fallback' | 'ai_first';
 
+export type PendingSettingsFocusSection = 'page_translation' | 'ai';
+
 export interface PendingPageTranslation {
   text: string;
   sourceLanguage?: string;
@@ -685,11 +687,11 @@ export type RuntimeMessage =
     }
   | {
       type: 'OPEN_SETTINGS_IN_SIDEPANEL';
-      section: 'page_translation' | 'ai';
+      section: PendingSettingsFocusSection;
     }
   | {
       type: 'SETTINGS_FOCUS_REQUESTED';
-      section: 'page_translation' | 'ai';
+      section: PendingSettingsFocusSection;
     }
   | {
       type: 'CANCEL_PAGE_TRANSLATION';

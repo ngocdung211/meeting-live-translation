@@ -6,6 +6,7 @@ import {
   evaluateTokenVisualStyle
 } from '../shared/chinese-nlp';
 import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
+import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
 import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
 import { type CaptionSettings, saveSettings } from '../shared/content-settings';
 import {
@@ -383,6 +384,8 @@ export class FloatingSubtitleOverlay {
   private pipAutoScroll = true;
   private readonly captionLookup: CaptionLookup;
   private pipCaptionLookup: CaptionLookup | null = null;
+  private readonly captionSentenceTranslator: CaptionSentenceTranslator;
+  private pipCaptionSentenceTranslator: CaptionSentenceTranslator | null = null;
   private readonly inlineGloss = new InlineGlossClient();
 
   private settings: CaptionSettings;
@@ -454,6 +457,11 @@ export class FloatingSubtitleOverlay {
       undefined,
       undefined,
       { getSourceUrl: () => window.location.href }
+    );
+    this.captionSentenceTranslator = new CaptionSentenceTranslator(
+      this.scrollEl,
+      this.shadow,
+      () => this.settings
     );
     this.syncHostMount();
     document.addEventListener('fullscreenchange', this.handleFullscreenChange);
@@ -566,6 +574,9 @@ export class FloatingSubtitleOverlay {
     window.removeEventListener('resize', this.handleWindowResize);
     this.deactivatePopover();
     this.captionLookup.dispose();
+    this.captionSentenceTranslator.dispose();
+    this.pipCaptionSentenceTranslator?.dispose();
+    this.pipCaptionSentenceTranslator = null;
     this.hostEl.remove();
     if (FloatingSubtitleOverlay.activeInstance === this) {
       FloatingSubtitleOverlay.activeInstance = null;
@@ -1078,6 +1089,8 @@ export class FloatingSubtitleOverlay {
   private resetPipState(closeWindow: boolean): void {
     this.pipCaptionLookup?.dispose();
     this.pipCaptionLookup = null;
+    this.pipCaptionSentenceTranslator?.dispose();
+    this.pipCaptionSentenceTranslator = null;
     const pipWin = this.pipWindow;
     this.pipWindow = null;
     this.pipRootEl = null;
@@ -1173,6 +1186,11 @@ export class FloatingSubtitleOverlay {
       { getSourceUrl: () => window.location.href }
     );
     this.pipCaptionLookup = lookup;
+    this.pipCaptionSentenceTranslator = new CaptionSentenceTranslator(
+      scroll,
+      pipWin.document.body,
+      () => this.settings
+    );
     pipWin.addEventListener('pagehide', () => {
       if (this.pipCaptionLookup !== lookup) return;
       this.resetPipState(false);
@@ -1242,6 +1260,7 @@ export class FloatingSubtitleOverlay {
     const pipActive = Boolean(this.pipWindow && !this.pipWindow.closed);
     if (!this.settings.showFloatingBox || !this.inActiveRoom || pipActive) {
       this.captionLookup.close();
+      this.captionSentenceTranslator.close();
       this.boxEl.classList.add('hidden');
     } else {
       this.boxEl.classList.remove('hidden');
@@ -1308,6 +1327,8 @@ export class FloatingSubtitleOverlay {
       this.pipWindow.document.body.style.background = settings.overlayBgColor || '#0f172a';
     }
     this.setCaptionContainerDetected(this.captionDetected);
+    this.captionSentenceTranslator.applyAppearance();
+    this.pipCaptionSentenceTranslator?.applyAppearance();
     this.syncBoxVisibility();
     this.syncJumpButtonVisibility();
 

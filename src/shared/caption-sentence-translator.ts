@@ -19,6 +19,7 @@ export interface CaptionSentenceTranslatorAdapter {
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
   annotateReading?: (
     texts: string[],
     mode: Exclude<ReadingMode, 'off'>
@@ -62,6 +63,14 @@ function createDefaultAdapter(): CaptionSentenceTranslatorAdapter {
           type: 'OPEN_TRANSLATE_IN_SIDEPANEL',
           text: req.text,
           promptDownload: req.promptDownload
+        })
+        .catch(() => {});
+    },
+    async openSettingsInSidePanel(section): Promise<void> {
+      await chrome.runtime
+        .sendMessage({
+          type: 'OPEN_SETTINGS_IN_SIDEPANEL',
+          section
         })
         .catch(() => {});
     },
@@ -149,8 +158,8 @@ export class CaptionSentenceTranslator {
           fromCaptionSurface: true
         }),
       cancelPageTranslation: (requestId) => this.adapter.cancelPageTranslation?.(requestId),
-      openTranslateInSidePanel: (req) => this.adapter.openTranslateInSidePanel?.(req)
-      // openSettingsInSidePanel intentionally deferred until T2 adds that hook to TranslationCardHooks.
+      openTranslateInSidePanel: (req) => this.adapter.openTranslateInSidePanel?.(req),
+      openSettingsInSidePanel: (section) => this.adapter.openSettingsInSidePanel?.(section)
     });
 
     const signal = this.listeners.signal;

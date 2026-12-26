@@ -2,12 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   countUnicodeCharacters,
   detectChineseSourceCandidates,
+  hashPageTranslationContext,
+  PAGE_TRANSLATION_CONTEXT_MAX_CHARS,
   PAGE_TRANSLATION_MAX_CHARS,
+  PAGE_TRANSLATION_STUDY_MAX_CHARS,
+  parseStructuredAiPageTranslation,
   probeLocalTranslatorAvailability,
   translateWithLocalTranslator,
   validatePageTranslationText,
+  watchTranslationStream,
   type ChromeTranslatorApi
 } from '../src/shared/page-translation';
+import { pickWebLearningPublicSettings, DEFAULT_SETTINGS } from '../src/shared/types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -174,5 +180,125 @@ describe('Local Translator API detection, availability, download & cancellation'
       requestId: 'req-3',
       code: 'CANCELLED'
     });
+  });
+});
+
+describe('Structured AI Page Translation parser, context hash, stream watcher & settings defaults', () => {
+  it('exports study and context char limits and T1 setting defaults with tri-state consent', () => {
+    expect(PAGE_TRANSLATION_STUDY_MAX_CHARS).toBe(300);
+    expect(PAGE_TRANSLATION_CONTEXT_MAX_CHARS).toBe(1500);
+    expect(DEFAULT_SETTINGS.pageTranslationIncludeStudy).toBe(true);
+    expect(DEFAULT_SETTINGS.pageTranslationContext).toBe('');
+
+    // Tri-state pageOnlineConsent preserved; pageTranslationContext excluded from public settings
+    const unset = pickWebLearningPublicSettings({
+      ...DEFAULT_SETTINGS,
+      pageOnlineConsent: undefined,
+      pageTranslationContext: 'Secret prompt hint'
+    });
+    expect('pageOnlineConsent' in unset).toBe(false);
+    expect(unset.pageOnlineConsent).toBeUndefined();
+    expect('pageTranslationContext' in unset).toBe(false);
+
+    const denied = pickWebLearningPublicSettings({ ...DEFAULT_SETTINGS, pageOnlineConsent: false });
+    expect(denied.pageOnlineConsent).toBe(false);
+
+    const allowed = pickWebLearningPublicSettings({ ...DEFAULT_SETTINGS, pageOnlineConsent: true });
+    expect(allowed.pageOnlineConsent).toBe(true);
+  });
+
+  it('parses [TRANSLATION], [VOCAB] (capped at 3, variant formats), and optional [NUANCE]', () => {
+    const raw = [
+      '[TRANSLATION]',
+      'Bạn đổi đùi gà lấy bằng lái à?',
+      '[vocab]:',
+      '- 雞腿 (jītuǐ): đùi gà',
+      '* 駕照（jiàzhào）： bằng lái xe',
+      '• 換來 - huànlái - đổi lấy',
+      '4. 超過 (chāoguò): mục thứ 4 bị bỏ qua',
+      '[NUANCE]',
+      'Cách nói mỉa mai của người Đài Loan về kỹ năng lái xe kém.'
+    ].join('\n');
+
+    expect(parseStructuredAiPageTranslation(raw)).toEqual({
+      translatedText: 'Bạn đổi đùi gà lấy bằng lái à?',
+      vocab: [
+        { word: '雞腿', pinyin: 'jītuǐ', meaning: 'đùi gà' },
+        { word: '駕照', pinyin: 'jiàzhào', meaning: 'bằng lái xe' },
+        { word: '換來', pinyin: 'huànlái', meaning: 'đổi lấy' }
+      ],
+      nuance: 'Cách nói mỉa mai của người Đài Loan về kỹ năng lái xe kém.'
+    });
+  });
+
+  it('treats empty/none/không có/n/a nuance as undefined and handles resilient fallback without [TRANSLATION]', () => {
+    for (const marker of ['', 'none', 'None.', 'không có', 'N/A']) {
+      const parsed = parseStructuredAiPageTranslation(
+        `[TRANSLATION]\nXin chào\n[NUANCE]\n${marker}`
+      );
+      expect(parsed).toEqual({
+        translatedText: 'Xin chào',
+        vocab: [],
+        nuance: undefined
+      });
+    }
+
+    const fallback = parseStructuredAiPageTranslation('```\nDịch thẳng không có marker.\n```');
+    expect(fallback).toEqual({
+      translatedText: 'Dịch thẳng không có marker.',
+      vocab: [],
+      nuance: undefined
+    });
+  });
+
+  it('hashes normalized context deterministically and returns empty string for blank context', () => {
+    expect(hashPageTranslationContext('')).toBe('');
+    expect(hashPageTranslationContext('   \n\t  ')).toBe('');
+    const h1 = hashPageTranslationContext('  Dùng   thuật ngữ\nphần cứng  ');
+    const h2 = hashPageTranslationContext('Dùng thuật ngữ phần cứng');
+    const h3 = hashPageTranslationContext('Ngữ cảnh khác');
+    expect(h1).toMatch(/^[0-9a-f]{8}$/);
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+  });
+
+  it('watches PAGE_TRANSLATION_STREAM updates filtered by requestId', () => {
+    const listeners = new Set<(msg: unknown) => void>();
+    vi.stubGlobal('chrome', {
+      runtime: {
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => listeners.add(fn),
+          removeListener: (fn: (msg: unknown) => void) => listeners.delete(fn)
+        }
+      }
+    });
+
+    const received: unknown[] = [];
+    const stop = watchTranslationStream('req-stream', (chunk) => received.push(chunk));
+    for (const fn of listeners) {
+      fn({
+        type: 'PAGE_TRANSLATION_STREAM',
+        requestId: 'other-req',
+        translatedText: 'Bỏ qua',
+        providerLabel: 'Gemini'
+      });
+      fn({
+        type: 'PAGE_TRANSLATION_STREAM',
+        requestId: 'req-stream',
+        translatedText: 'Xin chào',
+        vocab: [{ word: '你好', pinyin: 'nǐhǎo', meaning: 'xin chào' }],
+        providerLabel: 'Gemini · gemini-3.1-flash-lite'
+      });
+    }
+    stop();
+    expect(received).toEqual([
+      {
+        translatedText: 'Xin chào',
+        vocab: [{ word: '你好', pinyin: 'nǐhǎo', meaning: 'xin chào' }],
+        nuance: undefined,
+        providerLabel: 'Gemini · gemini-3.1-flash-lite'
+      }
+    ]);
+    expect(listeners.size).toBe(0);
   });
 });

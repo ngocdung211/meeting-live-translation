@@ -49,6 +49,7 @@ import {
   saveSettings,
   getPendingNotebookLMPayload,
   setPendingNotebookLMPayload,
+  setPendingSettingsFocus,
   setSiteBlacklist,
   setSiteReadingMode
 } from '../shared/storage';
@@ -458,7 +459,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     message.type.startsWith('OFFSCREEN_') ||
     message.type.startsWith('SIDEPANEL_') ||
     message.type === 'PAGE_TRANSLATION_PROGRESS' ||
+    message.type === 'PAGE_TRANSLATION_STREAM' ||
     message.type === 'PAGE_TRANSLATION_REQUESTED' ||
+    message.type === 'SETTINGS_FOCUS_REQUESTED' ||
     message.type === 'DICTIONARY_DETAILS_REQUESTED'
   ) {
     return false;
@@ -998,13 +1001,44 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
         const site = normalizeSiteHostname(sender.tab?.url || sender.url || '') ||
           normalizeSiteHostname((await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.url || '');
         const settings = await getSettings();
-        const result = await coordinatePageTranslation(message, settings, site ?? '', provider => {
-          const update = { type: 'PAGE_TRANSLATION_PROGRESS', requestId: message.requestId, provider };
-          const sent = sender.tab?.id ? chrome.tabs.sendMessage(sender.tab.id, update)
+        const forward = (update: RuntimeMessage) => {
+          const sent = sender.tab?.id
+            ? chrome.tabs.sendMessage(sender.tab.id, update)
             : chrome.runtime.sendMessage(update);
           sent.catch(() => {});
-        }, sender.url === chrome.runtime.getURL('sidepanel.html'));
+        };
+        const result = await coordinatePageTranslation(
+          message,
+          settings,
+          site ?? '',
+          (provider) => {
+            forward({ type: 'PAGE_TRANSLATION_PROGRESS', requestId: message.requestId, provider });
+          },
+          sender.url === chrome.runtime.getURL('sidepanel.html'),
+          (streamUpdate) => {
+            forward({
+              type: 'PAGE_TRANSLATION_STREAM',
+              requestId: message.requestId,
+              ...streamUpdate
+            });
+          }
+        );
         sendResponse(result);
+        break;
+      }
+
+      case 'OPEN_SETTINGS_IN_SIDEPANEL': {
+        if (message.section !== 'page_translation' && message.section !== 'ai') {
+          sendResponse({ ok: false, error: 'Invalid settings section' });
+          break;
+        }
+        await openSidePanelWithPending({
+          senderTabId: sender.tab?.id,
+          payload: message.section,
+          persistPending: setPendingSettingsFocus,
+          message: { type: 'SETTINGS_FOCUS_REQUESTED', section: message.section }
+        });
+        sendResponse({ ok: true });
         break;
       }
 

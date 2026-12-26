@@ -129,6 +129,7 @@ async function createBackgroundHarness(opts: BackgroundHarnessOptions = {}) {
     createDocument,
     sidePanelOpenFn,
     sendRuntimeMessage,
+    tabsSendMessage: chrome.tabs.sendMessage as ReturnType<typeof vi.fn>,
     store
   };
 }
@@ -561,4 +562,133 @@ it('explains sarcasm only on request and keeps translation cache separate', asyn
   expect(await harness.sendToBg({ ...req, requestId: 'again' })).toMatchObject({
     translatedText: expect.stringContaining('Bạn đổi')
   });
+});
+
+it('forwards PAGE_TRANSLATION_STREAM, caches structured study notes, keeps history plain, and respects includeStudy + context merging', async () => {
+  const encoder = new TextEncoder();
+  const capturedBodies: string[] = [];
+  const harness = await createBackgroundHarness({
+    initialSettings: {
+      pageTranslationMode: 'ai_first',
+      pageOnlineConsent: true,
+      pageTranslationCacheEnabled: true,
+      pageTranslationIncludeStudy: true,
+      pageTranslationContext: 'Dịch tự nhiên theo văn nói',
+      meetingContext: 'Cuộc họp kỹ thuật chip bán dẫn',
+      geminiApiKey: 'fake',
+      liveModel: 'gemini-3.1-flash-lite'
+    },
+    fetchImpl: async (_url, init) => {
+      capturedBodies.push(String(init?.body || ''));
+      const sse = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '[TRANSLATION]\nCon chip này rất ổn.\n[VOCAB]\n- 晶片 (jīngpiàn): con chip\n[NUANCE]\nÝ khen hiệu năng.' }] } }]
+          })}\n\n`));
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        }
+      });
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+  });
+  harness.store.translationHistoryEnabled = true;
+
+  // 1. Short text from webpage tab -> includes study notes, forwards PAGE_TRANSLATION_STREAM to tab 7, excludes meetingContext
+  const resTab = await harness.sendToBg<{
+    ok: boolean;
+    translatedText?: string;
+    vocab?: Array<{ word: string; pinyin: string; meaning: string }>;
+    nuance?: string;
+    fromCache?: boolean;
+  }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'stream-tab',
+    text: '這個晶片很穩定。'
+  }, { tab: { id: 7, url: 'https://zh.wikipedia.org/wiki/台灣' } as chrome.tabs.Tab });
+
+  expect(resTab).toMatchObject({
+    ok: true,
+    translatedText: 'Con chip này rất ổn.',
+    vocab: [{ word: '晶片', pinyin: 'jīngpiàn', meaning: 'con chip' }],
+    nuance: 'Ý khen hiệu năng.'
+  });
+  expect(capturedBodies[0]).toContain('[TRANSLATION]');
+  expect(capturedBodies[0]).toContain('Dịch tự nhiên theo văn nói');
+  expect(capturedBodies[0]).not.toContain('Cuộc họp kỹ thuật chip bán dẫn');
+  expect(harness.tabsSendMessage).toHaveBeenCalledWith(7, expect.objectContaining({
+    type: 'PAGE_TRANSLATION_STREAM',
+    requestId: 'stream-tab',
+    translatedText: 'Con chip này rất ổn.',
+    vocab: [{ word: '晶片', pinyin: 'jīngpiàn', meaning: 'con chip' }],
+    nuance: 'Ý khen hiệu năng.'
+  }));
+
+  // History stores ONLY plain translatedText
+  const { readHistory } = await import('../src/shared/translation-history');
+  const history = await readHistory();
+  expect(history[0].result).toBe('Con chip này rất ổn.');
+
+  // 2. Same text again from webpage -> cache hit restores vocab & nuance without new network call
+  const hitTab = await harness.sendToBg<{
+    ok: boolean;
+    fromCache?: boolean;
+    vocab?: Array<{ word: string }>;
+    nuance?: string;
+  }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'stream-tab-hit',
+    text: '這個晶片很穩定。'
+  }, { tab: { id: 7, url: 'https://zh.wikipedia.org/wiki/台灣' } as chrome.tabs.Tab });
+  expect(hitTab).toMatchObject({
+    ok: true,
+    fromCache: true,
+    vocab: [{ word: '晶片', pinyin: 'jīngpiàn', meaning: 'con chip' }],
+    nuance: 'Ý khen hiệu năng.'
+  });
+  expect(capturedBodies).toHaveLength(1);
+
+  // 3. Same text from caption surface -> merges meetingContext + changes cache key (misses previous cache)
+  await harness.sendToBg({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'stream-cap',
+    text: '這個晶片很穩定。',
+    fromCaptionSurface: true
+  }, { tab: { id: 7, url: 'https://meet.google.com/abc-defg-hij' } as chrome.tabs.Tab });
+  expect(capturedBodies).toHaveLength(2);
+  expect(capturedBodies[1]).toContain('Cuộc họp kỹ thuật chip bán dẫn');
+  expect(capturedBodies[1]).toContain('Dịch tự nhiên theo văn nói');
+
+  // 4. Long text (>300 chars) -> disables includeStudy automatically
+  await harness.sendToBg({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'stream-long',
+    text: '台'.repeat(301)
+  }, { tab: { id: 7, url: 'https://zh.wikipedia.org/wiki/台灣' } as chrome.tabs.Tab });
+  expect(capturedBodies[2]).not.toContain('[VOCAB]');
+});
+
+it('handles OPEN_SETTINGS_IN_SIDEPANEL with section validation, pending focus persistence, and broadcast', async () => {
+  const harness = await createBackgroundHarness();
+
+  const invalid = await harness.sendToBg<{ ok: boolean }>({
+    type: 'OPEN_SETTINGS_IN_SIDEPANEL',
+    section: 'invalid' as 'page_translation'
+  });
+  expect(invalid.ok).toBe(false);
+  expect(harness.sidePanelOpenFn).not.toHaveBeenCalled();
+
+  const ok = await harness.sendToBg<{ ok: boolean }>({
+    type: 'OPEN_SETTINGS_IN_SIDEPANEL',
+    section: 'page_translation'
+  }, { tab: { id: 7 } as chrome.tabs.Tab });
+  expect(ok.ok).toBe(true);
+  expect(harness.sidePanelOpenFn).toHaveBeenCalledWith({ tabId: 7 });
+  expect(harness.sendRuntimeMessage).toHaveBeenCalledWith({
+    type: 'SETTINGS_FOCUS_REQUESTED',
+    section: 'page_translation'
+  });
+  const { consumePendingSettingsFocus } = await import('../src/shared/storage');
+  expect(await consumePendingSettingsFocus()).toBe('page_translation');
+  expect(await consumePendingSettingsFocus()).toBeNull();
 });

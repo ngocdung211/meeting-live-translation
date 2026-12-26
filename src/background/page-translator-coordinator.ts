@@ -3,10 +3,13 @@ import {
   detectChineseSourceCandidates,
   formatPageTranslationError,
   formatPageTranslationProviderLabel,
+  hashPageTranslationContext,
+  PAGE_TRANSLATION_STUDY_MAX_CHARS,
   validatePageTranslationText,
   type LocalAvailabilityProbe,
   type PageTranslationProvider,
-  type PageTranslationResult
+  type PageTranslationResult,
+  type PageTranslationStreamUpdate
 } from '../shared/page-translation';
 import { isHostnameBlacklisted } from '../shared/site-blacklist';
 import { setPendingPageTranslation } from '../shared/storage';
@@ -176,7 +179,8 @@ export async function coordinatePageTranslation(
   settings: ExtensionSettings,
   hostname = '',
   progress?: (provider: string) => void,
-  manual = false
+  manual = false,
+  onStream?: (update: PageTranslationStreamUpdate) => void
 ): Promise<PageTranslationResult> {
   const locale = settings.uiLocale || 'vi';
   const requestId = message.requestId || `pt-${Date.now()}`;
@@ -229,6 +233,18 @@ export async function coordinatePageTranslation(
   if (explicit && (localOnly || settings.pageOnlineConsent === false || !message.allowRemoteFallback)) {
     return failure('CONSENT_REQUIRED');
   }
+  const includeStudy =
+    !explain &&
+    settings.pageTranslationIncludeStudy !== false &&
+    validation.charCount <= PAGE_TRANSLATION_STUDY_MAX_CHARS;
+  const pageContext = (settings.pageTranslationContext || '').trim();
+  const meetingContext =
+    message.fromCaptionSurface === true ? (settings.meetingContext || '').trim() : '';
+  const customContext =
+    meetingContext && pageContext
+      ? `Meeting context:\n${meetingContext}\n\nPage translation context:\n${pageContext}`
+      : meetingContext || pageContext;
+  const contextHash = hashPageTranslationContext(customContext);
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
     : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
@@ -245,13 +261,24 @@ export async function coordinatePageTranslation(
       if (!explain && settings.pageTranslationCacheEnabled && !message.bypassCache) {
         for (const language of local ? sourceCandidates : [sourceLanguage]) {
           const cached = await getCachedPageTranslation({
-            sourceText: text, sourceLanguage: language, targetLanguage, provider
+            sourceText: text, sourceLanguage: language, targetLanguage, provider, includeStudy, contextHash
           }, { enabled: true }).catch(() => null);
           if (signal.aborted) return failure('CANCELLED');
           if (cached) {
-            last = { ok: true, requestId, sourceText: text, translatedText: cached.translatedText,
-              sourceLanguage: language, targetLanguage, provider, model: cached.model,
-              providerLabel: formatPageTranslationProviderLabel(provider, locale, cached.model), fromCache: true };
+            last = {
+              ok: true,
+              requestId,
+              sourceText: text,
+              translatedText: cached.translatedText,
+              ...(cached.vocab?.length ? { vocab: cached.vocab } : {}),
+              ...(cached.nuance ? { nuance: cached.nuance } : {}),
+              sourceLanguage: language,
+              targetLanguage,
+              provider,
+              model: cached.model,
+              providerLabel: formatPageTranslationProviderLabel(provider, locale, cached.model),
+              fromCache: true
+            };
             break;
           }
         }
@@ -263,7 +290,16 @@ export async function coordinatePageTranslation(
           if (!last.ok) localFailure = last;
         } else if (provider === 'gemini') {
           last = await translatePageTextViaGemini(text, settings, {
-            requestId, sourceLanguage, targetLanguage, signal, explain, timeoutMs: 5000
+            requestId,
+            sourceLanguage,
+            targetLanguage,
+            signal,
+            explain,
+            includeStudy,
+            customContext,
+            firstTokenTimeoutMs: 5000,
+            totalTimeoutMs: 12000,
+            onStream
           });
         } else {
           const params = new URLSearchParams({ client: 'gtx', sl: 'zh-TW', tl: targetLanguage, dt: 't', q: text });
@@ -287,8 +323,17 @@ export async function coordinatePageTranslation(
         continue;
       }
       if (!explain && settings.pageTranslationCacheEnabled && !last.fromCache) {
-        await setCachedPageTranslation({ sourceText: text, sourceLanguage: last.sourceLanguage,
-          targetLanguage, provider, translatedText: last.translatedText, model: last.model
+        await setCachedPageTranslation({
+          sourceText: text,
+          sourceLanguage: last.sourceLanguage,
+          targetLanguage,
+          provider,
+          translatedText: last.translatedText,
+          ...(last.vocab?.length ? { vocab: last.vocab } : {}),
+          ...(last.nuance ? { nuance: last.nuance } : {}),
+          model: last.model,
+          includeStudy,
+          contextHash
         }, { enabled: true }).catch(() => {});
       }
       if (signal.aborted) return failure('CANCELLED');

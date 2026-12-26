@@ -116,4 +116,66 @@ describe('Bounded IndexedDB TranslationCache (off by default & clearable)', () =
     await clearTranslationCache();
     expect(await getTranslationCacheCount()).toBe(0);
   });
+
+  it('keys cache entries by includeStudy and contextHash and stores/restores vocab and nuance', async () => {
+    const vocab = [{ word: '雞腿', pinyin: 'jītuǐ', meaning: 'đùi gà' }];
+    await setCachedPageTranslation(
+      {
+        sourceText: '你是用雞腿換來的駕照嗎？',
+        translatedText: 'Bạn đổi đùi gà lấy bằng lái à?',
+        vocab,
+        nuance: 'Mỉa mai kỹ năng lái xe.',
+        sourceLanguage: 'zh-TW',
+        targetLanguage: 'vi',
+        provider: 'gemini',
+        model: 'gemini-3.1-flash-lite',
+        includeStudy: true,
+        contextHash: 'abcd1234'
+      },
+      { enabled: true }
+    );
+
+    const hit = await getCachedPageTranslation(
+      {
+        sourceText: '你是用雞腿換來的駕照嗎？',
+        sourceLanguage: 'zh-TW',
+        targetLanguage: 'vi',
+        provider: 'gemini',
+        includeStudy: true,
+        contextHash: 'abcd1234'
+      },
+      { enabled: true }
+    );
+    expect(hit).toMatchObject({
+      translatedText: 'Bạn đổi đùi gà lấy bằng lái à?',
+      vocab,
+      nuance: 'Mỉa mai kỹ năng lái xe.'
+    });
+
+    const wrongStudy = await getCachedPageTranslation(
+      {
+        sourceText: '你是用雞腿換來的駕照嗎？',
+        sourceLanguage: 'zh-TW',
+        targetLanguage: 'vi',
+        provider: 'gemini',
+        includeStudy: false,
+        contextHash: 'abcd1234'
+      },
+      { enabled: true }
+    );
+    expect(wrongStudy).toBeNull();
+
+    const wrongCtx = await getCachedPageTranslation(
+      {
+        sourceText: '你是用雞腿換來的駕照嗎？',
+        sourceLanguage: 'zh-TW',
+        targetLanguage: 'vi',
+        provider: 'gemini',
+        includeStudy: true,
+        contextHash: '00000000'
+      },
+      { enabled: true }
+    );
+    expect(wrongCtx).toBeNull();
+  });
 });

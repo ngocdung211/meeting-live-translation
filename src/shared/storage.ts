@@ -22,6 +22,7 @@ const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
 const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const PAGE_TRANSLATION_PENDING_KEY = 'mbt_pending_page_translation_v1';
+const SETTINGS_FOCUS_PENDING_KEY = 'mbt_pending_settings_focus_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -514,6 +515,36 @@ export async function consumePendingPageTranslation(): Promise<PendingPageTransl
   if (!pending) return null;
   await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
   return pending;
+}
+
+export type PendingSettingsFocusSection = 'page_translation' | 'ai';
+
+export async function setPendingSettingsFocus(
+  section: PendingSettingsFocusSection | null
+): Promise<void> {
+  if (!section) {
+    await kvRemove(SETTINGS_FOCUS_PENDING_KEY);
+    return;
+  }
+  await kvSet({
+    [SETTINGS_FOCUS_PENDING_KEY]: { section, createdAt: Date.now() }
+  });
+}
+
+export async function consumePendingSettingsFocus(): Promise<PendingSettingsFocusSection | null> {
+  const data = await kvGet(SETTINGS_FOCUS_PENDING_KEY);
+  const pending = data[SETTINGS_FOCUS_PENDING_KEY] as
+    | { section?: unknown; createdAt?: number }
+    | undefined;
+  if (!pending) return null;
+  await kvRemove(SETTINGS_FOCUS_PENDING_KEY);
+  if (typeof pending.createdAt === 'number' && Date.now() - pending.createdAt > 15 * 60 * 1000) {
+    return null;
+  }
+  if (pending.section === 'page_translation' || pending.section === 'ai') {
+    return pending.section;
+  }
+  return null;
 }
 
 let lastKnownWrite: Promise<unknown> = Promise.resolve();

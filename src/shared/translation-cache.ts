@@ -1,5 +1,5 @@
 import { requestToPromise, waitTransaction } from './idb';
-import type { PageTranslationProvider } from './page-translation';
+import type { PageTranslationProvider, PageTranslationVocabItem } from './page-translation';
 
 const CACHE_DB_NAME = 'mbt_translation_cache_v1';
 const CACHE_DB_VERSION = 1;
@@ -10,10 +10,14 @@ export interface CachedPageTranslation {
   key: string;
   sourceText: string;
   translatedText: string;
+  vocab?: PageTranslationVocabItem[];
+  nuance?: string;
   sourceLanguage: string;
   targetLanguage: string;
   provider: PageTranslationProvider;
   model?: string;
+  includeStudy?: boolean;
+  contextHash?: string;
   updatedAt: number;
 }
 
@@ -22,6 +26,8 @@ export interface TranslationCacheLookup {
   sourceLanguage: string;
   targetLanguage: string;
   provider: PageTranslationProvider;
+  includeStudy?: boolean;
+  contextHash?: string;
 }
 
 export interface TranslationCacheOptions {
@@ -35,7 +41,9 @@ function buildCacheKey(lookup: TranslationCacheLookup): string {
     lookup.provider,
     lookup.sourceLanguage,
     lookup.targetLanguage,
-    lookup.sourceText
+    lookup.sourceText,
+    Boolean(lookup.includeStudy),
+    lookup.contextHash || ''
   ]);
 }
 

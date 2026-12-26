@@ -1,8 +1,16 @@
 import type { UiLocale } from './types';
 
 export const PAGE_TRANSLATION_MAX_CHARS = 5000;
+export const PAGE_TRANSLATION_STUDY_MAX_CHARS = 300;
+export const PAGE_TRANSLATION_CONTEXT_MAX_CHARS = 1500;
 
 export type PageTranslationProvider = 'local_translator' | 'gemini' | 'google';
+
+export interface PageTranslationVocabItem {
+  word: string;
+  pinyin: string;
+  meaning: string;
+}
 
 export type LocalTranslatorAvailability =
   | 'available'
@@ -37,6 +45,8 @@ export interface PageTranslationSuccess {
   requestId: string;
   sourceText: string;
   translatedText: string;
+  vocab?: PageTranslationVocabItem[];
+  nuance?: string;
   provider: PageTranslationProvider;
   providerLabel: string;
   sourceLanguage: string;
@@ -498,4 +508,147 @@ export function watchTranslationProgress(requestId: string, update: (provider: s
   };
   messages?.addListener?.(listener);
   return () => messages?.removeListener?.(listener);
+}
+
+export interface PageTranslationStreamUpdate {
+  translatedText: string;
+  vocab?: PageTranslationVocabItem[];
+  nuance?: string;
+  providerLabel: string;
+}
+
+export function watchTranslationStream(
+  requestId: string,
+  onUpdate: (chunk: PageTranslationStreamUpdate) => void
+): () => void {
+  const messages = globalThis.chrome?.runtime?.onMessage;
+  const listener = (msg: import('./types').RuntimeMessage) => {
+    if (msg.type === 'PAGE_TRANSLATION_STREAM' && msg.requestId === requestId) {
+      onUpdate({
+        translatedText: msg.translatedText,
+        vocab: msg.vocab,
+        nuance: msg.nuance,
+        providerLabel: msg.providerLabel
+      });
+    }
+  };
+  messages?.addListener?.(listener);
+  return () => messages?.removeListener?.(listener);
+}
+
+function stripMarkdownFences(text: string): string {
+  return text
+    .trim()
+    .replace(/^```[\w-]*\s*\r?\n?/, '')
+    .replace(/\r?\n?```\s*$/, '')
+    .trim();
+}
+
+const SECTION_MARKER_RE = /^[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?\[(TRANSLATION|VOCAB|NUANCE)\][ \t]*:?[ \t]*/gim;
+const EMPTY_NUANCE_RE = /^(?:none|n\/a|không có|khong co|không|null|-|—|\(none\)|\(không có\))\.?$/i;
+const VOCAB_PAREN_RE = /^(.+?)\s*[（(]([^()（）]+)[)）]\s*[:：]\s*(.+)$/;
+const VOCAB_DASH_RE = /^(.+?)\s+[-–—]\s+(.+?)\s+[-–—]\s+(.+)$/;
+
+/**
+ * Strips a trailing incomplete section marker (e.g. `[VOC` or `[NUAN`) while SSE chunks stream in.
+ */
+function stripTrailingPartialMarker(text: string): string {
+  return text.replace(/(?:^|\r?\n)[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?\[[a-z]{0,11}$/i, (match, offset: number) => {
+    const bracketIdx = match.indexOf('[');
+    const tail = match.slice(bracketIdx + 1).toUpperCase();
+    if (!tail) return offset === 0 ? match : '';
+    const isPrefix =
+      'TRANSLATION]'.startsWith(tail) || 'VOCAB]'.startsWith(tail) || 'NUANCE]'.startsWith(tail);
+    return isPrefix ? '' : match;
+  });
+}
+
+function parseVocabLines(sectionText: string): PageTranslationVocabItem[] {
+  const items: PageTranslationVocabItem[] = [];
+  for (const rawLine of sectionText.split(/\r?\n/)) {
+    if (items.length >= 3) break;
+    const cleaned = rawLine
+      .trim()
+      .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, '')
+      .trim();
+    if (!cleaned || EMPTY_NUANCE_RE.test(cleaned)) continue;
+
+    const match = cleaned.match(VOCAB_PAREN_RE) || cleaned.match(VOCAB_DASH_RE);
+    if (!match) continue;
+
+    const word = match[1].trim();
+    const pinyin = match[2].trim();
+    const meaning = match[3].trim();
+    if (word && pinyin && meaning) {
+      items.push({ word, pinyin, meaning });
+    }
+  }
+  return items;
+}
+
+export function parseStructuredAiPageTranslation(rawText: string): {
+  translatedText: string;
+  vocab: PageTranslationVocabItem[];
+  nuance?: string;
+} {
+  const unfenced = stripMarkdownFences(rawText || '');
+  if (!unfenced) {
+    return { translatedText: '', vocab: [], nuance: undefined };
+  }
+
+  SECTION_MARKER_RE.lastIndex = 0;
+  const markers: Array<{ key: 'TRANSLATION' | 'VOCAB' | 'NUANCE'; start: number; contentStart: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = SECTION_MARKER_RE.exec(unfenced)) !== null) {
+    markers.push({
+      key: match[1].toUpperCase() as 'TRANSLATION' | 'VOCAB' | 'NUANCE',
+      start: match.index,
+      contentStart: match.index + match[0].length
+    });
+  }
+
+  const hasTranslationMarker = markers.some((m) => m.key === 'TRANSLATION');
+  if (!hasTranslationMarker) {
+    return {
+      translatedText: unfenced,
+      vocab: [],
+      nuance: undefined
+    };
+  }
+
+  const sections: Partial<Record<'TRANSLATION' | 'VOCAB' | 'NUANCE', string>> = {};
+  for (let i = 0; i < markers.length; i++) {
+    const cur = markers[i];
+    const end = i + 1 < markers.length ? markers[i + 1].start : unfenced.length;
+    const chunk = unfenced.slice(cur.contentStart, end);
+    sections[cur.key] = sections[cur.key] ? `${sections[cur.key]}\n${chunk}` : chunk;
+  }
+
+  const rawTranslation = stripTrailingPartialMarker(sections.TRANSLATION || '');
+  const translatedText = stripMarkdownFences(rawTranslation);
+  const vocab = sections.VOCAB ? parseVocabLines(sections.VOCAB) : [];
+
+  const rawNuance = sections.NUANCE ? stripMarkdownFences(sections.NUANCE) : '';
+  const nuance = rawNuance && !EMPTY_NUANCE_RE.test(rawNuance) ? rawNuance : undefined;
+
+  return {
+    translatedText,
+    vocab,
+    nuance
+  };
+}
+
+/**
+ * Deterministic 32-bit FNV-1a hex hash of trimmed, whitespace-normalized context text.
+ */
+export function hashPageTranslationContext(context: string): string {
+  const normalized = (context || '').trim().replace(/\s+/g, ' ');
+  if (!normalized) return '';
+  const bytes = new TextEncoder().encode(normalized);
+  let hash = 0x811c9dc5;
+  for (const byte of bytes) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
 }

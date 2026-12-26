@@ -1,4 +1,5 @@
 import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
+import type { PageTranslationVocabItem } from './page-translation';
 import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
 
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
@@ -229,6 +230,8 @@ export interface ExtensionSettings {
   webLearningEnabled: boolean;
   pageTranslationMode?: PageTranslationMode;
   pageOnlineConsent?: boolean;
+  pageTranslationIncludeStudy?: boolean;
+  pageTranslationContext?: string;
   localOnlySites?: string[];
   pageTranslationCacheEnabled: boolean;
   siteReadingModes: Record<string, ReadingMode>;
@@ -311,7 +314,7 @@ export function pickWebLearningPublicSettings(
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
-    pageOnlineConsent: s.pageOnlineConsent === true,
+    ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
     localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
     pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
     siteReadingModes:
@@ -387,6 +390,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludeTranslation: true,
   webLearningEnabled: true,
   pageTranslationMode: 'auto_local',
+  pageTranslationIncludeStudy: true,
+  pageTranslationContext: '',
   pageTranslationCacheEnabled: false,
   siteReadingModes: {},
   siteBlacklist: [],
@@ -661,6 +666,7 @@ export type RuntimeMessage =
       targetLanguage?: string;
       mode?: PageTranslationRequestMode;
       explain?: boolean;
+      fromCaptionSurface?: boolean;
       allowRemoteFallback?: boolean;
       bypassCache?: boolean;
     }
@@ -668,6 +674,22 @@ export type RuntimeMessage =
       type: 'PAGE_TRANSLATION_PROGRESS';
       provider: string;
       requestId: string;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_STREAM';
+      requestId: string;
+      translatedText: string;
+      vocab?: PageTranslationVocabItem[];
+      nuance?: string;
+      providerLabel: string;
+    }
+  | {
+      type: 'OPEN_SETTINGS_IN_SIDEPANEL';
+      section: 'page_translation' | 'ai';
+    }
+  | {
+      type: 'SETTINGS_FOCUS_REQUESTED';
+      section: 'page_translation' | 'ai';
     }
   | {
       type: 'CANCEL_PAGE_TRANSLATION';

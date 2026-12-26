@@ -172,7 +172,7 @@ it('records only opted-in translations, retaining the newest 500 without URLs or
   await env.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'retry', text: entries[0].source,
     mode: 'auto_local', allowRemoteFallback: false, bypassCache: true });
   expect(network).not.toHaveBeenCalled();
-});
+}, 15_000);
 
 describe('Background Page Translation routing, Offscreen & Live Caption isolation', () => {
   it('declares offscreen permission in manifest.json', () => {

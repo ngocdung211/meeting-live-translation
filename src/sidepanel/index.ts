@@ -12,6 +12,7 @@ import {
   computeChronologicalSessionTitles,
   consumePendingDictionaryDetails,
   consumePendingPageTranslation,
+  consumePendingSettingsFocus,
   formatLocalDateYYYYMMDD,
   formatLocalTimeHHMM,
   getSettings,
@@ -337,6 +338,10 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblPageTranslationMode: 'Chế độ dịch trang',
     pageModeAutoLocal: 'Local First · Local → AI → Google',
     pageOnlineConsent: 'Cho phép tự động gửi đoạn cần dịch đến Gemini/Gemma và Google Translate theo thứ tự trên, kể cả khi chuyển dịch vụ. Bỏ chọn để thu hồi.',
+    pageOnlineConsentWarning: 'Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.',
+    lblPageTranslationIncludeStudy: 'Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI',
+    lblPageTranslationContext: 'Bối cảnh & Thuật ngữ dịch trang',
+    pageTranslationContextPlaceholder: 'Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền',
     pageModeLocalOnly: 'Chỉ trên thiết bị (không gửi từ xa)',
     lblClearTranslationCache: 'Xoá bộ nhớ đệm dịch trang',
     btnClearTranslationCache: 'Xoá đệm',
@@ -354,7 +359,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnTranslateRemoteConfirm: 'Cho phép dịch qua Gemini (Từ xa)',
     btnOpenSettings: 'Mở Cài đặt',
     lblTranslateOriginal: 'Văn bản gốc',
-    lblTranslateOutput: 'Bản dịch tiếng Việt'
+    lblTranslateOutput: 'Bản dịch tiếng Việt',
+    lblTranslateVocab: 'Từ vựng nổi bật',
+    lblTranslateNuance: 'Hàm ý'
   },
   en: {
     siteLabel: 'Site:',
@@ -573,6 +580,10 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblPageTranslationMode: 'Page translation mode',
     pageModeAutoLocal: 'Local First · Local → AI → Google',
     pageOnlineConsent: 'Allow requested text to go automatically to Gemini/Gemma and Google Translate in the order above, including fallback. Uncheck to revoke.',
+    pageOnlineConsentWarning: 'This mode currently stays on-device until online consent above is enabled.',
+    lblPageTranslationIncludeStudy: 'Include key vocabulary & implied meaning with AI translation',
+    lblPageTranslationContext: 'Page Translation Context & Glossary',
+    pageTranslationContextPlaceholder: 'Casual tone; 儀式感 = thoughtful ritual / romance; CP值 = value for money',
     pageModeLocalOnly: 'On-device only (never send remotely)',
     lblClearTranslationCache: 'Clear page translation cache',
     btnClearTranslationCache: 'Clear cache',
@@ -590,7 +601,9 @@ const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnTranslateRemoteConfirm: 'Allow Gemini Remote Fallback',
     btnOpenSettings: 'Open Settings',
     lblTranslateOriginal: 'Original text',
-    lblTranslateOutput: 'Vietnamese translation'
+    lblTranslateOutput: 'Vietnamese translation',
+    lblTranslateVocab: 'Key Vocabulary',
+    lblTranslateNuance: 'Implied Meaning'
   }
 };
 
@@ -1378,6 +1391,17 @@ async function initSidePanel(): Promise<void> {
     await translateController.loadPendingTranslation(pendingTranslation);
   }
 
+  const focusSettingsSection = (section: 'page_translation' | 'ai') => {
+    switchTopTab('settings', closeLookup);
+    if (section === 'ai') settingsView?.focusAiSettings();
+    else settingsView?.focusTranslationModeSetting();
+  };
+
+  const pendingSettingsFocus = await consumePendingSettingsFocus().catch(() => null);
+  if (pendingSettingsFocus) {
+    focusSettingsSection(pendingSettingsFocus);
+  }
+
   refreshActiveSiteState().catch(() => {});
   chrome.tabs?.onActivated?.addListener(() => {
     refreshActiveSiteState().catch(() => {});
@@ -1485,6 +1509,12 @@ async function initSidePanel(): Promise<void> {
       translateController?.loadPendingTranslation(msg.payload).catch(() => {});
       return false;
     }
+    if (msg.type === 'SETTINGS_FOCUS_REQUESTED') {
+      if (msg.section === 'page_translation' || msg.section === 'ai') {
+        focusSettingsSection(msg.section);
+      }
+      return false;
+    }
     if (msg.type === 'SEGMENT_TRANSLATED') {
       if (!activeLiveSession) {
         activeLiveSession = {
@@ -1590,6 +1620,11 @@ function applyUiLocale(locale: UiLocale): void {
 
   const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
   if (ctxInp) ctxInp.placeholder = dict.contextPlaceholder;
+
+  const pageCtxInp = document.getElementById('inp-page-translation-context') as HTMLTextAreaElement | null;
+  if (pageCtxInp && dict.pageTranslationContextPlaceholder) {
+    pageCtxInp.placeholder = dict.pageTranslationContextPlaceholder;
+  }
 
   const nbUrlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement | null;
   if (nbUrlInp) nbUrlInp.placeholder = dict.nbUrlPlaceholder;

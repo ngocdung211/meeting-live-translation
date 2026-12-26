@@ -534,3 +534,184 @@ it('keeps unattributed history local across retry and language pack download', a
     result: 'local result', localOnly: true
   }));
 });
+
+describe('Issue #37 Side Panel Settings & 3-section streaming Translate tab', () => {
+  it('places #page-online-consent directly under #sel-page-translation-mode, toggles inline warning, and persists include-study + context', async () => {
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          pageTranslationMode: 'ai_first',
+          pageOnlineConsent: false,
+          pageTranslationIncludeStudy: true,
+          pageTranslationContext: ''
+        }
+      }
+    });
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    const group = document.getElementById('page-translation-settings-group')!;
+    const translationDetails = document.getElementById('translation-settings') as HTMLDetailsElement;
+    expect(translationDetails.open).toBe(true);
+    expect(translationDetails.contains(group)).toBe(true);
+
+    const mode = document.getElementById('sel-page-translation-mode') as HTMLSelectElement;
+    const consent = document.getElementById('page-online-consent') as HTMLInputElement;
+    const warning = document.getElementById('page-online-consent-warning')!;
+    expect(group.contains(consent)).toBe(true);
+    expect(group.contains(warning)).toBe(true);
+
+    // Warning shown immediately on populate when mode is ai_first and consent is false
+    await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(false));
+
+    // Enabling consent hides warning
+    consent.click();
+    await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(true));
+
+    // Switching to auto_local without consent keeps warning hidden
+    consent.click();
+    mode.value = 'auto_local';
+    mode.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(true));
+
+    // Switching to google_first without consent reveals warning immediately
+    mode.value = 'google_first';
+    mode.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(false));
+
+    // Include study checkbox persists
+    const includeStudy = document.getElementById('chk-page-translation-include-study') as HTMLInputElement;
+    expect(includeStudy.checked).toBe(true);
+    includeStudy.checked = false;
+    includeStudy.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() =>
+      expect((env.store.mbt_settings_v1 as { pageTranslationIncludeStudy?: boolean }).pageTranslationIncludeStudy).toBe(false)
+    );
+
+    // Page Translation Context persists and enforces 1500 char max
+    const contextInp = document.getElementById('inp-page-translation-context') as HTMLTextAreaElement;
+    expect(contextInp.maxLength).toBe(1500);
+    contextInp.value = 'Văn phong đời thường; ' + 'a'.repeat(1600);
+    contextInp.dispatchEvent(new Event('input', { bubbles: true }));
+    contextInp.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      const saved = (env.store.mbt_settings_v1 as { pageTranslationContext?: string }).pageTranslationContext || '';
+      expect(saved.length).toBe(1500);
+    });
+  });
+
+  it('handles boot pending settings focus and runtime SETTINGS_FOCUS_REQUESTED for page_translation and ai', async () => {
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_pending_settings_focus_v1: { section: 'ai', createdAt: Date.now() }
+      }
+    });
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    await vi.waitFor(() => {
+      expect(document.getElementById('top-panel-settings')?.hidden).toBe(false);
+      expect((document.getElementById('ai-settings') as HTMLDetailsElement).open).toBe(true);
+    });
+    expect(document.activeElement?.id).toBe('inp-api-key');
+
+    // Now request focus on page_translation while live
+    document.getElementById('top-tab-translate')?.click();
+    await env.deliverRuntimeMessage({
+      type: 'SETTINGS_FOCUS_REQUESTED',
+      section: 'page_translation'
+    });
+    expect(document.getElementById('top-panel-settings')?.hidden).toBe(false);
+    expect((document.getElementById('translation-settings') as HTMLDetailsElement).open).toBe(true);
+    expect(document.activeElement?.id).toBe('sel-page-translation-mode');
+  });
+
+  it('streams 3-section results in Side Panel Translate tab, saves vocab items, copies plain translation, and hides sections on clear', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText }, onLine: true });
+
+    let capturedRequestId = '';
+    let resolveMsg!: (res: unknown) => void;
+    const env = setupSidePanelHarness({
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'TRANSLATE_PAGE_TEXT') {
+          capturedRequestId = msg.requestId;
+          return new Promise((resolve) => {
+            resolveMsg = resolve;
+          });
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.waitFor(() => expect(document.getElementById('top-tab-translate')).toBeTruthy());
+
+    document.getElementById('top-tab-translate')?.click();
+    const textarea = document.getElementById('inp-translate-source') as HTMLTextAreaElement;
+    textarea.value = '這家店很有儀式感。';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('btn-translate-remote')?.click();
+
+    await vi.waitFor(() => expect(capturedRequestId).toBeTruthy());
+
+    await env.deliverRuntimeMessage({
+      type: 'PAGE_TRANSLATION_STREAM',
+      requestId: capturedRequestId,
+      providerLabel: 'Gemini · gemini-3.1-flash-lite',
+      translatedText: 'Quán này rất chỉn chu.',
+      vocab: [{ word: '儀式感', pinyin: 'yí shì gǎn', meaning: 'sự chỉn chu' }],
+      nuance: 'Nhấn mạnh cảm giác tinh tế.'
+    });
+
+    expect(document.getElementById('translate-result-card')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('translate-output-text')?.textContent).toBe('Quán này rất chỉn chu.');
+    expect(document.getElementById('translate-vocab-section')?.classList.contains('hidden')).toBe(false);
+    expect(document.getElementById('translate-nuance-section')?.classList.contains('hidden')).toBe(false);
+
+    // Save vocab item preserves saved state when final response resolves
+    const saveBtn = document.querySelector<HTMLButtonElement>('.translate-vocab-save')!;
+    saveBtn.click();
+    await vi.waitFor(() => expect(saveBtn.textContent).toBe('Đã lưu'));
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'VOCABULARY_SAVE',
+      item: {
+        word: '儀式感',
+        pinyin: 'yí shì gǎn',
+        meaning: 'sự chỉn chu',
+        contextSentence: '這家店很有儀式感。'
+      }
+    });
+
+    // Copy copies plain translation only
+    document.getElementById('btn-translate-copy')?.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('Quán này rất chỉn chu.'));
+
+    resolveMsg({
+      ok: true,
+      requestId: capturedRequestId,
+      sourceText: '這家店很有儀式感。',
+      translatedText: 'Quán này rất chỉn chu và lãng mạn.',
+      vocab: [{ word: '儀式感', pinyin: 'yí shì gǎn', meaning: 'sự chỉn chu' }],
+      nuance: 'Nhấn mạnh cảm giác tinh tế.',
+      provider: 'gemini',
+      providerLabel: 'Gemini · gemini-3.1-flash-lite',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi'
+    });
+
+    await vi.waitFor(() =>
+      expect(document.getElementById('translate-output-text')?.textContent).toBe(
+        'Quán này rất chỉn chu và lãng mạn.'
+      )
+    );
+    expect(document.querySelector<HTMLButtonElement>('.translate-vocab-save')!.disabled).toBe(true);
+
+    // Clearing hides vocab & nuance sections
+    document.getElementById('btn-translate-clear')?.click();
+    expect(document.getElementById('translate-vocab-section')?.classList.contains('hidden')).toBe(true);
+    expect(document.getElementById('translate-nuance-section')?.classList.contains('hidden')).toBe(true);
+  });
+});

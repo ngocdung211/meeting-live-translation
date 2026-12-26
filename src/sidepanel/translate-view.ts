@@ -3,6 +3,7 @@ import { recordTranslation } from '../shared/translation-history';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
 import {
   watchTranslationProgress,
+  watchTranslationStream,
   countUnicodeCharacters,
   detectChineseSourceCandidates,
   formatPageTranslationError,
@@ -13,7 +14,8 @@ import {
   translateWithLocalTranslator,
   validatePageTranslationText,
   type LocalTranslatorAvailability,
-  type PageTranslationResult
+  type PageTranslationResult,
+  type PageTranslationVocabItem
 } from '../shared/page-translation';
 import {
   getCachedPageTranslation,
@@ -47,6 +49,9 @@ export class TranslateTabController {
 
   private lastMode: 'local' | 'remote' = 'local';
   private lastTranslatedText = '';
+  private activeStreamSourceText = '';
+  private readonly savedVocabWords = new Set<string>();
+  private readonly vocabRowEls = new Map<string, HTMLLIElement>();
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: TranslateTabDeps) {
@@ -251,8 +256,150 @@ export class TranslateTabController {
     this.getEl<HTMLElement>('translate-error-box')?.classList.add('hidden');
   }
 
+  private clearStudySections(): void {
+    const vocabSection = this.getEl<HTMLElement>('translate-vocab-section');
+    const vocabList = this.getEl<HTMLUListElement>('translate-vocab-list');
+    const nuanceSection = this.getEl<HTMLElement>('translate-nuance-section');
+    const nuanceText = this.getEl<HTMLElement>('translate-nuance-text');
+    vocabSection?.classList.add('hidden');
+    vocabList?.replaceChildren();
+    this.vocabRowEls.clear();
+    nuanceSection?.classList.add('hidden');
+    if (nuanceText) nuanceText.textContent = '';
+  }
+
+  private renderVocab(vocab: PageTranslationVocabItem[] | undefined, contextSentence: string): void {
+    const section = this.getEl<HTMLElement>('translate-vocab-section');
+    const list = this.getEl<HTMLUListElement>('translate-vocab-list');
+    if (!section || !list) return;
+
+    if (!vocab || vocab.length === 0) {
+      section.classList.add('hidden');
+      list.replaceChildren();
+      this.vocabRowEls.clear();
+      return;
+    }
+
+    const en = this.isEn();
+    const nextKeys = new Set<string>();
+    const orderedRows: HTMLLIElement[] = [];
+
+    for (const item of vocab) {
+      const word = item.word.trim();
+      if (!word || nextKeys.has(word)) continue;
+      nextKeys.add(word);
+
+      let row = this.vocabRowEls.get(word);
+      const isSaved = this.savedVocabWords.has(word);
+      if (!row) {
+        row = document.createElement('li');
+        row.className = 'translate-vocab-row';
+        row.dataset.word = word;
+
+        const main = document.createElement('div');
+        main.className = 'translate-vocab-main';
+
+        const wordEl = document.createElement('span');
+        wordEl.className = 'translate-vocab-word';
+        const pinyinEl = document.createElement('span');
+        pinyinEl.className = 'translate-vocab-pinyin';
+        const meaningEl = document.createElement('span');
+        meaningEl.className = 'translate-vocab-meaning';
+        main.append(wordEl, pinyinEl, meaningEl);
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn btn-xs translate-vocab-save';
+        saveBtn.addEventListener('click', () => {
+          void this.saveVocabItem(saveBtn, {
+            word,
+            pinyin: saveBtn.dataset.pinyin || '',
+            meaning: saveBtn.dataset.meaning || '',
+            contextSentence: saveBtn.dataset.contextSentence || contextSentence
+          });
+        });
+
+        row.append(main, saveBtn);
+        this.vocabRowEls.set(word, row);
+      }
+
+      row.querySelector('.translate-vocab-word')!.textContent = word;
+      const pinyinEl = row.querySelector<HTMLElement>('.translate-vocab-pinyin')!;
+      pinyinEl.textContent = item.pinyin;
+      pinyinEl.hidden = !item.pinyin;
+      row.querySelector('.translate-vocab-meaning')!.textContent = item.meaning;
+
+      const saveBtn = row.querySelector<HTMLButtonElement>('.translate-vocab-save')!;
+      saveBtn.dataset.pinyin = item.pinyin;
+      saveBtn.dataset.meaning = item.meaning;
+      saveBtn.dataset.contextSentence = contextSentence;
+      if (isSaved) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = en ? 'Saved' : 'Đã lưu';
+      } else if (!saveBtn.disabled) {
+        saveBtn.textContent = en ? 'Save' : 'Lưu';
+      }
+
+      orderedRows.push(row);
+    }
+
+    for (const [key] of this.vocabRowEls) {
+      if (!nextKeys.has(key)) this.vocabRowEls.delete(key);
+    }
+
+    if (orderedRows.length === 0) {
+      section.classList.add('hidden');
+      list.replaceChildren();
+      return;
+    }
+
+    list.replaceChildren(...orderedRows);
+    section.classList.remove('hidden');
+  }
+
+  private renderNuance(nuance: string | undefined): void {
+    const section = this.getEl<HTMLElement>('translate-nuance-section');
+    const textEl = this.getEl<HTMLElement>('translate-nuance-text');
+    if (!section || !textEl) return;
+    const trimmed = nuance?.trim() || '';
+    if (!trimmed) {
+      section.classList.add('hidden');
+      textEl.textContent = '';
+      return;
+    }
+    textEl.textContent = trimmed;
+    section.classList.remove('hidden');
+  }
+
+  private async saveVocabItem(
+    button: HTMLButtonElement,
+    item: { word: string; pinyin: string; meaning: string; contextSentence: string }
+  ): Promise<void> {
+    const expectedSource = this.activeStreamSourceText;
+    const en = this.isEn();
+    button.disabled = true;
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'VOCABULARY_SAVE',
+        item
+      });
+      if (!response?.ok) throw new Error('Save failed');
+      if (this.activeStreamSourceText === expectedSource) {
+        this.savedVocabWords.add(item.word);
+        button.textContent = en ? 'Saved' : 'Đã lưu';
+      }
+    } catch {
+      if (this.activeStreamSourceText !== expectedSource) return;
+      button.disabled = false;
+      button.textContent = en ? 'Retry' : 'Thử lại';
+    }
+  }
+
   private hideResult(): void {
     this.getEl<HTMLElement>('translate-result-card')?.classList.add('hidden');
+    this.clearStudySections();
+    this.savedVocabWords.clear();
+    this.activeStreamSourceText = '';
     this.lastTranslatedText = '';
   }
 
@@ -282,6 +429,7 @@ export class TranslateTabController {
     const en = this.isEn();
 
     this.lastTranslatedText = result.translatedText;
+    this.activeStreamSourceText = result.sourceText;
 
     if (providerEl) {
       const cacheSuffix = result.fromCache
@@ -294,6 +442,10 @@ export class TranslateTabController {
     if (sourceEl) sourceEl.textContent = result.sourceText;
     void this.refreshReadings();
     if (outputEl) outputEl.textContent = result.translatedText;
+
+    const isAi = result.provider === 'gemini';
+    this.renderVocab(isAi ? result.vocab : undefined, result.sourceText);
+    this.renderNuance(isAi ? result.nuance : undefined);
     card?.classList.remove('hidden');
   }
 
@@ -502,6 +654,7 @@ export class TranslateTabController {
     this.lastMode = explicit ? 'remote' : 'local';
     this.hidePrompts();
     this.hideResult();
+    this.activeStreamSourceText = validation.text;
     const seq = ++this.requestSeq;
     const requestId = `sp-remote-${crypto.randomUUID()}`;
     this.activeRemoteRequestId = requestId;
@@ -512,6 +665,25 @@ export class TranslateTabController {
 
     const stop = watchTranslationProgress(requestId, provider => {
       if (seq === this.requestSeq) this.setBusy(true, provider + '…');
+    });
+    const stopStream = watchTranslationStream(requestId, chunk => {
+      if (seq !== this.requestSeq) return;
+      if (chunk.translatedText) {
+        const card = this.getEl<HTMLElement>('translate-result-card');
+        const providerEl = this.getEl<HTMLElement>('lbl-translate-provider');
+        const sourceEl = this.getEl<HTMLElement>('translate-source-preview');
+        const outputEl = this.getEl<HTMLElement>('translate-output-text');
+        this.lastTranslatedText = chunk.translatedText;
+        if (providerEl) providerEl.textContent = chunk.providerLabel;
+        if (sourceEl && sourceEl.textContent !== validation.text) {
+          sourceEl.textContent = validation.text;
+          void this.refreshReadings();
+        }
+        if (outputEl) outputEl.textContent = chunk.translatedText;
+        card?.classList.remove('hidden');
+      }
+      this.renderVocab(chunk.vocab, validation.text);
+      this.renderNuance(chunk.nuance);
     });
     try {
       const response = (await chrome.runtime.sendMessage({
@@ -553,6 +725,7 @@ export class TranslateTabController {
       this.showError(formatPageTranslationError('REMOTE_ERROR', locale), { showRetry: true });
     } finally {
       stop();
+      stopStream();
     }
   }
 

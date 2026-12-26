@@ -11,9 +11,11 @@ import {
 } from '../shared/dictionary-popup';
 import {
   watchTranslationProgress,
+  watchTranslationStream,
   formatPageTranslationError,
   validatePageTranslationText,
-  type PageTranslationResult
+  type PageTranslationResult,
+  type PageTranslationVocabItem
 } from '../shared/page-translation';
 import type { DictionaryEntry } from '../shared/dictionary-types';
 import type { SaveVocabularyInput, PageTranslationRequestMode, WebLearningPublicSettings } from '../shared/types';
@@ -128,8 +130,92 @@ export const TRANSLATION_CARD_STYLES = `
     line-height: 1.5;
     white-space: pre-wrap;
     word-break: break-word;
+    user-select: text;
   }
   .mbt-tr-output[hidden] { display: none; }
+  .mbt-tr-vocab {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #e2e8f0;
+    user-select: text;
+  }
+  .mbt-tr-vocab[hidden] { display: none; }
+  .mbt-tr-vocab-header {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #475569;
+    margin-bottom: 6px;
+  }
+  .mbt-tr-vocab-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mbt-tr-vocab-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+  }
+  .mbt-tr-vocab-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    min-width: 0;
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .mbt-tr-vocab-word {
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .mbt-tr-vocab-pinyin {
+    font-size: 11.5px;
+    color: #0369a1;
+  }
+  .mbt-tr-vocab-meaning {
+    color: #334155;
+  }
+  .mbt-tr-vocab-save {
+    flex-shrink: 0;
+    font-size: 11px;
+    padding: 2px 7px;
+  }
+  .mbt-tr-nuance {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 3px solid #0284c7;
+    color: #0c4a6e;
+    font-size: 12.5px;
+    line-height: 1.45;
+    user-select: text;
+  }
+  .mbt-tr-nuance[hidden] { display: none; }
+  .mbt-tr-nuance-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #0369a1;
+    margin-bottom: 2px;
+  }
+  .mbt-tr-nuance-body {
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
   .mbt-tr-error {
     margin-top: 8px;
     padding: 7px 9px;
@@ -196,6 +282,22 @@ export const TRANSLATION_CARD_STYLES = `
     }
     .mbt-tr-loading { color: #cbd5e1; }
     .mbt-tr-output { color: #f8fafc; }
+    .mbt-tr-vocab { border-top-color: #334155; }
+    .mbt-tr-vocab-header { color: #94a3b8; }
+    .mbt-tr-vocab-row {
+      background: #1e293b;
+      border-color: #334155;
+    }
+    .mbt-tr-vocab-word { color: #f8fafc; }
+    .mbt-tr-vocab-pinyin { color: #38bdf8; }
+    .mbt-tr-vocab-meaning { color: #cbd5e1; }
+    .mbt-tr-nuance {
+      background: #0c2a3e;
+      border-color: #1e4b68;
+      border-left-color: #38bdf8;
+      color: #e0f2fe;
+    }
+    .mbt-tr-nuance-label { color: #7dd3fc; }
     .mbt-tr-error {
       background: #451a03;
       color: #fde68a;
@@ -220,10 +322,12 @@ export interface TranslationCardHooks {
     text: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
+    fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
 }
 
@@ -247,13 +351,26 @@ export class TranslationCard {
   private readonly sourceEl: HTMLElement;
   private readonly loadingEl: HTMLElement;
   private readonly outputEl: HTMLElement;
+  private readonly vocabSectionEl: HTMLElement;
+  private readonly vocabHeaderEl: HTMLElement;
+  private readonly vocabListEl: HTMLUListElement;
+  private readonly nuanceSectionEl: HTMLElement;
+  private readonly nuanceLabelEl: HTMLElement;
+  private readonly nuanceBodyEl: HTMLElement;
   private readonly speechNotice: HTMLElement;
   private readonly errorEl: HTMLElement;
   private readonly copyButton: HTMLButtonElement;
   private readonly retryButton: HTMLButtonElement;
   private readonly openPanelButton: HTMLButtonElement;
   private readonly remoteButton: HTMLButtonElement;
+  private readonly translateAiButton: HTMLButtonElement;
+  private readonly prioritizeAiButton: HTMLButtonElement;
+  private readonly translationSettingsButton: HTMLButtonElement;
+  private readonly openAiSettingsButton: HTMLButtonElement;
   private readonly switchLookupButton: HTMLButtonElement;
+
+  private readonly savedVocabWords = new Set<string>();
+  private readonly vocabRowEls = new Map<string, HTMLLIElement>();
 
   private readonly win: Window;
   private readonly doc: Document;
@@ -329,6 +446,24 @@ export class TranslationCard {
     this.outputEl.className = 'mbt-tr-output';
     this.outputEl.hidden = true;
 
+    this.vocabSectionEl = this.doc.createElement('div');
+    this.vocabSectionEl.className = 'mbt-tr-vocab';
+    this.vocabSectionEl.hidden = true;
+    this.vocabHeaderEl = this.doc.createElement('div');
+    this.vocabHeaderEl.className = 'mbt-tr-vocab-header';
+    this.vocabListEl = this.doc.createElement('ul');
+    this.vocabListEl.className = 'mbt-tr-vocab-list';
+    this.vocabSectionEl.append(this.vocabHeaderEl, this.vocabListEl);
+
+    this.nuanceSectionEl = this.doc.createElement('div');
+    this.nuanceSectionEl.className = 'mbt-tr-nuance';
+    this.nuanceSectionEl.hidden = true;
+    this.nuanceLabelEl = this.doc.createElement('div');
+    this.nuanceLabelEl.className = 'mbt-tr-nuance-label';
+    this.nuanceBodyEl = this.doc.createElement('div');
+    this.nuanceBodyEl.className = 'mbt-tr-nuance-body';
+    this.nuanceSectionEl.append(this.nuanceLabelEl, this.nuanceBodyEl);
+
     this.errorEl = this.doc.createElement('div');
     this.errorEl.className = 'mbt-tr-error';
     this.errorEl.setAttribute('role', 'alert');
@@ -366,6 +501,36 @@ export class TranslationCard {
     this.remoteButton.hidden = true;
     this.remoteButton.addEventListener('click', () => void this.runTranslation('remote_fallback'));
 
+    this.translateAiButton = this.doc.createElement('button');
+    this.translateAiButton.type = 'button';
+    this.translateAiButton.className = 'mbt-tr-ai-btn mbt-tr-primary';
+    this.translateAiButton.hidden = true;
+    this.translateAiButton.addEventListener('click', () => void this.runTranslation('remote_fallback'));
+
+    this.prioritizeAiButton = this.doc.createElement('button');
+    this.prioritizeAiButton.type = 'button';
+    this.prioritizeAiButton.className = 'mbt-tr-prioritize-ai-btn';
+    this.prioritizeAiButton.hidden = true;
+    this.prioritizeAiButton.addEventListener('click', () => {
+      void this.hooks.openSettingsInSidePanel?.('page_translation');
+    });
+
+    this.translationSettingsButton = this.doc.createElement('button');
+    this.translationSettingsButton.type = 'button';
+    this.translationSettingsButton.className = 'mbt-tr-translation-settings-btn';
+    this.translationSettingsButton.hidden = true;
+    this.translationSettingsButton.addEventListener('click', () => {
+      void this.hooks.openSettingsInSidePanel?.('page_translation');
+    });
+
+    this.openAiSettingsButton = this.doc.createElement('button');
+    this.openAiSettingsButton.type = 'button';
+    this.openAiSettingsButton.className = 'mbt-tr-open-ai-settings-btn mbt-tr-primary';
+    this.openAiSettingsButton.hidden = true;
+    this.openAiSettingsButton.addEventListener('click', () => {
+      void this.hooks.openSettingsInSidePanel?.('ai');
+    });
+
     this.switchLookupButton = this.doc.createElement('button');
     this.switchLookupButton.type = 'button';
     this.switchLookupButton.className = 'mbt-tr-to-lookup';
@@ -382,6 +547,10 @@ export class TranslationCard {
     actions.append(
       this.copyButton,
       this.retryButton,
+      this.translateAiButton,
+      this.prioritizeAiButton,
+      this.translationSettingsButton,
+      this.openAiSettingsButton,
       this.openPanelButton,
       this.remoteButton
     );
@@ -450,6 +619,8 @@ export class TranslationCard {
       this.sourceEl,
       this.loadingEl,
       this.outputEl,
+      this.vocabSectionEl,
+      this.nuanceSectionEl,
       this.errorEl,
       this.speechNotice,
       actions,
@@ -498,6 +669,8 @@ export class TranslationCard {
     this.lastRect = snapshotRect(rect);
     this.currentSourceText = text.trim();
     this.currentTranslatedText = '';
+    this.savedVocabWords.clear();
+    this.clearStudySections();
     this.setPinned(false);
     this.syncLabels(en);
     this.applyAppearance();
@@ -634,7 +807,10 @@ export class TranslationCard {
         item
       });
       if (!response?.ok) throw new Error('Save failed');
-      if (this.currentSourceText === source) button.textContent = en ? 'Saved' : 'Đã lưu';
+      if (this.currentSourceText === source) {
+        this.savedVocabWords.add(item.word);
+        button.textContent = en ? 'Saved' : 'Đã lưu';
+      }
     } catch {
       if (this.currentSourceText !== source) return;
       button.disabled = false;
@@ -642,10 +818,115 @@ export class TranslationCard {
     }
   }
 
+  private clearStudySections(): void {
+    this.vocabSectionEl.hidden = true;
+    this.vocabListEl.replaceChildren();
+    this.vocabRowEls.clear();
+    this.nuanceSectionEl.hidden = true;
+    this.nuanceBodyEl.textContent = '';
+  }
+
+  private renderVocab(vocab: PageTranslationVocabItem[] | undefined, en: boolean): void {
+    if (!vocab || vocab.length === 0) {
+      this.vocabSectionEl.hidden = true;
+      this.vocabListEl.replaceChildren();
+      this.vocabRowEls.clear();
+      return;
+    }
+
+    this.vocabHeaderEl.textContent = en ? 'Key Vocabulary' : 'Từ vựng nổi bật';
+    const nextKeys = new Set<string>();
+    const orderedRows: HTMLLIElement[] = [];
+
+    for (const item of vocab) {
+      const word = item.word.trim();
+      if (!word || nextKeys.has(word)) continue;
+      nextKeys.add(word);
+
+      let row = this.vocabRowEls.get(word);
+      const isSaved = this.savedVocabWords.has(word);
+      if (!row) {
+        row = this.doc.createElement('li');
+        row.className = 'mbt-tr-vocab-row';
+        row.dataset.word = word;
+
+        const main = this.doc.createElement('div');
+        main.className = 'mbt-tr-vocab-main';
+
+        const wordEl = this.doc.createElement('span');
+        wordEl.className = 'mbt-tr-vocab-word';
+        const pinyinEl = this.doc.createElement('span');
+        pinyinEl.className = 'mbt-tr-vocab-pinyin';
+        const meaningEl = this.doc.createElement('span');
+        meaningEl.className = 'mbt-tr-vocab-meaning';
+        main.append(wordEl, pinyinEl, meaningEl);
+
+        const saveBtn = this.doc.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'mbt-tr-vocab-save';
+        saveBtn.addEventListener('click', () => {
+          void this.saveVocabulary(saveBtn, {
+            word,
+            pinyin: saveBtn.dataset.pinyin || '',
+            meaning: saveBtn.dataset.meaning || '',
+            contextSentence: this.currentSourceText
+          });
+        });
+
+        row.append(main, saveBtn);
+        this.vocabRowEls.set(word, row);
+      }
+
+      row.querySelector('.mbt-tr-vocab-word')!.textContent = word;
+      const pinyinEl = row.querySelector<HTMLElement>('.mbt-tr-vocab-pinyin')!;
+      pinyinEl.textContent = item.pinyin;
+      pinyinEl.hidden = !item.pinyin;
+      row.querySelector('.mbt-tr-vocab-meaning')!.textContent = item.meaning;
+
+      const saveBtn = row.querySelector<HTMLButtonElement>('.mbt-tr-vocab-save')!;
+      saveBtn.dataset.pinyin = item.pinyin;
+      saveBtn.dataset.meaning = item.meaning;
+      if (isSaved) {
+        saveBtn.disabled = true;
+        saveBtn.textContent = en ? 'Saved' : 'Đã lưu';
+      } else if (!saveBtn.disabled) {
+        saveBtn.textContent = en ? 'Save' : 'Lưu';
+      }
+
+      orderedRows.push(row);
+    }
+
+    for (const [key] of this.vocabRowEls) {
+      if (!nextKeys.has(key)) this.vocabRowEls.delete(key);
+    }
+
+    if (orderedRows.length === 0) {
+      this.vocabSectionEl.hidden = true;
+      this.vocabListEl.replaceChildren();
+      return;
+    }
+
+    this.vocabListEl.replaceChildren(...orderedRows);
+    this.vocabSectionEl.hidden = false;
+  }
+
+  private renderNuance(nuance: string | undefined): void {
+    const trimmed = nuance?.trim() || '';
+    if (!trimmed) {
+      this.nuanceSectionEl.hidden = true;
+      this.nuanceBodyEl.textContent = '';
+      return;
+    }
+    this.nuanceBodyEl.textContent = trimmed;
+    this.nuanceSectionEl.hidden = false;
+  }
+
   private syncLabels(en: boolean): void {
     this.summary.textContent = en ? 'Study' : 'Học thêm';
     this.speakButton.textContent = en ? 'Pronounce' : 'Phát âm';
     this.saveButton.textContent = en ? 'Save to Vocabulary' : 'Lưu vào từ vựng';
+    this.vocabHeaderEl.textContent = en ? 'Key Vocabulary' : 'Từ vựng nổi bật';
+    this.nuanceLabelEl.textContent = en ? 'Implied Meaning' : 'Hàm ý';
     this.element.setAttribute('aria-label', en ? 'Page Translation' : 'Dịch đoạn văn');
     this.titleEl.textContent = en ? 'Page Translation' : 'Dịch trang';
     this.closeButton.setAttribute('aria-label', en ? 'Close' : 'Đóng');
@@ -658,6 +939,10 @@ export class TranslationCard {
     this.remoteButton.textContent = en
       ? 'Use Gemini (Remote Fallback)'
       : 'Dùng Gemini (Dịch từ xa)';
+    this.translateAiButton.textContent = en ? 'Translate with AI' : 'Dịch bằng AI';
+    this.prioritizeAiButton.textContent = en ? 'Prioritize AI →' : 'Ưu tiên AI →';
+    this.translationSettingsButton.textContent = en ? 'Translation settings →' : 'Cài đặt dịch →';
+    this.openAiSettingsButton.textContent = en ? 'Open AI Settings' : 'Mở Cài đặt AI';
     this.switchLookupButton.textContent = en ? 'Word Lookup' : 'Tra từ';
     this.switchLookupButton.hidden = !this.hooks.onSwitchToLookup;
   }
@@ -715,12 +1000,17 @@ export class TranslationCard {
 
     this.providerEl.hidden = true;
     this.outputEl.hidden = true;
+    this.clearStudySections();
     this.speechNotice.textContent = '';
     this.errorEl.hidden = true;
     this.copyButton.hidden = true;
     this.retryButton.hidden = true;
     this.openPanelButton.hidden = true;
     this.remoteButton.hidden = true;
+    this.translateAiButton.hidden = true;
+    this.prioritizeAiButton.hidden = true;
+    this.translationSettingsButton.hidden = true;
+    this.openAiSettingsButton.hidden = true;
 
     const validation = validatePageTranslationText(this.currentSourceText);
     if (!validation.ok) {
@@ -752,6 +1042,21 @@ export class TranslationCard {
     const stop = watchTranslationProgress(requestId, provider => {
       if (this.activeRequestId === requestId) this.loadingEl.textContent = provider + '…';
     });
+    const stopStream = watchTranslationStream(requestId, chunk => {
+      if (!this.openState || seq !== this.requestSeq || this.activeRequestId !== requestId) return;
+      if (chunk.translatedText) {
+        this.loadingEl.hidden = true;
+        this.currentTranslatedText = chunk.translatedText;
+        this.providerEl.textContent = chunk.providerLabel;
+        this.providerEl.hidden = false;
+        this.outputEl.textContent = chunk.translatedText;
+        this.outputEl.hidden = false;
+        this.copyButton.hidden = false;
+      }
+      this.renderVocab(chunk.vocab, en);
+      this.renderNuance(chunk.nuance);
+      this.reposition();
+    });
     try {
       const result = await this.hooks.translatePageText({
         requestId,
@@ -767,7 +1072,7 @@ export class TranslationCard {
       if (result.ok) {
         this.explainButton.hidden = false;
         this.explainButton.disabled = !this.canExplain();
-        this.explainButton.textContent = en ? 'Explain · Gemini' : 'Giải thích · Gemini';
+        this.explainButton.textContent = en ? 'Deep Explain · Gemini' : 'Giải thích sâu hơn · Gemini';
         this.currentTranslatedText = result.translatedText;
         this.providerEl.textContent = result.providerLabel + (result.fromCache ? ' · Cache' : '');
         this.providerEl.hidden = false;
@@ -775,15 +1080,37 @@ export class TranslationCard {
         this.outputEl.hidden = false;
         this.copyButton.hidden = false;
         this.retryButton.hidden = false;
+        this.renderVocab(result.vocab, en);
+        this.renderNuance(result.nuance);
+
+        if (result.provider === 'local_translator') {
+          const settings = this.getSettings();
+          const isLocalOnly =
+            settings.pageTranslationMode === 'local_only' ||
+            isHostnameBlacklisted(this.win.location.hostname, settings.localOnlySites);
+          if (!isLocalOnly) {
+            if (settings.pageOnlineConsent !== false) {
+              this.translateAiButton.hidden = false;
+              this.prioritizeAiButton.hidden = false;
+            } else {
+              this.translationSettingsButton.hidden = false;
+            }
+          }
+        }
         this.reposition();
         return;
       }
 
+      this.clearStudySections();
       if (result.code === 'CANCELLED') return;
 
       this.errorEl.textContent = result.error;
       this.errorEl.hidden = false;
-      this.retryButton.hidden = result.code === 'MISSING_API_KEY' || result.code === 'AUTH_ERROR';
+      const isKeyError = result.code === 'MISSING_API_KEY' || result.code === 'AUTH_ERROR';
+      this.retryButton.hidden = isKeyError;
+      if (isKeyError) {
+        this.openAiSettingsButton.hidden = false;
+      }
       if (result.canDownloadLocal && this.hooks.openTranslateInSidePanel) {
         this.openPanelButton.hidden = false;
       }
@@ -795,12 +1122,14 @@ export class TranslationCard {
       if (!this.openState || seq !== this.requestSeq) return;
       this.activeRequestId = null;
       this.loadingEl.hidden = true;
+      this.clearStudySections();
       this.errorEl.textContent = formatPageTranslationError('REMOTE_ERROR', locale);
       this.errorEl.hidden = false;
       this.retryButton.hidden = false;
       this.reposition();
     } finally {
       stop();
+      stopStream();
     }
   }
 
@@ -849,6 +1178,8 @@ export class TranslationCard {
     this.setPinned(false);
     this.currentSourceText = '';
     this.currentTranslatedText = '';
+    this.savedVocabWords.clear();
+    this.clearStudySections();
     this.lastRect = null;
     this.element.hidden = true;
     this.hooks.onClosed?.();

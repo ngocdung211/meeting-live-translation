@@ -374,6 +374,30 @@
               <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị (+ Gemini từ xa khi cần)</option>
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
+            <label class="checkbox-row page-online-consent-row" for="page-online-consent">
+              <input type="checkbox" id="page-online-consent" />
+              <span data-i18n="pageOnlineConsent"></span>
+            </label>
+            <p id="page-online-consent-warning" class="inline-status page-consent-warning hidden" role="status" data-i18n="pageOnlineConsentWarning">
+              Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.
+            </p>
+          </div>
+          <label class="row-item clickable" for="chk-page-translation-include-study">
+            <span class="row-label" data-i18n="lblPageTranslationIncludeStudy">Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI</span>
+            <input type="checkbox" id="chk-page-translation-include-study" checked />
+          </label>
+          <div class="sub-box page-translation-context-box">
+            <div class="page-context-header">
+              <label class="row-label" for="inp-page-translation-context" data-i18n="lblPageTranslationContext">Bối cảnh & Thuật ngữ dịch trang</label>
+              <span id="lbl-page-translation-context-count" class="translate-char-count">0 / 1.500</span>
+            </div>
+            <textarea
+              id="inp-page-translation-context"
+              class="page-translation-context-input"
+              rows="3"
+              maxlength="1500"
+              placeholder="Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền"
+            ></textarea>
           </div>
         </section>
       </details>
@@ -822,10 +846,6 @@
       <h4 data-i18n="privacyGroup"></h4>
         <section class="card">
           <label class="row-item clickable">
-            <span data-i18n="pageOnlineConsent"></span>
-            <input type="checkbox" id="page-online-consent" />
-          </label>
-          <label class="row-item clickable">
             <span id="local-only-site-label"></span>
             <input type="checkbox" id="local-only-site" />
           </label>
@@ -1099,6 +1119,14 @@
           <div class="translate-result-block">
             <div class="translate-block-label" data-i18n="lblTranslateOutput">Bản dịch tiếng Việt</div>
             <div id="translate-output-text" class="translate-output-text"></div>
+          </div>
+          <div id="translate-vocab-section" class="translate-vocab-section hidden">
+            <div class="translate-block-label" data-i18n="lblTranslateVocab">Từ vựng nổi bật</div>
+            <ul id="translate-vocab-list" class="translate-vocab-list"></ul>
+          </div>
+          <div id="translate-nuance-section" class="translate-nuance-section hidden">
+            <div class="translate-nuance-label" data-i18n="lblTranslateNuance">Hàm ý</div>
+            <div id="translate-nuance-text" class="translate-nuance-text"></div>
           </div>
         </article>
         <details id="translation-history">

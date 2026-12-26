@@ -83,10 +83,12 @@ export interface WebLearningAdapter {
     text: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
+    fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
   openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openSettingsInSidePanel?: (section: 'page_translation' | 'ai') => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
   annotateReading?: (
     texts: string[],
@@ -293,6 +295,7 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
         text: req.text,
         mode: req.mode,
         explain: req.explain,
+        ...(req.fromCaptionSurface !== undefined ? { fromCaptionSurface: req.fromCaptionSurface } : {}),
         allowRemoteFallback: req.allowRemoteFallback
       })) as PageTranslationResult | undefined;
       if (response && typeof response.ok === 'boolean') {
@@ -314,6 +317,14 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
           type: 'OPEN_TRANSLATE_IN_SIDEPANEL',
           text: req.text,
           promptDownload: req.promptDownload
+        })
+        .catch(() => {});
+    },
+    async openSettingsInSidePanel(section): Promise<void> {
+      await chrome.runtime
+        .sendMessage({
+          type: 'OPEN_SETTINGS_IN_SIDEPANEL',
+          section
         })
         .catch(() => {});
     },
@@ -570,6 +581,7 @@ export class WebLearningController {
             }),
       cancelPageTranslation: (reqId) => this.adapter.cancelPageTranslation?.(reqId),
       openTranslateInSidePanel: (req) => this.adapter.openTranslateInSidePanel?.(req),
+      openSettingsInSidePanel: (section) => this.adapter.openSettingsInSidePanel?.(section),
       copyText: this.adapter.copyText
     });
 

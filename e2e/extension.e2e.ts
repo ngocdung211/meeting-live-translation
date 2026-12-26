@@ -958,4 +958,57 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     expect(cardSource.right).toBeLessThanOrEqual(380);
     await page.close();
   });
+
+  test('Side Panel consent placement, inline warning, study/context settings, and settings deep-links', async () => {
+    const worker = context.serviceWorkers()[0];
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await panel.locator('#top-tab-settings').click();
+
+    const group = panel.locator('#page-translation-settings-group');
+    const mode = group.locator('#sel-page-translation-mode');
+    const consent = group.locator('#page-online-consent');
+    const warning = group.locator('#page-online-consent-warning');
+
+    await expect(mode).toBeVisible();
+    await expect(consent).toBeVisible();
+    await expect(warning).toBeHidden();
+
+    // Switching to ai_first without consent immediately shows inline warning
+    await mode.selectOption('ai_first');
+    await expect(warning).toBeVisible();
+
+    // Checking consent immediately hides inline warning
+    await consent.check();
+    await expect(warning).toBeHidden();
+
+    // Restore clean defaults
+    await consent.uncheck();
+    await mode.selectOption('auto_local');
+    await expect(warning).toBeHidden();
+
+    await expect(panel.locator('#chk-page-translation-include-study')).toBeChecked();
+    const ctx = panel.locator('#inp-page-translation-context');
+    await expect(ctx).toHaveAttribute('maxlength', '1500');
+
+    // Verify SETTINGS_FOCUS_REQUESTED opens AI settings and focuses #inp-api-key
+    await panel.locator('#top-tab-translate').click();
+    await worker.evaluate(() => chrome.runtime.sendMessage({
+      type: 'SETTINGS_FOCUS_REQUESTED',
+      section: 'ai'
+    }));
+    await expect(panel.locator('#top-panel-settings')).toBeVisible();
+    await expect(panel.locator('#ai-settings')).toHaveJSProperty('open', true);
+    await expect(panel.locator('#inp-api-key')).toBeFocused();
+
+    // Verify SETTINGS_FOCUS_REQUESTED opens page translation settings and focuses mode select
+    await worker.evaluate(() => chrome.runtime.sendMessage({
+      type: 'SETTINGS_FOCUS_REQUESTED',
+      section: 'page_translation'
+    }));
+    await expect(panel.locator('#translation-settings')).toHaveJSProperty('open', true);
+    await expect(mode).toBeFocused();
+
+    await panel.close();
+  });
 });

@@ -1,4 +1,8 @@
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
+import {
+  countUnicodeCharacters,
+  PAGE_TRANSLATION_CONTEXT_MAX_CHARS
+} from '../shared/page-translation';
 import { listChineseVoices } from '../shared/speech';
 import {
   saveSettings,
@@ -57,6 +61,7 @@ export interface SettingsViewController {
   getReadingView(): string;
   setReadingView(view: string): void;
   focusTranslationModeSetting(): void;
+  focusAiSettings(): void;
 }
 
 const EMPTY_SET = new Set<string>();
@@ -1224,17 +1229,49 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
 
     const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
     const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+    const updateConsentWarning = () => {
+      const warning = document.getElementById('page-online-consent-warning');
+      if (!warning) return;
+      const needsOnline = mode.value === 'ai_first' || mode.value === 'google_first';
+      warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
+    };
     mode.onchange = () => {
       consent.disabled = mode.value === 'local_only';
       if (consent.disabled) consent.checked = false;
+      updateConsentWarning();
       saveSettings({
         pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
         ...(consent.disabled ? { pageOnlineConsent: false } : {})
       }).catch(console.warn);
     };
     consent.onchange = () => {
+      updateConsentWarning();
       saveSettings({ pageOnlineConsent: consent.checked }).catch(console.warn);
     };
+    const includeStudyChk = document.getElementById(
+      'chk-page-translation-include-study'
+    ) as HTMLInputElement | null;
+    includeStudyChk?.addEventListener('change', () => {
+      saveSettings({ pageTranslationIncludeStudy: includeStudyChk.checked }).catch(console.warn);
+    });
+    const pageContextInp = document.getElementById(
+      'inp-page-translation-context'
+    ) as HTMLTextAreaElement | null;
+    const updatePageContextCounter = () => {
+      const countEl = document.getElementById('lbl-page-translation-context-count');
+      if (!pageContextInp || !countEl) return;
+      const count = countUnicodeCharacters(pageContextInp.value);
+      const loc = getSettings()?.uiLocale === 'en' ? 'en-US' : 'vi-VN';
+      countEl.textContent = `${count.toLocaleString(loc)} / ${PAGE_TRANSLATION_CONTEXT_MAX_CHARS.toLocaleString(loc)}`;
+      countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+    };
+    pageContextInp?.addEventListener('input', updatePageContextCounter);
+    pageContextInp?.addEventListener('change', () => {
+      const trimmed = pageContextInp.value.slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+      if (trimmed !== pageContextInp.value) pageContextInp.value = trimmed;
+      updatePageContextCounter();
+      saveSettings({ pageTranslationContext: trimmed }).catch(console.warn);
+    });
     const siteOnly = document.querySelector<HTMLInputElement>('#local-only-site')!;
     siteOnly.onchange = () => {
       const host = getActiveSiteState().hostname;
@@ -1392,6 +1429,28 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
       consent.disabled = pageModeSel.value === 'local_only';
       consent.checked = !consent.disabled && s.pageOnlineConsent === true;
+      const warning = document.getElementById('page-online-consent-warning');
+      if (warning) {
+        const needsOnline = pageModeSel.value === 'ai_first' || pageModeSel.value === 'google_first';
+        warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
+      }
+    }
+    const includeStudyChk = document.getElementById(
+      'chk-page-translation-include-study'
+    ) as HTMLInputElement | null;
+    if (includeStudyChk) includeStudyChk.checked = s.pageTranslationIncludeStudy !== false;
+    const pageContextInp = document.getElementById(
+      'inp-page-translation-context'
+    ) as HTMLTextAreaElement | null;
+    if (pageContextInp) {
+      pageContextInp.value = (s.pageTranslationContext || '').slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+      const countEl = document.getElementById('lbl-page-translation-context-count');
+      if (countEl) {
+        const count = countUnicodeCharacters(pageContextInp.value);
+        const loc = s.uiLocale === 'en' ? 'en-US' : 'vi-VN';
+        countEl.textContent = `${count.toLocaleString(loc)} / ${PAGE_TRANSLATION_CONTEXT_MAX_CHARS.toLocaleString(loc)}`;
+        countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_CONTEXT_MAX_CHARS);
+      }
     }
     const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
     if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);
@@ -1587,12 +1646,36 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       readingView = view;
     },
     focusTranslationModeSetting() {
-      const search = document.querySelector<HTMLInputElement>('#settings-search')!;
-      search.value = '';
-      search.dispatchEvent(new Event('input'));
-      const mode = document.getElementById('sel-page-translation-mode')!;
-      mode.closest('details')!.open = true;
-      mode.focus();
+      const search = document.querySelector<HTMLInputElement>('#settings-search');
+      if (search) {
+        search.value = '';
+        search.dispatchEvent(new Event('input'));
+      }
+      const mode = document.getElementById('sel-page-translation-mode');
+      const details =
+        (document.getElementById('translation-settings') as HTMLDetailsElement | null) ||
+        mode?.closest('details');
+      if (details) {
+        details.open = true;
+        details.scrollIntoView?.({ block: 'start' });
+      }
+      mode?.focus();
+    },
+    focusAiSettings() {
+      const search = document.querySelector<HTMLInputElement>('#settings-search');
+      if (search) {
+        search.value = '';
+        search.dispatchEvent(new Event('input'));
+      }
+      const details = document.getElementById('ai-settings') as HTMLDetailsElement | null;
+      if (details) {
+        details.open = true;
+        details.scrollIntoView?.({ block: 'start' });
+      }
+      const target =
+        (document.getElementById('inp-api-key') as HTMLElement | null) ||
+        document.querySelector<HTMLElement>('#key-list button');
+      target?.focus();
     }
   };
 }

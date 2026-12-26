@@ -1855,6 +1855,84 @@ input.box-height-field {
   overflow-y: auto;
 }
 
+.translate-vocab-section {
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.translate-vocab-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.translate-vocab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.translate-vocab-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.translate-vocab-word {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.translate-vocab-pinyin {
+  font-size: 11.5px;
+  color: var(--primary);
+}
+
+.translate-vocab-meaning {
+  color: var(--subtext);
+}
+
+.translate-nuance-section {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  border-left: 3px solid var(--primary);
+  color: var(--info-text);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.translate-nuance-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.translate-nuance-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .vocab-title-wrap {
   min-width: 0;
   display: flex;
@@ -2019,6 +2097,36 @@ input.box-height-field {
 #page-translation-settings-group .row-select {
   width: 100%;
   max-width: 100%;
+}
+.page-online-consent-row {
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.page-online-consent-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.page-consent-warning {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  line-height: 1.4;
+}
+.page-translation-context-box {
+  gap: 6px;
+}
+.page-context-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.page-translation-context-input {
+  resize: vertical;
+  min-height: 64px;
+  line-height: 1.45;
 }
 
 #translation-history summary {

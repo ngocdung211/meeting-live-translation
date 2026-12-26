@@ -75,11 +75,11 @@ _Avoid_: Bookmark, flashcard, saved word
 ## Translation & Workspace
 
 **Translation Card**:
-The floating view on a webpage that pairs selected source text with its **Page Translation**. It is distinct from the **Lookup Popup** for a dictionary entry and the persistent **Side Panel**.
+The floating view on a webpage or **Caption Surface** that pairs selected source text (or a hovered live caption sentence) with its **Page Translation**. It is distinct from the **Lookup Popup** for a dictionary entry and the persistent **Side Panel**.
 _Avoid_: Translation panel, sentence popup
 
 **Page Translation**:
-An on-demand Vietnamese translation of selected webpage text, a sentence at the pointer, or **Side Panel** input. The result identifies the provider that translated it.
+An on-demand Vietnamese translation of selected webpage text, a sentence at the pointer (on a webpage or **Caption Surface**), or **Side Panel** input. The result identifies the provider that translated it, and when produced by AI on short passages may include highlighted difficult vocabulary and optional implied meaning.
 _Avoid_: Caption translation, auto-translation
 
 **Sentence Analysis**:
@@ -87,12 +87,16 @@ An offline breakdown of a sentence into words, their readings, and dictionary me
 _Avoid_: Sentence translation
 
 **Sentence Explanation**:
-An optional, learner-requested explanation of literal meaning, grammar, slang, and implied meaning in context.
+An optional, learner-requested deep explanation of grammar, sentence structure, slang, and extended contextual nuance—distinct from the concise vocabulary and implied-meaning notes returned inline with an AI **Page Translation**.
 _Avoid_: **Sentence Analysis**
 
 **Page Translation Mode**:
 The learner’s choice of which providers may translate text and in what order. The choices are AI First, Local First, Google First, and Local Only.
 _Avoid_: Caption translation mode
+
+**Page Translation Context**:
+Learner-supplied tone preferences and terminology mappings applied to AI **Page Translation**, kept separate from the meeting context used for **Live Captions**.
+_Avoid_: Meeting context, prompt override, system prompt
 
 **Local Translator**:
 On-device browser translation that processes text without sending it to a remote provider.

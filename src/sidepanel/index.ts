@@ -18,9 +18,7 @@ import {
   onSettingsChanged,
   saveSettings,
   setPendingDictionaryDetails,
-  setPendingPageTranslation,
-  setSiteBlacklist,
-  setSiteReadingMode
+  setPendingPageTranslation
 } from '../shared/storage';
 import {
   ActiveSiteState,
@@ -32,7 +30,6 @@ import {
   isValidNotebookLMUrl,
   MeetingSession,
   normalizeNotebookLMUrl,
-  normalizeSiteHostname,
   ReadingMode,
   RuntimeMessage,
   SavedNotebookInfo,

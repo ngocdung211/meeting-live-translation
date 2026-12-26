@@ -359,7 +359,6 @@ export class WebLearningController {
   private destroyed = false;
   private listeners: AbortController | null = null;
   private hostEl: HTMLElement | null = null;
-  private shadow: ShadowRoot | null = null;
   private selectionTrigger: HTMLButtonElement | null = null;
   private popup: LookupPopup | null = null;
   private switchToTranslateBtn: HTMLButtonElement | null = null;
@@ -483,7 +482,6 @@ export class WebLearningController {
     (this.doc.documentElement || this.doc.body).append(host);
 
     this.hostEl = host;
-    this.shadow = shadow;
     this.selectionTrigger = trigger;
     this.popup = new LookupPopup(shadow, this.getSettings, this.popupCallbacks, {
       isEventInsideTarget: (event) => {
@@ -625,7 +623,6 @@ export class WebLearningController {
     this.readingMode?.destroy();
     this.readingMode = null;
     this.selectionTrigger = null;
-    this.shadow = null;
     this.hostEl?.remove();
     this.hostEl = null;
     this.resetLookupState();

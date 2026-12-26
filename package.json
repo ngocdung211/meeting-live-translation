@@ -5,10 +5,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "npm run typecheck && npm test && npm run build && npm run build:mobile",
+    "check": "npm run typecheck && npm test && npm run build && npm run build:mobile:check",
     "check:full": "npm run check && npm run test:e2e",
     "build": "node scripts/build.mjs",
     "build:mobile": "node scripts/build-mobile.mjs",
+    "build:mobile:check": "node scripts/build-mobile.mjs --check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"

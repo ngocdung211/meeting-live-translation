@@ -1,10 +1,12 @@
-import { expect, test, chromium, type BrowserContext } from '@playwright/test';
-import fs from 'node:fs';
-import http from 'node:http';
-import os from 'node:os';
-import path from 'node:path';
-
-const DIST_DIR = path.resolve(process.cwd(), 'dist');
+import { expect, test, type BrowserContext } from '@playwright/test';
+import {
+  buildTeamsCaptionFixtureHtml,
+  buildZoomCaptionFixtureHtml,
+  launchExtensionContext,
+  startFixtureServer,
+  type ExtensionTestContext,
+  type FixtureServer
+} from './helpers';
 
 const FIXTURE_HTML = `<!doctype html>
 <html lang="zh-Hant">
@@ -48,91 +50,19 @@ const NEXT_PAGE_HTML = `<!doctype html>
   <body><p id="arrived">已到達下一頁</p></body>
 </html>`;
 
-function isAllowedLocalUrl(rawUrl: string): boolean {
-  return (
-    rawUrl.startsWith('http://127.0.0.1:') ||
-    rawUrl.startsWith('http://localhost:') ||
-    rawUrl.startsWith('chrome-extension://') ||
-    rawUrl.startsWith('data:') ||
-    rawUrl.startsWith('blob:') ||
-    rawUrl === 'about:blank'
-  );
-}
-
-async function startFixtureServer(): Promise<{ baseUrl: string; close: () => Promise<void> }> {
-  const server = http.createServer((req, res) => {
-    const reqPath = (req.url || '/').split('?')[0];
-    if (reqPath === '/next-page') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(NEXT_PAGE_HTML);
-      return;
-    }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(FIXTURE_HTML);
-  });
-
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const addr = server.address();
-  if (!addr || typeof addr === 'string') {
-    throw new Error('Failed to bind local fixture HTTP server');
-  }
-  return {
-    baseUrl: `http://127.0.0.1:${addr.port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      })
-  };
-}
-
 test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
-  let server: { baseUrl: string; close: () => Promise<void> };
+  let server: FixtureServer;
+  let ext: ExtensionTestContext;
   let context: BrowserContext;
-  let userDataDir: string;
   let extensionId: string;
-  const remoteRequests: string[] = [];
+  let remoteRequests: string[];
 
   test.beforeAll(async () => {
-    if (!fs.existsSync(path.join(DIST_DIR, 'manifest.json'))) {
-      throw new Error(`Built extension missing at ${DIST_DIR}. Run npm run build first.`);
-    }
-
-    server = await startFixtureServer();
-    userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbt-ext-e2e-'));
-
-    context = await chromium.launchPersistentContext(userDataDir, {
-      channel: 'chromium',
-      headless: true,
-      args: [
-        `--disable-extensions-except=${DIST_DIR}`,
-        `--load-extension=${DIST_DIR}`
-      ]
-    });
-
-    await context.route('**/*', async (route) => {
-      const url = route.request().url();
-      if (!isAllowedLocalUrl(url)) {
-        remoteRequests.push(url);
-        await route.abort();
-        return;
-      }
-      await route.continue();
-    });
-
-    context.on('request', (req) => {
-      const url = req.url();
-      if (!isAllowedLocalUrl(url)) {
-        remoteRequests.push(url);
-      }
-    });
-
-    let sw = context.serviceWorkers()[0];
-    if (!sw) {
-      sw = await context.waitForEvent('serviceworker', { timeout: 15_000 });
-    }
-    extensionId = new URL(sw.url()).host;
+    server = await startFixtureServer(FIXTURE_HTML, { '/next-page': NEXT_PAGE_HTML });
+    ext = await launchExtensionContext();
+    context = ext.context;
+    extensionId = ext.extensionId;
+    remoteRequests = ext.remoteRequests;
   });
 
   test.beforeEach(() => {
@@ -140,11 +70,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test.afterAll(async () => {
-    await context?.close();
+    await ext?.close();
     await server?.close();
-    if (userDataDir && fs.existsSync(userDataDir)) {
-      fs.rmSync(userDataDir, { recursive: true, force: true });
-    }
   });
 
   for (const url of [
@@ -864,14 +791,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await route.fulfill({
         status: 200,
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><html><body>
-          <div data-tid="closed-captions-renderer">
-            <div data-tid="closed-caption-renderer-wrapper">
-              <span data-tid="author">Alice Chen</span>
-              <span data-tid="closed-caption-text">我們今天討論這個專案的潛力。這是一個很重要的方向。</span>
-            </div>
-          </div>
-        </body></html>`
+        body: buildTeamsCaptionFixtureHtml('Alice Chen', '我們今天討論這個專案的潛力。這是一個很重要的方向。')
       });
     });
 
@@ -912,12 +832,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await route.fulfill({
         status: 200,
         contentType: 'text/html; charset=utf-8',
-        body: `<!doctype html><html><body>
-          <div class="live-transcription-subtitle__box">
-            <span class="live-transcription-subtitle__speaker">Dr. Lin</span>
-            <span class="live-transcription-subtitle__text">我們今天確認睡眠評估報告。下週再討論後續計畫。</span>
-          </div>
-        </body></html>`
+        body: buildZoomCaptionFixtureHtml('Dr. Lin', '我們今天確認睡眠評估報告。下週再討論後續計畫。')
       });
     });
 

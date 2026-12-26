@@ -1,3 +1,10 @@
+import {
+  CAPTION_TAB_URLS,
+  detectCaptionPlatformFromUrl,
+  isCaptionPage,
+  MEETING_TAB_URLS,
+  normalizeSessionCode
+} from '../shared/caption-platforms';
 import { pickCaptionSettings } from '../shared/content-settings';
 import { toSimplifiedKey } from '../shared/chinese-nlp';
 import {
@@ -101,42 +108,6 @@ let requestedMode: TranslationEngineMode | undefined;
 let engineRevision = 0;
 let recoveringRevision: number | undefined;
 
-const REAL_MEET_CODE_RE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/i;
-const TEAMS_CODE_RE = /^teams-[a-z0-9._-]{1,48}$/i;
-const ZOOM_CODE_RE = /^zoom-[a-z0-9._-]{1,48}$/i;
-const YOUTUBE_CODE_RE = /^yt-[a-zA-Z0-9_-]{6,20}$/;
-const CAPTION_TAB_URLS = [
-  'https://meet.google.com/*',
-  'https://teams.microsoft.com/*',
-  'https://teams.live.com/*',
-  'https://*.zoom.us/wc/*',
-  'https://app.zoom.us/wc/*',
-  'https://www.youtube.com/*'
-];
-const MEETING_TAB_URLS = [
-  'https://meet.google.com/*',
-  'https://teams.microsoft.com/*',
-  'https://teams.live.com/*',
-  'https://*.zoom.us/wc/*',
-  'https://app.zoom.us/wc/*'
-];
-
-function normalizeSessionCode(raw?: string): { code: string; isReal: boolean } {
-  const trimmed = (raw || '').trim();
-  if (
-    REAL_MEET_CODE_RE.test(trimmed) ||
-    TEAMS_CODE_RE.test(trimmed) ||
-    ZOOM_CODE_RE.test(trimmed)
-  ) {
-    return { code: trimmed.toLowerCase(), isReal: true };
-  }
-  if (YOUTUBE_CODE_RE.test(trimmed)) {
-    // Preserve original casing for case-sensitive YouTube video IDs.
-    return { code: trimmed, isReal: true };
-  }
-  return { code: trimmed.toLowerCase(), isReal: false };
-}
-
 async function ensureSession(meetingCode?: string): Promise<MeetingSession> {
   if (!activeSession) {
     const restored = await getStoredSession();
@@ -205,14 +176,14 @@ function schedulePersistSession(): void {
 }
 
 async function queryCaptionTabs(): Promise<chrome.tabs.Tab[]> {
-  return chrome.tabs.query({ url: CAPTION_TAB_URLS });
+  return chrome.tabs.query({ url: [...CAPTION_TAB_URLS] });
 }
 
 async function findPreferredCaptionTab(): Promise<chrome.tabs.Tab | undefined> {
   const currentWindowActive = await chrome.tabs.query({
     active: true,
     currentWindow: true,
-    url: CAPTION_TAB_URLS
+    url: [...CAPTION_TAB_URLS]
   });
   if (currentWindowActive[0]?.id) {
     return currentWindowActive[0];
@@ -262,13 +233,6 @@ async function notifySiteStateUpdated(
   } catch {
     // Ignore tab query errors
   }
-}
-
-function isCaptionPage(url = ''): boolean {
-  return (
-    /^https:\/\/(meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|www\.youtube\.com)\//.test(url) ||
-    /^https:\/\/([a-z0-9-]+\.)*zoom\.us\/wc\//.test(url)
-  );
 }
 
 function isNotebookPage(url = ''): boolean {
@@ -839,7 +803,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
 
       case 'INJECT_DEMO_CAPTIONS': {
-        const meetingTabs = await chrome.tabs.query({ url: MEETING_TAB_URLS });
+        const meetingTabs = await chrome.tabs.query({ url: [...MEETING_TAB_URLS] });
         const targetTab = meetingTabs.find((t) => t.active && t.id) || meetingTabs.find((t) => t.id);
         if (targetTab?.id) {
           await chrome.tabs.sendMessage(targetTab.id, { type: 'INJECT_DEMO_CAPTIONS' }).catch(async () => {
@@ -873,15 +837,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           const r = await chrome.tabs
             .sendMessage(activeTab.id, { type: 'GET_MEET_STATUS' })
             .catch(() => null);
-          const platform =
-            r?.platform ||
-            (activeTab.url?.includes('youtube.com')
-              ? 'youtube'
-              : activeTab.url?.includes('teams.microsoft.com') || activeTab.url?.includes('teams.live.com')
-              ? 'teams'
-              : activeTab.url?.includes('zoom.us/wc/')
-              ? 'zoom'
-              : 'meet');
+          const platform = r?.platform || detectCaptionPlatformFromUrl(activeTab.url);
           sendResponse({
             ok: true,
             hasMeetTab: true,

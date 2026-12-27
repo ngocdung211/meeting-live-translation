@@ -375,6 +375,8 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     await flush();
     expect(openTranslateInSidePanel).toHaveBeenCalledWith({
       text: '這是一個測試句子，用來驗證離線翻譯。',
+      sourceLanguage: 'zh-TW',
+      targetLanguage: 'vi',
       promptDownload: true
     });
 
@@ -836,5 +838,183 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
         fromCaptionSurface: true
       })
     );
+  });
+
+  it('reveals Selection Lookup trigger and opens TranslationCard directly for non-Chinese text when sourceLang is en/auto/ja', async () => {
+    for (const sourceLang of ['en', 'auto', 'ja']) {
+      document.body.replaceChildren();
+      const p = document.createElement('p');
+      p.textContent = 'semiconductor';
+      document.body.append(p);
+
+      const lookupSpan = vi.fn(async () => null);
+      const translatePageText = vi.fn(async (req): Promise<PageTranslationResult> => ({
+        ok: true,
+        requestId: req.requestId,
+        sourceText: req.text,
+        translatedText: '半導體',
+        provider: 'local_translator',
+        providerLabel: 'Local Translator',
+        sourceLanguage: sourceLang,
+        targetLanguage: 'zh-TW'
+      }));
+
+      const ctrl = new WebLearningController({
+        url: 'https://example.org/en',
+        getSettings: () => ({
+          ...DEFAULT_SETTINGS,
+          uiLocale: 'en',
+          sourceLang,
+          targetLang: 'zh-TW'
+        }),
+        adapter: {
+          lookupSpan,
+          lookupWordOffline: vi.fn(async () => null),
+          translatePageText
+        },
+        selectionDelayMs: 0
+      });
+
+      selectTextNode(p.firstChild as Text, 0, p.textContent.length);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+
+      const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+      const trigger = shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!;
+      expect(trigger.hidden, `sourceLang=${sourceLang}`).toBe(false);
+      expect(trigger.getAttribute('aria-label')).toBe('Translate selected text');
+
+      trigger.click();
+      await flush();
+
+      expect(lookupSpan).not.toHaveBeenCalled();
+      expect(translatePageText).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: 'semiconductor',
+          sourceLanguage: sourceLang,
+          targetLanguage: 'zh-TW',
+          mode: 'auto_local'
+        })
+      );
+      expect(shadow.querySelector<HTMLElement>('.mbt-lookup')!.hidden).toBe(true);
+      const card = shadow.querySelector<HTMLElement>('.mbt-tr-card')!;
+      expect(card.hidden).toBe(false);
+      expect(card.querySelector('.mbt-tr-output')?.textContent).toBe('半導體');
+      expect(card.querySelector('.mbt-tr-output')?.getAttribute('lang')).toBe('zh-Hant');
+
+      ctrl.destroy();
+    }
+  });
+
+  it('ignores noisy non-Chinese selections (URLs, numbers, punctuation-only, single-char) while allowing meaningful short text', async () => {
+    const noisySamples = [
+      'https://example.com/articles/123?ref=top',
+      'http://localhost:3000/test',
+      'www.nytimes.com',
+      'github.com/ngocdung211/meeting-live-translation',
+      'example.com',
+      '12345',
+      '3.14159',
+      '$100.00',
+      '2026-12-27',
+      '40%',
+      '+886-912-345-678',
+      '...',
+      '!!!',
+      '—',
+      '()[]{}',
+      'a',
+      'I'
+    ];
+    const validSamples = ['AI', 'Node.js', 'Visit https://example.com now', 'café'];
+
+    const p = document.createElement('p');
+    document.body.append(p);
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/noise',
+      getSettings: () => ({
+        ...DEFAULT_SETTINGS,
+        uiLocale: 'en',
+        sourceLang: 'en',
+        targetLang: 'zh-TW'
+      }),
+      adapter: {
+        lookupSpan: vi.fn(async () => null),
+        lookupWordOffline: vi.fn(async () => null),
+        translatePageText: vi.fn()
+      },
+      selectionDelayMs: 0
+    });
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    const trigger = shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!;
+
+    for (const sample of noisySamples) {
+      p.textContent = sample;
+      selectTextNode(p.firstChild as Text, 0, sample.length);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+      expect(trigger.hidden, `should suppress noisy: ${sample}`).toBe(true);
+    }
+
+    for (const sample of validSamples) {
+      p.textContent = sample;
+      selectTextNode(p.firstChild as Text, 0, sample.length);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+      expect(trigger.hidden, `should allow valid: ${sample}`).toBe(false);
+    }
+
+    ctrl.destroy();
+  });
+
+  it('suppresses floating trigger on pure non-Chinese selection when sourceLang is zh-TW or zh-CN and hides an active trigger when switching to Chinese source', async () => {
+    const p = document.createElement('p');
+    p.textContent = 'Semiconductor supply chain resilience';
+    document.body.append(p);
+
+    let settings: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      uiLocale: 'vi',
+      sourceLang: 'en',
+      targetLang: 'zh-TW'
+    };
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/zh-gate',
+      getSettings: () => settings,
+      adapter: {
+        lookupSpan: vi.fn(async () => null),
+        lookupWordOffline: vi.fn(async () => null),
+        translatePageText: vi.fn()
+      },
+      selectionDelayMs: 0
+    });
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    const trigger = shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!;
+
+    // Active when sourceLang is en (Vietnamese Interface Language label check too)
+    selectTextNode(p.firstChild as Text, 0, p.textContent.length);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await flush();
+    expect(trigger.hidden).toBe(false);
+    expect(trigger.getAttribute('aria-label')).toBe('Dịch đoạn văn bản đã chọn');
+
+    // Switching to zh-TW hides the active non-Chinese trigger immediately
+    settings = { ...settings, sourceLang: 'zh-TW', targetLang: 'vi' };
+    ctrl.updateSettings(settings);
+    expect(trigger.hidden).toBe(true);
+
+    // Selecting pure non-Chinese text while in zh-TW or zh-CN stays hidden
+    for (const sourceLang of ['zh-TW', 'zh-CN']) {
+      settings = { ...settings, sourceLang, targetLang: 'vi' };
+      ctrl.updateSettings(settings);
+      selectTextNode(p.firstChild as Text, 0, p.textContent.length);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+      expect(trigger.hidden, `sourceLang=${sourceLang}`).toBe(true);
+    }
+
+    ctrl.destroy();
   });
 });

@@ -128,13 +128,20 @@ export interface StudyCardHostOptions {
   translatePageText: (req: {
     requestId: string;
     text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
     fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
-  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: {
+    text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    promptDownload?: boolean;
+  }) => void | Promise<void>;
   openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
 }

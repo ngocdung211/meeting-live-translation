@@ -437,6 +437,8 @@ export interface ActiveSiteState {
   supported: boolean;
   readingMode: ReadingMode;
   blacklisted: boolean;
+  tabId?: number | null;
+  hasSiteAccess?: boolean;
 }
 
 export interface PendingDictionaryDetails {

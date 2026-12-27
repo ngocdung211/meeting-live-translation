@@ -59,10 +59,23 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
 
   test.beforeAll(async () => {
     server = await startFixtureServer(FIXTURE_HTML, { '/next-page': NEXT_PAGE_HTML });
-    ext = await launchExtensionContext();
+    ext = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
     context = ext.context;
     extensionId = ext.extensionId;
     remoteRequests = ext.remoteRequests;
+    const worker = context.serviceWorkers()[0];
+    await expect
+      .poll(
+        async () =>
+          worker.evaluate(async () => {
+            const scripts = await chrome.scripting.getRegisteredContentScripts({
+              ids: ['mbt-web-learning']
+            });
+            return scripts.length;
+          }),
+        { timeout: 10_000 }
+      )
+      .toBe(1);
   });
 
   test.beforeEach(() => {
@@ -273,6 +286,31 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     } finally {
       await page.close();
       await worker.evaluate(() => (globalThis as typeof globalThis & {restoreCaptionFetch(): void}).restoreCaptionFetch());
+    }
+  });
+
+  test('keeps optional host permissions opt-in before user grants access on unmodified dist/', async () => {
+    const cleanExt = await launchExtensionContext({ prefix: 'mbt-ext-optin-' });
+    try {
+      const page = await cleanExt.context.newPage();
+      await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(300);
+      await expect(page.locator('#mbt-web-learning-host')).toBeHidden();
+
+      // Verify Side Panel Current Site Bar surfaces the grant prompt for ungranted web pages
+      const panel = await cleanExt.context.newPage();
+      await panel.goto(`chrome-extension://${cleanExt.extensionId}/sidepanel.html`);
+      await page.bringToFront();
+      await panel.evaluate(async () => {
+        await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_SITE_STATE' });
+      });
+      await expect(panel.locator('#site-access-banner')).toBeVisible({ timeout: 5_000 });
+      await expect(panel.locator('#btn-grant-site-access')).toBeVisible();
+      await expect(panel.locator('#btn-grant-all-sites')).toBeVisible();
+      await panel.close();
+      await page.close();
+    } finally {
+      await cleanExt.close();
     }
   });
 

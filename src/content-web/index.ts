@@ -70,8 +70,19 @@ async function fetchPublicSettings(): Promise<WebLearningPublicSettings> {
   return pickWebLearningPublicSettings(DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS);
 }
 
+const GLOBAL_DESTROY_KEY = '__MBT_WEB_LEARNING_DESTROY__';
+
+type WindowWithWebLearningGuard = Window & {
+  [GLOBAL_DESTROY_KEY]?: () => void;
+};
+
 export async function initWebLearning(): Promise<WebLearningController | null> {
   if (!isSupportedWebUrl(window.location.href)) return null;
+  const win = window as WindowWithWebLearningGuard;
+  // Clean up any prior instance when content-web.js is re-injected dynamically via chrome.scripting.executeScript.
+  if (typeof win[GLOBAL_DESTROY_KEY] === 'function') {
+    win[GLOBAL_DESTROY_KEY]();
+  }
   currentSettings = await fetchPublicSettings();
   controller?.destroy();
   controller = new WebLearningController({
@@ -93,6 +104,7 @@ export async function initWebLearning(): Promise<WebLearningController | null> {
     chrome.runtime.onMessage.addListener(runtimeMessageListener);
   }
 
+  win[GLOBAL_DESTROY_KEY] = destroyWebLearning;
   return controller;
 }
 
@@ -107,6 +119,10 @@ export function destroyWebLearning(): void {
   runtimeMessageListener = null;
   controller?.destroy();
   controller = null;
+  const win = window as WindowWithWebLearningGuard;
+  if (win[GLOBAL_DESTROY_KEY] === destroyWebLearning) {
+    delete win[GLOBAL_DESTROY_KEY];
+  }
 }
 
 if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {

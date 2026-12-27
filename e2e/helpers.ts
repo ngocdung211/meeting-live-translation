@@ -62,11 +62,28 @@ export interface ExtensionTestContext {
  * and blocks/records any unexpected remote network requests.
  */
 export async function launchExtensionContext(
-  options: { distDir?: string; prefix?: string } = {}
+  options: { distDir?: string; prefix?: string; preGrantOrigins?: string[] } = {}
 ): Promise<ExtensionTestContext> {
-  const distDir = options.distDir ?? DIST_DIR;
-  if (!fs.existsSync(path.join(distDir, 'manifest.json'))) {
-    throw new Error(`Built extension missing at ${distDir}. Run npm run build first.`);
+  const sourceDistDir = options.distDir ?? DIST_DIR;
+  if (!fs.existsSync(path.join(sourceDistDir, 'manifest.json'))) {
+    throw new Error(`Built extension missing at ${sourceDistDir}. Run npm run build first.`);
+  }
+
+  // Optional test-only copy that pre-grants specified origins in host_permissions while leaving
+  // content_scripts untouched so chrome.scripting.registerContentScripts is still exercised.
+  let tempDistDir: string | null = null;
+  let distDir = sourceDistDir;
+  if (options.preGrantOrigins?.length) {
+    tempDistDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mbt-ext-dist-'));
+    fs.cpSync(sourceDistDir, tempDistDir, { recursive: true });
+    const manifestPath = path.join(tempDistDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+      host_permissions?: string[];
+    };
+    const merged = new Set([...(manifest.host_permissions ?? []), ...options.preGrantOrigins]);
+    manifest.host_permissions = Array.from(merged);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    distDir = tempDistDir;
   }
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), options.prefix ?? 'mbt-ext-e2e-'));
@@ -113,6 +130,9 @@ export async function launchExtensionContext(
       await context.close();
       if (fs.existsSync(userDataDir)) {
         fs.rmSync(userDataDir, { recursive: true, force: true });
+      }
+      if (tempDistDir && fs.existsSync(tempDistDir)) {
+        fs.rmSync(tempDistDir, { recursive: true, force: true });
       }
     }
   };

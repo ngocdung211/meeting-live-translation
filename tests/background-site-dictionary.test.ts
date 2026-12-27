@@ -262,6 +262,8 @@ describe('Background Current Site handlers', () => {
       hostname: 'zh.wikipedia.org',
       url: 'https://zh.wikipedia.org/wiki/台灣',
       supported: true,
+      tabId: 10,
+      hasSiteAccess: true,
       readingMode: 'off',
       blacklisted: false
     });
@@ -334,6 +336,8 @@ describe('Background Current Site handlers', () => {
       hostname: null,
       url: 'chrome://extensions',
       supported: false,
+      tabId: 10,
+      hasSiteAccess: false,
       readingMode: 'off',
       blacklisted: false
     });

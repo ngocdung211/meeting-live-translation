@@ -4,6 +4,7 @@ import {
 } from '../shared/caption-platforms';
 import { pickCaptionSettings } from '../shared/content-settings';
 import { isSupportedWebUrl } from '../shared/site-blacklist';
+import { defaultSitePermissions } from '../shared/site-permissions';
 import {
   generateDefaultSessionTitle,
   getKnownWords,
@@ -220,6 +221,17 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
 
 onSettingsChanged((nextSettings) => {
   notifyWebLearningSettingsUpdated(nextSettings).catch(() => {});
+});
+
+void defaultSitePermissions.syncWebLearningContentScript();
+chrome.runtime.onInstalled?.addListener(() => {
+  void defaultSitePermissions.syncWebLearningContentScript();
+});
+chrome.permissions?.onAdded?.addListener(() => {
+  void defaultSitePermissions.syncWebLearningContentScript();
+});
+chrome.permissions?.onRemoved?.addListener(() => {
+  void defaultSitePermissions.syncWebLearningContentScript();
 });
 
 chrome.runtime.onMessage.addListener(

@@ -87,6 +87,31 @@ if (fs.existsSync(builtUserscript)) {
   checkUserscriptMetadata(builtUserscript, requiredMeta);
 }
 
+// 4. Chrome Web Store manifest & locale description guardrails
+const manifestPath = path.join(rootDir, 'public/manifest.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+for (const blanket of ['http://*/*', 'https://*/*', '<all_urls>']) {
+  if ((manifest.host_permissions ?? []).includes(blanket)) {
+    errors.push(`public/manifest.json: blanket origin "${blanket}" must stay in optional_host_permissions, not host_permissions`);
+  }
+  if (!(manifest.optional_host_permissions ?? []).includes(blanket) && blanket !== '<all_urls>') {
+    errors.push(`public/manifest.json: optional_host_permissions missing "${blanket}"`);
+  }
+}
+const localesDir = path.join(rootDir, 'public/_locales');
+if (fs.existsSync(localesDir)) {
+  for (const entry of fs.readdirSync(localesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const msgFile = path.join(localesDir, entry.name, 'messages.json');
+    if (!fs.existsSync(msgFile)) continue;
+    const messages = JSON.parse(fs.readFileSync(msgFile, 'utf8'));
+    const desc = messages.extDesc?.message ?? '';
+    if (!desc || desc.length > 132) {
+      errors.push(`public/_locales/${entry.name}/messages.json: extDesc must be 1..132 chars (got ${desc.length})`);
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error('❌ Guardrails failed:\n' + errors.map((e) => `  - ${e}`).join('\n'));
   process.exit(1);

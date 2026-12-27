@@ -19,6 +19,8 @@ describe('WorkspaceStore', () => {
       hostname: null,
       url: '',
       supported: false,
+      tabId: null,
+      hasSiteAccess: true,
       readingMode: 'off',
       blacklisted: false
     });

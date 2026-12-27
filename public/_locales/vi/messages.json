@@ -3,6 +3,6 @@
     "message": "Meeting Live Translation"
   },
   "extDesc": {
-    "message": "Hiển thị phụ đề song ngữ trực tiếp trên Google Meet (Trung, Anh, Nhật, Hàn, Việt...), hỗ trợ Pinyin thẳng trục từng từ, cửa sổ nổi PiP và xuất sang NotebookLM."
+    "message": "Phụ đề song ngữ Meet, Teams, Zoom, YouTube kèm từ điển Trung–Việt offline, Pinyin/Hán Việt Reading Mode và dịch trang."
   }
 }

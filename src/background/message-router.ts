@@ -2,6 +2,7 @@ import { detectCaptionPlatformFromUrl } from '../shared/caption-platforms';
 import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { pickCaptionSettings } from '../shared/content-settings';
 import { buildMarkdownExport, buildNotebookLMSource } from '../shared/exporter';
+import { defaultSitePermissions } from '../shared/site-permissions';
 import {
   getReadingModeForHost,
   isActiveReadingMode,
@@ -464,12 +465,18 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
           const activeTab = await deps.tabs.findActiveTab();
           const url = activeTab?.url || '';
           const hostname = normalizeSiteHostname(url);
+          const supported = Boolean(hostname);
           const settings = await deps.storage.getSettings();
+          const hasSiteAccess = supported
+            ? await defaultSitePermissions.hasSiteAccess(url)
+            : false;
           return {
             ok: true,
             hostname,
             url,
-            supported: Boolean(hostname),
+            supported,
+            tabId: activeTab?.id ?? null,
+            hasSiteAccess,
             readingMode: getReadingModeForHost(settings, hostname),
             blacklisted: isHostBlacklisted(settings, hostname)
           };

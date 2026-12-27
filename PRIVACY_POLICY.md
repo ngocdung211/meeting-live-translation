@@ -1,47 +1,53 @@
 # Privacy Policy — Meeting Live Translation
 
-**Last updated:** December 17, 2026
+**Last updated:** December 27, 2026
 
-## 1. Overview
-**Meeting Live Translation** is a Chrome Extension (Manifest V3) providing:
-1. Real-time bilingual subtitles on **Google Meet and YouTube** with plain-text (`.txt`) and **Google NotebookLM** export.
-2. An offline-first **Chinese–Vietnamese Web Reading & Learning Suite** across ordinary HTTP(S) webpages (**Hover Lookup**, **Selection Lookup**, reversible **Reading Mode**, Web Speech pronunciation, personal **Vocabulary** management, and local-first **Page Translation**).
+## 1. Overview & Single Purpose
+**Meeting Live Translation** is a Chrome Extension (Manifest V3) built for a single purpose: **real-time bilingual captioning and Chinese–Vietnamese reading/translation study tools**. It provides:
+1. Live bilingual subtitles on **Google Meet**, **Microsoft Teams Web**, **Zoom Web Client**, and **YouTube** with plain-text (`.txt`) and **Google NotebookLM** export.
+2. An offline-first **Chinese–Vietnamese Web Reading & Learning Suite** (**Hover Lookup**, **Selection Lookup**, reversible **Reading Mode**, Web Speech pronunciation, personal **Vocabulary** management, and local-first **Page Translation**) on websites you explicitly allow via **optional host permissions**.
 
-We operate **zero telemetry, analytics, tracking, or backend storage servers**, and we **do not** collect, store, rent, or sell any personal, browsing, or meeting data.
+We operate **zero proprietary backend servers, telemetry, analytics, ads, or tracking**. We **do not** store, rent, or sell your personal, browsing, or meeting data. Data leaves your browser **only** when you explicitly invoke a feature that calls a third-party translation, AI, speech-to-text, or NotebookLM endpoint directly over HTTPS (see Section 3).
 
 ## 2. Offline-First & Local-Only Workflows
-The following capabilities execute **100% locally on your device** with **zero remote network requests**:
+The following features run **100% locally on your device** with **zero remote network requests**:
 - **Dictionary Lookup (`LookupPopup` & Side Panel `Dictionary` tab):** Powered by bundled offline lexical datasets (`public/dictionary/entries.json.gz`, including CC-CEDICT, CVDICT, Vietnamese Wiktionary, Unicode Unihan readings/radicals/strokes, and curated Tatoeba/Chinese Open Wordnet entries).
-- **Web Reading & Lookup (`Alt`/Option + Hover, Selection Lookup, Reading Mode `Pinyin` / `Hán Việt`):** Processed strictly inside your browser using the local content script and the extension's background service worker. We never crawl, log, or transmit webpage text during reading or dictionary lookup.
-- **Personal Vocabulary (`IndexedDB` + JSON/CSV import & export):** Saved vocabulary items (headwords, variants, Pinyin, **Hán Việt**, meanings, and optional context sentence) are stored locally in extension-origin `IndexedDB` and never leave your browser unless you manually export a JSON/CSV file.
-  - Optional **source URL capture** (`vocabCaptureSourceUrl`) is **disabled by default**. When disabled, new saves omit webpage URLs. Importing a vocabulary file preserves any URLs already in the file, even when capture is off.
-- **On-Device Page Translation (`Local Translator`):** Selected webpage passages and Side Panel **Translate** inputs default to Chrome's built-in on-device `Translator` API (`zh-Hant`/`zh` → `vi`) for local processing. A language pack may require a download. See section 4 for online options.
+- **Web Reading & Lookup (`Alt`/Option + Hover, Selection Lookup, Reading Mode `Pinyin` / `Hán Việt`):** Runs only on websites where you explicitly grant access (per-site or all-sites via Chrome's `optional_host_permissions` prompt). Browser-protected pages (`chrome://`, Chrome Web Store), editable inputs, and any host on your **Site Blacklist** are always excluded. No webpage text is transmitted during local lookup or reading annotation.
+- **Personal Vocabulary (`IndexedDB` + JSON/CSV import & export):** Saved **Vocabulary Items** (headwords, variants, Pinyin, **Hán Việt**, meanings, optional context sentence) remain in extension-origin `IndexedDB` and never leave your browser unless you manually export a file. Optional **source URL capture** (`vocabCaptureSourceUrl`) is **disabled by default**.
+- **On-Device Page Translation (`Local Translator`):** Uses Chrome's built-in on-device `Translator` API (`zh-Hant`/`zh` → `vi`) locally. A language pack download may occur through Chrome when you click the download button inside the Side Panel.
 
-## 3. Data Stored Locally on Your Device & Storage Limitations
-- **Settings & Meeting Sessions (`chrome.storage.local`):**
-  - Language, visual, subtitle, speech (`speechLang`, `speechVoiceURI`, `speechRate`), web-learning feature toggles (`webLearningEnabled`, `webHoverLookupEnabled`, `webSelectionLookupEnabled`), per-site **Reading Mode** preferences, **Site Blacklist** hostnames, NotebookLM URLs/titles, and recent Google Meet transcripts.
-  - Optional user-provided **Google AI Studio (Gemini) API Key** and **Groq API Key**.
-  - **Security Limitation:** Browser extension storage (`chrome.storage.local`) is **not** a hardware-backed or encrypted secret vault. Any API key you enter is stored locally in `chrome.storage.local` on your device and is accessed only inside the privileged extension background worker (and Side Panel settings/Mic UI for Groq), never injected into webpage DOMs or content scripts.
-- **Vocabulary & Translation Cache (`IndexedDB`):**
-  - Personal **Vocabulary Items** are stored in extension-origin `IndexedDB`.
-  - **Translation History** is off by default. Enabling it in Side Panel Translate saves the last 500 source texts, translations, timestamps and Local Only flags in a separate local IndexedDB database. Page URLs are omitted. Turning it off stops recording. Delete one entry or clear all in the same panel. Manual Side Panel entries use current provider permissions on replay. Local Only entries, page entries and older entries without origin information replay locally because the original site rules cannot be checked without a site identifier. Clear the input to start a new manual translation.
-  - The optional **Page Translation Cache** (`pageTranslationCacheEnabled`) is **disabled by default**. When opted in, it stores bounded local translation cache entries in `IndexedDB` and can be cleared at any time in **Settings → Page Translation & Cache**.
+## 3. Third-Party Data Transfers (Direct From Browser)
+When you enable or trigger a remote feature, data is transmitted **directly from your browser over HTTPS** to the corresponding provider—never through any server operated by us:
 
-You can remove your API keys, clear cached translations, delete vocabulary items or meeting sessions, or disable web learning / blacklist any site at any time in the Side Panel, or remove all stored data by uninstalling the extension.
+| Feature | Data Sent | Destination & Trigger |
+| --- | --- | --- |
+| **Live Captions** (Meet, Teams Web, Zoom Web Client, YouTube) | Captured subtitle utterance text (no video/audio, no page URL) | `translate.googleapis.com` / `clients5.google.com` (Google Translate); optionally `generativelanguage.googleapis.com` (Gemini / Gemma) **only** if you add an API key and select AI `hybrid` mode |
+| **Page Translation** (Side Panel & **Translation Card**) | Selected passage or caption sentence (≤ 5,000 chars), plus optional **Page Translation Context** (and meeting context on **Caption Surfaces**). Page URL is excluded. | **Off until opted in.** Depending on your **Page Translation Mode** (`AI First`, `Local First`, `Google First`, `Local Only`), sends text to `generativelanguage.googleapis.com` (using your API key) and/or `translate.googleapis.com` / `clients5.google.com` |
+| **Sentence Explanation & Key Tests** | Requested sentence (on explicit **Explain** click) or test prompt (on **Test** / **Test All**) | `generativelanguage.googleapis.com` (blocked by `Local Only` for study explanations) |
+| **On-Demand CC-CEDICT Definition Translation & Gloss Fallback** | Dictionary gloss or single word text | `translate.googleapis.com` / `clients5.google.com` when you click **Translate definitions to Vietnamese** or enable caption short-gloss fallback |
+| **Microphone Speech-to-Text** *(optional)* | Microphone audio clips | `api.groq.com` (Groq Whisper) **only** if you enter a Groq API key and explicitly click Start Listening |
+| **Google NotebookLM Export** *(optional)* | Selected meeting transcript text | `notebook.google.com` / `notebooklm.google.com` **only** when you click **Send to Google NotebookLM** |
 
-## 4. Third-Party Services Used Strictly at Your Direction
-- **Google Meet and YouTube Live Captions Translation & AI Refinement:** Live caption text from Google Meet or YouTube is sent directly over HTTPS from your browser to `translate.googleapis.com` or `clients5.google.com` (Google Translate) and, if you explicitly provide a Gemini API key and enable AI mode (`hybrid`), to `generativelanguage.googleapis.com` (Google Generative Language API for Gemma / Gemini) solely to translate or summarize your meeting captions.
-- **Key tests and sentence study:** Test and Test All contact Google’s Generative Language API with the selected key or each enabled key, respectively. Offline Sentence Analysis uses the bundled dictionary. Choosing Explain sends the requested text to the same Google API when permitted. Local Only blocks this explanation.
-- **Page Translation:** Automatic online translation is off until you opt in. AI First tries Gemini/Gemma, Google Translate, then Local Translator. Local First tries Local Translator, Gemini/Gemma, then Google Translate. Google First tries Google Translate then Gemini/Gemma. Each online step may send the requested passage over HTTPS to `generativelanguage.googleapis.com` (using your API key) or `translate.googleapis.com` (in the query string). The page URL and surrounding page are excluded. On short passages (up to 300 Unicode characters, configurable in Settings), AI **Page Translation** may also return inline structured study notes (highlighted vocabulary and optional implied meaning) in the same request. If you configure **Page Translation Context** (tone or terminology preferences), it is stored locally and sent alongside your AI translation requests to `generativelanguage.googleapis.com`. Pressing the sentence shortcut (`Option/Alt + Shift` or `Ctrl + Shift`) over a live caption on a **Caption Surface** triggers an on-demand AI **Page Translation** that merges your meeting context with **Page Translation Context** (excluding page URLs) under the same online consent and `Local Only` rules. Before opting in you may also explicitly request a single Gemini translation. Uncheck permission in Settings to revoke. Global and per-site Local Only block online translation. Blacklisted sites disable page learning. Live Captions have separate controls.
-- **On-Demand CC-CEDICT Definition Translation & Caption Word Fallback:** When viewing an English-only CC-CEDICT dictionary entry and you explicitly click **"Translate definitions to Vietnamese"** (or during live caption short-gloss fallback), only the dictionary gloss/word text is sent to `translate.googleapis.com` / `clients5.google.com`.
-- **Optional Microphone Speech-to-Text (Groq Whisper):** Only if you configure a Groq API key and explicitly start microphone listening, microphone audio is sent over HTTPS to `api.groq.com`.
-- **Google NotebookLM Export:** Only when you explicitly click **"Send to Google NotebookLM"**, the extension formats your chosen transcript locally and assists in adding it as a text source into your designated Notebook on `notebook.google.com` / `notebooklm.google.com`.
+## 4. Local Storage, Retention & User Controls
+- **`chrome.storage.local` (trusted extension contexts only):** Stores preferences, **Site Blacklist**, per-site **Reading Mode** defaults, **Local Only** host list, NotebookLM notebook links, recent **Live Sessions**, and optional user-provided API keys (Gemini / Groq).
+  - **Security Limitation:** `chrome.storage.local` is not a hardware-backed secret vault. Keys stay on your device, are accessed only by the background worker (and Settings / Mic UI), and are never injected into webpages.
+- **`IndexedDB`:** Stores personal **Vocabulary Items**, optional **Translation History** (off by default, capped at the latest 500 entries, omits page URLs), and optional **Page Translation Cache** (off by default).
+- **Your Controls:** You can revoke any website permission in the Side Panel (**Settings → Website Access Permissions**), add any host to **Site Blacklist** or **Local Only**, turn off online consent, delete keys/cache/history/vocabulary, or uninstall the extension to erase all local data.
 
 ## 5. Permissions Justification
-- `storage`: Stores your settings, per-site Reading Mode / Site Blacklist preferences, session history, and temporary handoff payloads locally in `chrome.storage.local`.
-- `sidePanel`: Provides the persistent four-tab Side Panel workspace (**Live Captions**, **Dictionary**, **Translate**, **Vocabulary**) and Settings UI.
-- `clipboardWrite`: Copies formatted transcripts or translated text to your clipboard when you click Copy or Send to NotebookLM.
-- `tabs`: Detects the active tab's hostname for the Side Panel's Current Site bar (**Reading Mode** and **Site Blacklist** controls) and interacts with active Google Meet / NotebookLM tabs upon user action.
-- `offscreen`: Hosts Chrome's built-in on-device `Translator` API in a privileged extension document context when the Side Panel is closed.
-- Host permissions (`http://*/*`, `https://*/*`): Required for the non-intrusive web-reading content script (`Hover Lookup`, `Selection Lookup`, and reversible `Reading Mode`) on ordinary HTTP(S) pages. Browser-protected pages (`chrome://`, Chrome Web Store), editable inputs, and any host on your **Site Blacklist** are excluded, and no page content is transmitted off-device during local lookup or reading annotation.
-- Service-specific host permissions (`https://meet.google.com/*`, `https://www.youtube.com/*`, `https://notebook.google.com/*`, `https://notebooklm.google.com/*`, `https://generativelanguage.googleapis.com/*`, `https://translate.googleapis.com/*`, `https://clients5.google.com/*`, `https://api.groq.com/*`): Required strictly for Meet and YouTube caption reading, optional NotebookLM export, and user-authorized translation/STT endpoints.
+- `storage`: Persists settings, per-site **Reading Mode** / **Site Blacklist**, **Live Sessions**, and temporary NotebookLM / dictionary handoff payloads locally.
+- `sidePanel`: Renders the persistent **five-tab Side Panel** workspace (**Live Captions**, **Dictionary**, **Translate**, **Vocabulary**, **Settings**).
+- `clipboardWrite`: Copies formatted transcripts or translations when you click Copy or Send to NotebookLM.
+- `tabs`: Reads the active tab's hostname for the Current Site bar and interacts with active Meet / Teams / Zoom / YouTube / NotebookLM tabs upon user action.
+- `offscreen`: Hosts Chrome's built-in on-device `Translator` API in a privileged extension document when the Side Panel is closed.
+- `scripting`: Registers and injects `content-web.js` **only** on websites where you explicitly grant optional host permission (per-site or all-sites).
+- **Required `host_permissions`:**
+  - `https://meet.google.com/*`, `https://teams.microsoft.com/*`, `https://teams.live.com/*`, `https://*.zoom.us/wc/*`, `https://app.zoom.us/wc/*`, `https://www.youtube.com/*`: Capture native captions and render the bilingual overlay on supported Meeting Platforms and YouTube.
+  - `https://notebook.google.com/*`, `https://notebooklm.google.com/*`: Support optional one-click transcript export to NotebookLM.
+  - `https://generativelanguage.googleapis.com/*`, `https://translate.googleapis.com/*`, `https://clients5.google.com/*`, `https://api.groq.com/*`: Call user-authorized translation, AI, and optional microphone STT endpoints directly.
+- **`optional_host_permissions` (`http://*/*`, `https://*/*`):** Not granted at install time. Requested **only** after you click **+ This site** or **All websites** in the Side Panel so you can use **Hover Lookup**, **Selection Lookup**, and reversible **Reading Mode** on the sites you choose.
+
+## 6. Chrome Web Store Limited Use Compliance & Contact
+The use of information received from Google APIs and browser permissions will adhere to the **Chrome Web Store User Data Policy**, including the **Limited Use** requirements. We do not use or transfer user data for advertising, creditworthiness, or unrelated purposes.
+
+**Support & Privacy Contact:** Open an issue at [github.com/ngocdung211/meeting-live-translation/issues](https://github.com/ngocdung211/meeting-live-translation/issues).

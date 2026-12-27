@@ -2241,6 +2241,37 @@ input.box-height-field {
 #view-note { text-align: center; color: var(--subtext); }
 #tab-settings h4 { margin: 14px 0 8px; color: var(--text); }
 .site-bar-reading { display: block; }
+.site-access-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px dashed var(--primary);
+  background: var(--primary-soft);
+}
+.site-access-banner[hidden] { display: none; }
+.site-access-label {
+  font-size: 11px;
+  color: var(--text);
+  font-weight: 500;
+}
+.site-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.granted-site-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
 .site-bar-reading summary { cursor: pointer; color: var(--primary); }
 .site-bar-reading[open] summary { margin-bottom: 6px; }
 #tab-settings { display: grid; gap: 10px; padding: 10px 12px 22px; grid-template-columns: minmax(0, 1fr); }

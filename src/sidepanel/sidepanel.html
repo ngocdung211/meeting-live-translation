@@ -27,6 +27,13 @@
           <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
         </div>
       </div>
+      <div id="site-access-banner" class="site-access-banner" hidden>
+        <span id="site-access-label" class="site-access-label" data-i18n="siteAccessPrompt">Chưa cấp quyền đọc & dịch trên trang này</span>
+        <div class="site-access-actions">
+          <button id="btn-grant-site-access" type="button" class="btn btn-xs btn-primary" data-i18n="btnGrantThisSite">+ Trang này</button>
+          <button id="btn-grant-all-sites" type="button" class="btn btn-xs" data-i18n="btnGrantAllSites">Tất cả trang web</button>
+        </div>
+      </div>
       <details class="site-bar-reading">
         <summary id="lbl-site-reading-mode" class="site-reading-label">
           <span data-i18n="lblReadingMode">Chế độ đọc</span>
@@ -618,6 +625,22 @@
             <input type="checkbox" id="chk-web-selection-lookup" checked />
           </label>
 
+        </section>
+      </div>
+      <!-- Group 1c0: Optional Host Permissions / Website Access -->
+      <div id="site-access-settings" class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secSiteAccess">QUYỀN TRUY CẬP TRANG WEB</span>
+        </div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <p id="site-access-status" class="helper-text" data-i18n="siteAccessNone">Chưa cấp quyền cho trang web nào. Mở Side Panel trên trang muốn đọc để thêm.</p>
+            <div class="site-access-actions" style="margin-top:8px;">
+              <button id="btn-settings-grant-all-sites" type="button" class="btn btn-xs btn-primary" data-i18n="btnGrantAllSites">Tất cả trang web</button>
+              <button id="btn-settings-revoke-all-sites" type="button" class="btn btn-xs hidden" data-i18n="btnRevokeAllSites">Thu hồi tất cả</button>
+            </div>
+            <div id="granted-sites-list" class="blacklist-list" style="margin-top:8px;"></div>
+          </div>
         </section>
       </div>
       <!-- Group 1c1: Per-Site Reading Mode Defaults Management -->

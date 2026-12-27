@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "default_locale": "vi",
   "name": "__MSG_extName__",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "minimum_chrome_version": "116",
   "description": "__MSG_extDesc__",
   "permissions": [
@@ -10,11 +10,10 @@
     "sidePanel",
     "clipboardWrite",
     "tabs",
-    "offscreen"
+    "offscreen",
+    "scripting"
   ],
   "host_permissions": [
-    "http://*/*",
-    "https://*/*",
     "https://meet.google.com/*",
     "https://teams.microsoft.com/*",
     "https://teams.live.com/*",
@@ -27,6 +26,10 @@
     "https://translate.googleapis.com/*",
     "https://clients5.google.com/*",
     "https://api.groq.com/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -77,11 +80,6 @@
         "https://notebooklm.google.com/*"
       ],
       "js": ["content-notebooklm.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["content-web.js"],
       "run_at": "document_idle"
     }
   ],

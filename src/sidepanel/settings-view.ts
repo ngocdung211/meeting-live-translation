@@ -3,6 +3,7 @@ import {
   countUnicodeCharacters,
   PAGE_TRANSLATION_CONTEXT_MAX_CHARS
 } from '../shared/page-translation';
+import { defaultSitePermissions, formatOriginHost } from '../shared/site-permissions';
 import { listChineseVoices } from '../shared/speech';
 import {
   saveSettings,
@@ -1661,15 +1662,76 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     target?.focus();
   };
 
+  const renderSiteAccessSettings = async (): Promise<void> => {
+    const statusEl = document.getElementById('site-access-status');
+    const grantAllBtn = document.getElementById('btn-settings-grant-all-sites') as HTMLButtonElement | null;
+    const revokeAllBtn = document.getElementById('btn-settings-revoke-all-sites') as HTMLButtonElement | null;
+    const listEl = document.getElementById('granted-sites-list');
+    if (!statusEl || !listEl) return;
+
+    const summary = await defaultSitePermissions.listGrantedSites();
+    if (summary.allSites) {
+      statusEl.textContent = t('siteAccessAllGranted');
+      grantAllBtn?.classList.add('hidden');
+      revokeAllBtn?.classList.remove('hidden');
+    } else if (summary.origins.length > 0) {
+      statusEl.textContent = t('siteAccessCustomCount');
+      grantAllBtn?.classList.remove('hidden');
+      revokeAllBtn?.classList.add('hidden');
+    } else {
+      statusEl.textContent = t('siteAccessNone');
+      grantAllBtn?.classList.remove('hidden');
+      revokeAllBtn?.classList.add('hidden');
+    }
+
+    listEl.innerHTML = '';
+    for (const origin of summary.origins) {
+      const row = document.createElement('div');
+      row.className = 'granted-site-row';
+      const label = document.createElement('span');
+      label.textContent = formatOriginHost(origin);
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-xs';
+      removeBtn.textContent = t('btnRevokeSite');
+      removeBtn.addEventListener('click', async () => {
+        await defaultSitePermissions.revokeSiteAccess(origin);
+        await renderSiteAccessSettings();
+      });
+      row.append(label, removeBtn);
+      listEl.appendChild(row);
+    }
+  };
+
+  const handlePermissionChange = (): void => {
+    if (store.getActiveTab() === 'settings') {
+      void renderSiteAccessSettings();
+    }
+  };
+
   return {
     id: 'settings',
     setup() {
       setupSettingsSearch();
       setupPreferenceActions();
       setupSettingsActions();
+      document.getElementById('btn-settings-grant-all-sites')?.addEventListener('click', async () => {
+        const state = store.getActiveSiteState();
+        await defaultSitePermissions.requestAllSitesAccess(state.tabId ?? undefined);
+        await renderSiteAccessSettings();
+      });
+      document.getElementById('btn-settings-revoke-all-sites')?.addEventListener('click', async () => {
+        await defaultSitePermissions.revokeAllSitesAccess();
+        await renderSiteAccessSettings();
+      });
+      if (typeof chrome !== 'undefined' && chrome.permissions) {
+        chrome.permissions.onAdded?.addListener(handlePermissionChange);
+        chrome.permissions.onRemoved?.addListener(handlePermissionChange);
+      }
     },
     onActivate() {
       refreshTranslationCacheStats().catch(() => {});
+      void renderSiteAccessSettings();
     },
     onSettingsChanged(next) {
       populate(next);
@@ -1686,6 +1748,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       populateSpeechVoiceOptions(current);
       renderSiteReadingModes(current);
       renderSiteBlacklist(current);
+      void renderSiteAccessSettings();
     },
     onMessage(msg) {
       if (msg.type === 'AI_KEY_STATUS') {
@@ -1705,6 +1768,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     dispose() {
       unsubActiveSite();
       unsubSiteModes();
+      if (typeof chrome !== 'undefined' && chrome.permissions) {
+        (chrome.permissions.onAdded as { removeListener?: (cb: () => void) => void } | undefined)?.removeListener?.(handlePermissionChange);
+        (chrome.permissions.onRemoved as { removeListener?: (cb: () => void) => void } | undefined)?.removeListener?.(handlePermissionChange);
+      }
     },
     populate,
     renderLivePreview,

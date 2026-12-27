@@ -1,3 +1,4 @@
+import { defaultSitePermissions } from '../shared/site-permissions';
 import {
   isActiveReadingMode,
   type ReadingMode,
@@ -14,8 +15,9 @@ export interface CurrentSiteBarController {
 }
 
 /**
- * Manages the Side Panel Current Site bar (hostname display, Local Only per-site flag,
- * Reading Mode selector, and Site Blacklist toggle) backed by WorkspaceStore subscriptions.
+ * Manages the Side Panel Current Site bar (hostname display, optional host permission
+ * grant banner, Local Only per-site flag, Reading Mode selector, and Site Blacklist toggle)
+ * backed by WorkspaceStore subscriptions.
  */
 export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarController {
   const render = (): void => {
@@ -23,8 +25,13 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
     const activeSiteState = store.getActiveSiteState();
     const hostEl = document.getElementById('current-site-host');
     const blacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement | null;
+    const accessBanner = document.getElementById('site-access-banner');
+    const accessLabel = document.getElementById('site-access-label');
+    const grantSiteBtn = document.getElementById('btn-grant-site-access') as HTMLButtonElement | null;
+    const grantAllBtn = document.getElementById('btn-grant-all-sites') as HTMLButtonElement | null;
     const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
     const isEn = settings.uiLocale === 'en';
+    const needsAccess = activeSiteState.supported && activeSiteState.hasSiteAccess === false;
 
     const siteOnly = document.querySelector<HTMLInputElement>('#local-only-site');
     const label = document.getElementById('local-only-site-label');
@@ -42,6 +49,19 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
       hostEl.classList.toggle('unsupported', !activeSiteState.supported);
     }
 
+    if (accessBanner) {
+      accessBanner.hidden = !needsAccess;
+    }
+    if (accessLabel && needsAccess) {
+      accessLabel.textContent = store.t('siteAccessPrompt');
+    }
+    if (grantSiteBtn) {
+      grantSiteBtn.textContent = store.t('btnGrantThisSite');
+    }
+    if (grantAllBtn) {
+      grantAllBtn.textContent = store.t('btnGrantAllSites');
+    }
+
     if (blacklistBtn) {
       blacklistBtn.disabled = !activeSiteState.supported;
       blacklistBtn.setAttribute('aria-pressed', String(activeSiteState.blacklisted));
@@ -57,8 +77,9 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
         : 'Tắt tra từ & chế độ đọc trên trang này';
     }
 
-    const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
-    const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
+    const disableModes = !activeSiteState.supported || activeSiteState.blacklisted || needsAccess;
+    const effectiveMode: ReadingMode =
+      !activeSiteState.supported || activeSiteState.blacklisted ? 'off' : activeSiteState.readingMode;
     const modeLabel = document.getElementById('current-reading-mode');
     if (modeLabel) {
       modeLabel.textContent = store.readingModeLabel(effectiveMode);
@@ -81,10 +102,20 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
     try {
       const res = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_SITE_STATE' });
       if (res?.ok) {
+        const supported = Boolean(res.supported);
+        const url = res.url ?? '';
+        const hasSiteAccess =
+          typeof res.hasSiteAccess === 'boolean'
+            ? res.hasSiteAccess
+            : supported
+            ? await defaultSitePermissions.hasSiteAccess(url)
+            : false;
         store.setActiveSiteState({
           hostname: res.hostname ?? null,
-          url: res.url ?? '',
-          supported: Boolean(res.supported),
+          url,
+          supported,
+          tabId: typeof res.tabId === 'number' ? res.tabId : null,
+          hasSiteAccess,
           readingMode: res.readingMode ?? 'off',
           blacklisted: Boolean(res.blacklisted)
         });
@@ -94,12 +125,43 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
     }
   };
 
+  const handlePermissionChange = (): void => {
+    void refresh();
+  };
+
   const setup = (): void => {
+    document.getElementById('btn-grant-site-access')?.addEventListener('click', async () => {
+      const state = store.getActiveSiteState();
+      if (!state.supported || !state.url) return;
+      const granted = await defaultSitePermissions.requestSiteAccess(
+        state.url,
+        state.tabId ?? undefined
+      );
+      if (granted) {
+        store.setActiveSiteState({ ...store.getActiveSiteState(), hasSiteAccess: true });
+        await refresh();
+      }
+    });
+
+    document.getElementById('btn-grant-all-sites')?.addEventListener('click', async () => {
+      const state = store.getActiveSiteState();
+      const granted = await defaultSitePermissions.requestAllSitesAccess(state.tabId ?? undefined);
+      if (granted) {
+        store.setActiveSiteState({ ...store.getActiveSiteState(), hasSiteAccess: true });
+        await refresh();
+      }
+    });
+
     const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
     modeBtns.forEach((btn) => {
       btn.addEventListener('click', async () => {
         const activeSiteState = store.getActiveSiteState();
-        if (!activeSiteState.supported || !activeSiteState.hostname || activeSiteState.blacklisted) {
+        if (
+          !activeSiteState.supported ||
+          !activeSiteState.hostname ||
+          activeSiteState.blacklisted ||
+          activeSiteState.hasSiteAccess === false
+        ) {
           return;
         }
         const activeHost = activeSiteState.hostname;
@@ -160,6 +222,11 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
         });
       }
     });
+
+    if (typeof chrome !== 'undefined' && chrome.permissions) {
+      chrome.permissions.onAdded?.addListener(handlePermissionChange);
+      chrome.permissions.onRemoved?.addListener(handlePermissionChange);
+    }
   };
 
   const onMessage = (msg: RuntimeMessage): void => {
@@ -186,6 +253,10 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
     dispose(): void {
       unsubSettings();
       unsubSite();
+      if (typeof chrome !== 'undefined' && chrome.permissions) {
+        (chrome.permissions.onAdded as { removeListener?: (cb: () => void) => void } | undefined)?.removeListener?.(handlePermissionChange);
+        (chrome.permissions.onRemoved as { removeListener?: (cb: () => void) => void } | undefined)?.removeListener?.(handlePermissionChange);
+      }
     }
   };
 }

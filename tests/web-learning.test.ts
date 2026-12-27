@@ -563,16 +563,17 @@ describe('Background router offline-only lookup contract', () => {
 
   it('wires initWebLearning via GET_WEB_LEARNING_SETTINGS / WEB_LEARNING_SETTINGS_UPDATED without reading chrome.storage.local or exposing API keys', async () => {
     const manifest = JSON.parse(readFileSync(join(process.cwd(), 'public/manifest.json'), 'utf8')) as {
+      permissions: string[];
       host_permissions: string[];
+      optional_host_permissions: string[];
       content_scripts: Array<{ matches: string[]; js: string[] }>;
     };
-    expect(manifest.host_permissions).toContain('http://*/*');
-    expect(manifest.host_permissions).toContain('https://*/*');
-    expect(
-      manifest.content_scripts.some(
-        (cs) => cs.js.includes('content-web.js') && cs.matches.includes('http://*/*') && cs.matches.includes('https://*/*')
-      )
-    ).toBe(true);
+    expect(manifest.permissions).toContain('scripting');
+    expect(manifest.host_permissions).not.toContain('http://*/*');
+    expect(manifest.host_permissions).not.toContain('https://*/*');
+    expect(manifest.optional_host_permissions).toContain('http://*/*');
+    expect(manifest.optional_host_permissions).toContain('https://*/*');
+    expect(manifest.content_scripts.some((cs) => cs.js.includes('content-web.js'))).toBe(false);
 
     const storageGetSpy = vi.fn(async () => ({
       mbt_settings_v1: {

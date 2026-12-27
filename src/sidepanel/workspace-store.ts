@@ -53,7 +53,9 @@ const DEFAULT_ACTIVE_SITE_STATE: ActiveSiteState = {
   url: '',
   supported: false,
   readingMode: 'off',
-  blacklisted: false
+  blacklisted: false,
+  tabId: null,
+  hasSiteAccess: true
 };
 
 export function createWorkspaceStore(initial: WorkspaceStoreInit = {}): WorkspaceStore {

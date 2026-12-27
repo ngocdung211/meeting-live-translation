@@ -73,7 +73,8 @@ export interface LanguageOption {
 }
 
 export const SOURCE_LANGUAGES: LanguageOption[] = [
-  { code: 'zh-TW', labelVi: 'Tiếng Trung (中文)', labelEn: 'Chinese (中文)', promptName: 'Chinese' },
+  { code: 'zh-TW', labelVi: 'Tiếng Trung Phồn thể (繁體)', labelEn: 'Traditional Chinese (繁體)', promptName: 'Traditional Chinese' },
+  { code: 'zh-CN', labelVi: 'Tiếng Trung Giản thể (简体)', labelEn: 'Simplified Chinese (简体)', promptName: 'Simplified Chinese' },
   { code: 'en', labelVi: 'Tiếng Anh (English)', labelEn: 'English', promptName: 'English' },
   { code: 'ja', labelVi: 'Tiếng Nhật (日本語)', labelEn: 'Japanese (日本語)', promptName: 'Japanese' },
   { code: 'ko', labelVi: 'Tiếng Hàn (한국어)', labelEn: 'Korean (한국어)', promptName: 'Korean' },
@@ -96,6 +97,38 @@ export const TARGET_LANGUAGES: LanguageOption[] = [
   { code: 'de', labelVi: 'Tiếng Đức (Deutsch)', labelEn: 'German', promptName: 'German' },
   { code: 'es', labelVi: 'Tiếng Tây Ban Nha (Español)', labelEn: 'Spanish', promptName: 'Spanish' }
 ];
+
+/**
+ * Resolves a Translation Pair update, auto-swapping when the user picks
+ * identical non-`auto` source and target languages.
+ */
+export function resolveTranslationPair(
+  nextSourceLang: string,
+  nextTargetLang: string,
+  prevSourceLang: string,
+  prevTargetLang: string
+): { sourceLang: string; targetLang: string } {
+  if (nextSourceLang === 'auto' || nextSourceLang !== nextTargetLang) {
+    return { sourceLang: nextSourceLang, targetLang: nextTargetLang };
+  }
+  const canUsePrevSourceAsTarget =
+    prevSourceLang !== 'auto' &&
+    prevSourceLang !== nextTargetLang &&
+    TARGET_LANGUAGES.some((l) => l.code === prevSourceLang);
+  if (canUsePrevSourceAsTarget) {
+    return { sourceLang: nextSourceLang, targetLang: prevSourceLang };
+  }
+  const canUsePrevTargetAsSource =
+    prevTargetLang !== nextSourceLang &&
+    SOURCE_LANGUAGES.some((l) => l.code === prevTargetLang);
+  if (canUsePrevTargetAsSource) {
+    return { sourceLang: prevTargetLang, targetLang: nextTargetLang };
+  }
+  return {
+    sourceLang: nextSourceLang,
+    targetLang: nextSourceLang === 'en' ? 'zh-TW' : 'en'
+  };
+}
 
 export function getLanguagePromptName(code: string): string {
   const found =
@@ -245,6 +278,8 @@ export const DEFAULT_OVERLAY_HEIGHT = 306;
 export type WebLearningPublicSettings = Pick<
   ExtensionSettings,
   | 'uiLocale'
+  | 'sourceLang'
+  | 'targetLang'
   | 'webLearningEnabled'
   | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
@@ -271,6 +306,8 @@ export type WebLearningPublicSettings = Pick<
 
 export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   uiLocale: 'vi',
+  sourceLang: 'zh-TW',
+  targetLang: 'vi',
   webLearningEnabled: true,
   sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
@@ -301,6 +338,10 @@ export function pickWebLearningPublicSettings(
   const s = raw ?? {};
   return {
     uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    sourceLang:
+      typeof s.sourceLang === 'string' && s.sourceLang.trim() ? s.sourceLang.trim() : 'zh-TW',
+    targetLang:
+      typeof s.targetLang === 'string' && s.targetLang.trim() ? s.targetLang.trim() : 'vi',
     webLearningEnabled: s.webLearningEnabled !== false,
     sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,

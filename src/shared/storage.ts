@@ -94,10 +94,78 @@ async function kvRemove(key: string): Promise<void> {
   }
 }
 
+export function detectBrowserUiLanguage(): string {
+  if (typeof chrome !== 'undefined' && typeof chrome.i18n?.getUILanguage === 'function') {
+    try {
+      const uiLang = chrome.i18n.getUILanguage();
+      if (uiLang) return uiLang;
+    } catch {
+      // Fall through to navigator.language
+    }
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.language === 'string') {
+    return navigator.language;
+  }
+  return '';
+}
+
+/**
+ * Builds first-run defaults from the browser UI language:
+ * `vi*` starts in Vietnamese with Hán Việt enabled across card/reading/caption/YouTube views;
+ * all other locales start in English with English target and Hán Việt off.
+ */
+export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSettings {
+  const lang = (browserLang ?? detectBrowserUiLanguage()).trim().toLowerCase();
+  const isVietnamese = /^vi(?:[-_]|$)/.test(lang);
+  return {
+    ...DEFAULT_SETTINGS,
+    uiLocale: isVietnamese ? 'vi' : 'en',
+    sourceLang: 'zh-TW',
+    targetLang: isVietnamese ? 'vi' : 'en',
+    cardHanViet: isVietnamese,
+    readingAppearance: normalizeReadingAppearance({
+      ...DEFAULT_SETTINGS.readingAppearance,
+      translateHanViet: isVietnamese,
+      captionHanViet: isVietnamese,
+      filterPinyin: DEFAULT_SETTINGS.hidePinyinThreshold > 0,
+      rankLimit: DEFAULT_SETTINGS.hidePinyinThreshold,
+      highlightRank: DEFAULT_SETTINGS.enableLevelColor
+        ? DEFAULT_SETTINGS.highLevelThreshold
+        : Number.MAX_SAFE_INTEGER,
+      highlightColor: DEFAULT_SETTINGS.highLevelColor
+    }),
+    youtube: {
+      enabled: DEFAULT_SETTINGS.showFloatingBox,
+      pinyin: DEFAULT_SETTINGS.showPinyin,
+      hideNative: DEFAULT_SETTINGS.hideNativeCaptions,
+      hanViet: isVietnamese
+    }
+  };
+}
+
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
     SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
+  const hasPersistedSettings =
+    data[SETTINGS_KEY] != null && typeof data[SETTINGS_KEY] === 'object';
+  const hasUpgradeMarkers = Boolean(
+    data[SHARED_READING_KEY] ||
+      data[GEMMA_FALLBACK_MIGRATION_KEY] ||
+      data[TRANSLATION_MODE_KEY] ||
+      data[OVERLAY_SIZE_MIGRATION_KEY]
+  );
+  if (!hasPersistedSettings && !hasUpgradeMarkers) {
+    const fresh = resolveFreshInstallDefaults();
+    await kvSet({
+      ...(hasChromeStorage() ? { [SHARED_READING_KEY]: true } : {}),
+      [SETTINGS_KEY]: fresh,
+      [GEMMA_FALLBACK_MIGRATION_KEY]: true,
+      [OVERLAY_SIZE_MIGRATION_KEY]: true
+    });
+    return fresh;
+  }
+
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
   const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
   // Keep a stable opaque ID if multiple extension contexts upgrade at once.

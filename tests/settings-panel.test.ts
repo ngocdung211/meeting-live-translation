@@ -606,3 +606,80 @@ it.each(upgradeCases)('upgrades $name once across restarts', async ({stored, ran
   const restarted = await import('../src/shared/storage');
   expect((await restarted.getSettings()).readingAppearance).toMatchObject({ pinyinSize: 83, rankLimit: rank });
 });
+
+it('offers zh-CN alongside zh-TW in source selector and auto-swaps identical non-auto pairs across Settings and Live Captions', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'zh-TW',
+      targetLang: 'en'
+    }
+  });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+  const langPairPill = document.getElementById('lbl-lang-pair')!;
+
+  const sourceCodes = Array.from(srcSel.options).map((opt) => opt.value);
+  expect(sourceCodes).toContain('zh-TW');
+  expect(sourceCodes).toContain('zh-CN');
+
+  // Selecting zh-CN updates Settings and Live Captions status pill.
+  srcSel.value = 'zh-CN';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'zh-CN', targetLang: 'en' });
+  expect(langPairPill.textContent).toContain('Simplified Chinese');
+  expect(langPairPill.textContent).toContain('English');
+
+  // Selecting source equal to target (en === en) auto-swaps to en -> zh-CN.
+  srcSel.value = 'en';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(srcSel.value).toBe('en');
+  expect(tgtSel.value).toBe('zh-CN');
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'en', targetLang: 'zh-CN' });
+  expect(langPairPill.textContent).toBe('English → Simplified Chinese');
+
+  // Selecting target equal to source (en === en) auto-swaps to zh-CN -> en.
+  tgtSel.value = 'en';
+  tgtSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(srcSel.value).toBe('zh-CN');
+  expect(tgtSel.value).toBe('en');
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'zh-CN', targetLang: 'en' });
+  expect(langPairPill.textContent).toBe('Simplified Chinese (简体) → English');
+});
+
+it('starts a non-vi fresh install in English with Hán Việt off across all views while keeping toggles accessible', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness();
+  delete env.store.mbt_settings_v1;
+  delete env.store.mbt_gemma4_clean_v10;
+  delete env.store.mbt_overlay_size_v2;
+  Object.assign(chrome, { i18n: { getUILanguage: () => 'en-US' } });
+
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(document.getElementById('top-tab-dictionary')?.textContent?.trim()).toBe('Dictionary');
+  expect((document.getElementById('sel-target-lang') as HTMLSelectElement).value).toBe('en');
+
+  const hvToggle = document.getElementById('view-hv') as HTMLInputElement;
+  for (const view of ['card', 'panel', 'meet', 'youtube']) {
+    document.querySelector<HTMLButtonElement>(`.reading-tabs button[data-view="${view}"]`)!.click();
+    expect(hvToggle.checked, `${view} Hán Việt should default off`).toBe(false);
+    expect(hvToggle.disabled, `${view} Hán Việt toggle should remain accessible`).toBe(false);
+  }
+
+  // User can still opt back into Hán Việt on card view.
+  document.querySelector<HTMLButtonElement>('.reading-tabs button[data-view="card"]')!.click();
+  hvToggle.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ cardHanViet: true });
+});

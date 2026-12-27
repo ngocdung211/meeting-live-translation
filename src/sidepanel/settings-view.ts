@@ -12,7 +12,6 @@ import {
 } from '../shared/storage';
 import {
   ACTIVE_READING_MODES,
-  ActiveSiteState,
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_SETTINGS,
   ExtensionSettings,
@@ -25,29 +24,26 @@ import {
   normalizeReadingAppearance,
   normalizeSiteHostname,
   PinyinPosition,
-  ReadingMode,
+  type ReadingMode,
   RuntimeMessage,
   SavedNotebookInfo,
   SpeechLang,
   TranslationEngineMode,
   WordLookupMode
 } from '../shared/types';
+import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
-export interface SettingsViewDeps {
-  getSettings: () => ExtensionSettings;
-  setSettings: (next: ExtensionSettings) => void;
-  getActiveSiteState: () => ActiveSiteState;
-  setActiveSiteState: (next: ActiveSiteState) => void;
-  t: (key: string) => string;
-  readingModeLabel: (mode: ReadingMode) => string;
-  renderCurrentSiteBar: () => void;
-  sortNotebooksForPicker: (
-    notebooks: readonly SavedNotebookInfo[],
-    locale: string
-  ) => SavedNotebookInfo[];
+export function sortNotebooksForPicker(
+  notebooks: readonly SavedNotebookInfo[],
+  locale: string
+): SavedNotebookInfo[] {
+  const alphabetical = new Intl.Collator(locale === 'en' ? 'en' : 'vi', {
+    sensitivity: 'base', numeric: true
+  });
+  return [...notebooks].sort((first, second) => alphabetical.compare(first.title, second.title));
 }
 
-export interface SettingsViewController {
+export interface SettingsViewController extends SidePanelTab {
   setup(): void;
   populate(s: ExtensionSettings): void;
   renderLivePreview(): void;
@@ -183,17 +179,15 @@ function syncModelSelectOptions(
  * Encapsulates Side Panel Settings UI wiring, search, live preview,
  * scoped resets, API key management, per-site Reading Mode & Blacklist lists.
  */
-export function createSettingsView(deps: SettingsViewDeps): SettingsViewController {
+export function createSettingsView(store: WorkspaceStore): SettingsViewController {
   const {
     getSettings,
     setSettings,
     getActiveSiteState,
     setActiveSiteState,
     t,
-    readingModeLabel,
-    renderCurrentSiteBar,
-    sortNotebooksForPicker
-  } = deps;
+    readingModeLabel
+  } = store;
 
   let readingView = 'card';
   const keyActivity = new Map<string, Extract<RuntimeMessage, { type: 'AI_KEY_STATUS' }>>();
@@ -394,7 +388,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
             ...activeSiteState,
             readingMode: getReadingModeForHost(next, host)
           });
-          renderCurrentSiteBar();
         }
         renderSiteReadingModes(next);
       });
@@ -417,7 +410,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
             ...activeSiteState,
             readingMode: getReadingModeForHost(next, host)
           });
-          renderCurrentSiteBar();
         }
         renderSiteReadingModes(next);
       });
@@ -471,7 +463,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
             blacklisted: isHostBlacklisted(next, activeSiteState.hostname),
             readingMode: getReadingModeForHost(next, activeSiteState.hostname)
           });
-          renderCurrentSiteBar();
         }
         renderSiteBlacklist(next);
       });
@@ -1368,7 +1359,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
           blacklisted: isHostBlacklisted(next, activeSiteState.hostname),
           readingMode: getReadingModeForHost(next, activeSiteState.hostname)
         });
-        renderCurrentSiteBar();
       }
       renderSiteBlacklist(next);
     };
@@ -1393,7 +1383,6 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
               ...activeSiteState,
               readingMode: getReadingModeForHost(next, activeSiteState.hostname)
             });
-            renderCurrentSiteBar();
           }
           renderSiteReadingModes(next);
         })
@@ -1620,23 +1609,107 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
       : '';
   }
 
+  const unsubActiveSite = store.subscribeActiveSite(() => {
+    if (readingView === 'web') renderView(getSettings());
+  });
+  const unsubSiteModes = store.subscribeSettings((next, prev) => {
+    if (next.siteReadingModes !== prev.siteReadingModes) {
+      renderSiteReadingModes(next);
+    }
+  });
+
+  const handleKeyStatus = (msg: Extract<RuntimeMessage, { type: 'AI_KEY_STATUS' }>): void => {
+    for (const [id, state] of keyActivity) {
+      if (!state.until) keyActivity.delete(id);
+    }
+    keyActivity.set(msg.keyId, msg);
+    updateKeyActivity();
+    if (msg.until) setTimeout(updateKeyActivity, Math.max(0, msg.until - Date.now()));
+  };
+
+  const focusTranslationModeSetting = (): void => {
+    const search = document.querySelector<HTMLInputElement>('#settings-search');
+    if (search) {
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+    }
+    const mode = document.getElementById('sel-page-translation-mode');
+    const details =
+      (document.getElementById('translation-settings') as HTMLDetailsElement | null) ||
+      mode?.closest('details');
+    if (details) {
+      details.open = true;
+      details.scrollIntoView?.({ block: 'start' });
+    }
+    mode?.focus();
+  };
+
+  const focusAiSettings = (): void => {
+    const search = document.querySelector<HTMLInputElement>('#settings-search');
+    if (search) {
+      search.value = '';
+      search.dispatchEvent(new Event('input'));
+    }
+    const details = document.getElementById('ai-settings') as HTMLDetailsElement | null;
+    if (details) {
+      details.open = true;
+      details.scrollIntoView?.({ block: 'start' });
+    }
+    const target =
+      (document.getElementById('inp-api-key') as HTMLElement | null) ||
+      document.querySelector<HTMLElement>('#key-list button');
+    target?.focus();
+  };
+
   return {
+    id: 'settings',
     setup() {
       setupSettingsSearch();
       setupPreferenceActions();
       setupSettingsActions();
     },
+    onActivate() {
+      refreshTranslationCacheStats().catch(() => {});
+    },
+    onSettingsChanged(next) {
+      populate(next);
+      renderLivePreview();
+    },
+    onLocaleChanged() {
+      if (document.querySelector<HTMLDetailsElement>('#known-settings')?.open) {
+        void renderKnownSettings();
+      }
+      if (document.getElementById('translation-cache-status') && store.getActiveTab() === 'settings') {
+        refreshTranslationCacheStats().catch(() => {});
+      }
+      const current = getSettings();
+      populateSpeechVoiceOptions(current);
+      renderSiteReadingModes(current);
+      renderSiteBlacklist(current);
+    },
+    onMessage(msg) {
+      if (msg.type === 'AI_KEY_STATUS') {
+        handleKeyStatus(msg);
+        return false;
+      }
+      if (msg.type === 'SETTINGS_FOCUS_REQUESTED') {
+        if (msg.section === 'page_translation' || msg.section === 'ai') {
+          store.setActiveTab('settings');
+          if (msg.section === 'ai') focusAiSettings();
+          else focusTranslationModeSetting();
+        }
+        return false;
+      }
+      return false;
+    },
+    dispose() {
+      unsubActiveSite();
+      unsubSiteModes();
+    },
     populate,
     renderLivePreview,
     refreshTranslationCacheStats,
-    handleKeyStatus(msg) {
-      for (const [id, state] of keyActivity) {
-        if (!state.until) keyActivity.delete(id);
-      }
-      keyActivity.set(msg.keyId, msg);
-      updateKeyActivity();
-      if (msg.until) setTimeout(updateKeyActivity, Math.max(0, msg.until - Date.now()));
-    },
+    handleKeyStatus,
     renderView,
     renderSiteReadingModes,
     renderSiteBlacklist,
@@ -1646,37 +1719,7 @@ export function createSettingsView(deps: SettingsViewDeps): SettingsViewControll
     setReadingView(view: string) {
       readingView = view;
     },
-    focusTranslationModeSetting() {
-      const search = document.querySelector<HTMLInputElement>('#settings-search');
-      if (search) {
-        search.value = '';
-        search.dispatchEvent(new Event('input'));
-      }
-      const mode = document.getElementById('sel-page-translation-mode');
-      const details =
-        (document.getElementById('translation-settings') as HTMLDetailsElement | null) ||
-        mode?.closest('details');
-      if (details) {
-        details.open = true;
-        details.scrollIntoView?.({ block: 'start' });
-      }
-      mode?.focus();
-    },
-    focusAiSettings() {
-      const search = document.querySelector<HTMLInputElement>('#settings-search');
-      if (search) {
-        search.value = '';
-        search.dispatchEvent(new Event('input'));
-      }
-      const details = document.getElementById('ai-settings') as HTMLDetailsElement | null;
-      if (details) {
-        details.open = true;
-        details.scrollIntoView?.({ block: 'start' });
-      }
-      const target =
-        (document.getElementById('inp-api-key') as HTMLElement | null) ||
-        document.querySelector<HTMLElement>('#key-list button');
-      target?.focus();
-    }
+    focusTranslationModeSetting,
+    focusAiSettings
   };
 }

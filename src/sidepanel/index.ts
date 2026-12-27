@@ -1,1660 +1,40 @@
-import { CaptionLookup } from '../shared/caption-lookup';
-import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import {
-  buildMarkdownExport,
-  buildNotebookLMSource,
-  formatClockTime
-} from '../shared/exporter';
-import { createSettingsView, type SettingsViewController } from './settings-view';
-import {
-  computeChronologicalSessionTitles,
   consumePendingDictionaryDetails,
   consumePendingPageTranslation,
   consumePendingSettingsFocus,
-  formatLocalDateYYYYMMDD,
-  formatLocalTimeHHMM,
   getSettings,
   onSettingsChanged,
   saveSettings,
-  setPendingDictionaryDetails,
   setPendingPageTranslation
 } from '../shared/storage';
 import {
-  ActiveSiteState,
-  DEFAULT_SETTINGS,
-  ExtensionSettings,
+  type ExtensionSettings,
   getReadingModeForHost,
-  isActiveReadingMode,
   isHostBlacklisted,
   type PendingSettingsFocusSection,
-  isValidNotebookLMUrl,
-  MeetingSession,
-  normalizeNotebookLMUrl,
-  ReadingMode,
-  RuntimeMessage,
-  SavedNotebookInfo,
+  type RuntimeMessage,
   SOURCE_LANGUAGES,
   TARGET_LANGUAGES,
-  TranscriptSegment,
-  UiLocale,
-  VocabularyItem
+  type UiLocale
 } from '../shared/types';
-import { matchesVocabularyQuery } from '../shared/vocabulary';
+import { createCurrentSiteBar } from './current-site-bar';
+import { createDictionaryTab } from './dictionary-view';
+import { applyUiLocaleDom } from './i18n';
 import {
-  detectVocabularyImportFormat,
-  parseAndValidateVocabularyImport,
-  type VocabularyImportPreview
-} from '../shared/vocabulary-io';
-import { DictionaryEntry } from '../shared/dictionary-types';
-import {
-  DictionaryDetailsViewData,
-  renderDictionaryDetailsView
-} from './dictionary-view';
-import {
-  renderVocabularyImportPreview,
-  renderVocabularyList,
-  showVocabularyNotice
-} from './vocabulary-view';
-import { MicCaptureState, MicGroqController } from './mic-capture';
+  createLiveCaptionsTab,
+  groupSegmentsForReading,
+  safeCopyText
+} from './live-captions-view';
+import { createSettingsView, sortNotebooksForPicker } from './settings-view';
 import { TranslateTabController } from './translate-view';
-
-let activeLiveSession: MeetingSession | null = null;
-let archivedSessions: MeetingSession[] = [];
-let selectedTranscriptSessionId = 'live';
-let settings: ExtensionSettings;
-const captionTokenRenderer = new CaptionTokenRenderer({ prefix: 'seg' });
-let searchQuery = '';
-let autoScroll = true;
-let meetTabStatus: {
-  hasMeetTab: boolean;
-  inRoom: boolean;
-  captionDetected: boolean;
-  meetingCode: string;
-  platform: 'meet' | 'teams' | 'zoom' | 'youtube';
-} = {
-  hasMeetTab: false,
-  inRoom: false,
-  captionDetected: false,
-  meetingCode: '',
-  platform: 'meet'
-};
-let micCaptureState: MicCaptureState = 'idle';
-let micCaptureError = '';
-let micSeq = 0;
-let micController: MicGroqController | null = null;
-const explanations = new Map<string, string>();
-let activeSiteState: ActiveSiteState = {
-  hostname: null,
-  url: '',
-  supported: false,
-  readingMode: 'off',
-  blacklisted: false
-};
-let dictRequestId = 0;
-let lastDictionaryState: DictionaryDetailsViewData | null = null;
-let translateController: TranslateTabController | null = null;
-let closeActiveCaptionLookup: (() => void) | undefined;
-let settingsView: SettingsViewController | null = null;
-let vocabItems: VocabularyItem[] = [];
-let vocabSearchQuery = '';
-let vocabLoaded = false;
-let vocabDirty = true;
-let vocabNeedsRender = false;
-let pendingVocabImport: {
-  format: 'json' | 'csv';
-  content: string;
-  filename: string;
-  preview: VocabularyImportPreview;
-} | null = null;
-type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary' | 'settings';
-let activeTopTab: TopTabId = 'live';
-
-interface ReadingBlock {
-  groupId: string;
-  speaker: string;
-  timestamp: number;
-  sourceText: string;
-  translatedText: string;
-  segments: TranscriptSegment[];
-}
-
-const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
-  vi: {
-    siteLabel: 'Trang:',
-    siteUnsupported: 'Trang trình duyệt (không hỗ trợ)',
-    btnBlacklistSite: 'Chặn trang',
-    btnUnblacklistSite: 'Bỏ chặn',
-    lblReadingMode: 'Chế độ đọc',
-    readingOff: 'Tắt',
-    readingHanViet: 'Hán Việt',
-    readingBoth: 'Cả hai',
-    readingCharacters: 'Từng chữ',
-    topTabLive: 'Phụ đề',
-    topTabDictionary: 'Từ điển',
-    topTabTranslate: 'Dịch',
-    topTabVocabulary: 'Từ vựng',
-    lblDictSearch: 'Tra từ điển tiếng Trung',
-    dictSearchPlaceholder: 'Tra chữ Hán (vd: 潛力, 銀行)...',
-    btnDictSearch: 'Tra cứu',
-    dictEmptyHint:
-      'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.',
-    translatePanelTitle: 'DỊCH VĂN BẢN NGOẠI TUYẾN',
-    translatePanelDesc:
-      'Dịch tiếng Trung sang tiếng Việt theo chế độ và quyền trong Cài đặt.',
-    vocabPanelTitle: 'SỔ TỪ VỰNG CÁ NHÂN',
-    vocabPanelDesc:
-      'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa tiếng Việt, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
-    lblVocabSearch: 'Tìm từ vựng đã lưu',
-    vocabSearchPlaceholder: 'Tìm từ vựng...',
-    btnVocabExportJson: 'Xuất JSON',
-    btnVocabExportCsv: 'Xuất CSV',
-    btnVocabImport: 'Nhập JSON/CSV',
-    lblVocabCaptureUrl: 'Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)',
-    quickGroup: 'Cài đặt chung',
-    aiGroup: 'Khóa API & mô hình AI',
-    generalGroup: 'Giọng đọc, phím tắt & quyền riêng tư',
-    viewWeb: 'Web',
-    viewPanel: 'Bảng dịch',
-    viewMeet: 'Họp trực tuyến',
-    viewGroup: 'Cài đặt theo chức năng',
-    ytEnabled: 'Bật phụ đề',
-    ytNative: 'Ẩn CC gốc khi đang dịch',
-    ytSize: 'Cỡ chữ',
-    ytBottom: 'Vị trí từ đáy',
-    ytOpacity: 'Độ đậm nền',
-    ytLines: 'Số cụm phụ đề',
-    viewOnly: 'Bật/tắt riêng cho từng mục',
-    viewDisabled: 'Chọn trang web hỗ trợ để tùy chỉnh',
-
-    translationGroup: 'Dịch thuật',
-    appearanceGroup: 'Giao diện thẻ dịch',
-    keyboardGroup: 'Phím tắt',
-    privacyGroup: 'Quyền riêng tư & dữ liệu',
-    settingsSearch: 'Tìm cài đặt',
-    settingsEmpty: 'Không tìm thấy cài đặt',
-    knownSettings: 'Từ đã biết',
-    manageHistory: 'Quản lý lịch sử dịch',
-    unmarkKnown: 'Bỏ đánh dấu',
-    knownEmpty: 'Chưa có từ nào',
-    knownError: 'Không thể cập nhật từ đã biết.',
-    resetCard: 'Khôi phục thẻ mặc định',
-    resetAnnotations: 'Khôi phục chú thích mặc định',
-    tabSettings: 'Cài đặt',
-    tabTranscript: 'Phụ đề',
-    tabExport: 'NotebookLM',
-    statusWaiting: 'Đang chờ phụ đề',
-    statusLive: 'Đang dịch trực tiếp',
-    statusTranslationError: 'Chưa dịch được. Kiểm tra kết nối hoặc thử lại.',
-    statusGoogleFallback: 'Đang dùng bản dịch Google Translate',
-    statusEngineSaveError: 'Không lưu được nguồn dịch. Vui lòng chọn lại.',
-    colPinyin: 'Màu Pinyin',
-    translationUnavailable: 'Chưa dịch được',
-    statusNoMeet: 'Chưa mở Meet / Teams / Zoom',
-    statusMeetCcOff: 'Meet đang tắt phụ đề (CC)',
-    btnToggleMeetCC: 'Bật phụ đề Meet',
-    btnMicStart: '🎤 Nghe Mic',
-    btnMicStop: '⏹ Dừng Mic',
-    statusMicListening: 'Đang nghe Mic (Groq Whisper)...',
-    statusMicTranscribing: 'Đang nhận dạng tiếng nói...',
-    statusMicError: 'Lỗi Mic: ',
-    secMicStt: 'NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)',
-    lblGroqKey: 'Groq API Key',
-    groqKeyHint:
-      'Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.',
-    btnStartDemo: 'Bắt đầu dịch thử',
-    btnTrySample: 'Dùng thử đoạn mẫu',
-    lblSessionHistory: 'Chọn cuộc họp đã lưu',
-    lblSearchCaptions: 'Tìm câu thoại',
-    searchPlaceholder: 'Tìm câu thoại...',
-    btnJumpBottom: '↓ Mới nhất',
-    secPreview: 'XEM TRƯỚC',
-    presetDark: 'Tối',
-    presetLight: 'Sáng',
-    lblSourceLang: 'Dịch từ',
-    lblTargetLang: 'Dịch sang',
-    lblEngine: 'Nguồn dịch',
-    btnShowKey: 'Hiện',
-    btnHideKey: 'Ẩn',
-    btnTestKey: 'Test',
-    secDisplay: 'HIỂN THỊ TRÊN GOOGLE MEET',
-    lblShowBox: 'Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)',
-    lblHideNative: 'Ẩn phụ đề gốc của Meet',
-    lblShowPinyin: 'Hiện Pinyin',
-    lblShowSentenceTrans: 'Hiện bản dịch cả câu',
-    lblShowInlineGloss: 'Hiện nghĩa ngắn dưới từ khó',
-    lblWordLookup: 'Tra nghĩa tiếng Trung',
-    lookupClick: 'Bấm',
-    lookupHover: 'Di chuột',
-    lookupOff: 'Tắt',
-    lblOverlayPos: 'Vị trí khung phụ đề',
-    btnResetPos: 'Đặt lại vị trí',
-    pipTip:
-      'Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.',
-    secAdvanced: 'Cài đặt nâng cao',
-    secAiModels: 'MODEL AI & NGỮ CẢNH',
-    lblLiveModel: 'Model dịch chính',
-    lblFallbackModel: 'Model dự phòng',
-    lblMeetingContext: 'Chủ đề họp / thuật ngữ',
-    contextPlaceholder: 'Chủ đề họp / từ chuyên ngành (tuỳ chọn)',
-    modelQuotaHint:
-      'Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.',
-    secSegmentation: 'NGẮT ĐOẠN & KHOẢNG CÁCH',
-    lblShowSpeaker: 'Hiện tên người nói',
-    lblSentencesPerBlock: 'Số câu mỗi đoạn',
-    lblMinBlockUnits: 'Độ dài câu tối thiểu (chữ)',
-    lblClauseGap: 'Khoảng trống sau dấu chấm, phẩy',
-    secChinese: 'TIẾNG TRUNG & PINYIN',
-    lblPinyinPos: 'Vị trí Pinyin',
-    posAbove: 'Trên chữ',
-    posBelow: 'Dưới chữ',
-    lblWordGap: 'Khoảng cách cụm từ',
-    lblHideFamiliar: 'Ẩn đến cấp',
-    lblHideLookupFamiliar: 'Ẩn nghĩa ngắn từ quen',
-    lblHighlightHigh: 'Đổi màu từ khó',
-    secStyle: 'MÀU SẮC & KÍCH THƯỚC',
-    colDefault: 'Màu chữ gốc',
-    colHigh: 'Màu từ khó',
-    colTrans: 'Màu chữ bản dịch',
-    colBg: 'Màu nền khung',
-    lblOpacity: 'Độ đậm nền',
-    szSrc: 'Nguyên văn',
-    szGloss: 'Nghĩa ngắn',
-    szTrans: 'Bản dịch',
-    szHeight: 'Chiều cao khung',
-    btnRenameSession: 'Đổi tên',
-    btnSave: 'Lưu',
-    btnCancel: 'Huỷ',
-    btnClear: 'Xoá',
-    emptyTranscript:
-      'Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet, Teams Web hoặc Zoom Web, hoặc thử đoạn mẫu bên dưới.',
-    emptySearch: 'Không tìm thấy câu khớp từ khoá.',
-    lblNbSession: 'Phiên họp xuất',
-    lblNbDest: 'Notebook mặc định',
-    nbGuideTitle: 'Hướng dẫn gắn Notebook mặc định (chỉ cần làm 1 lần đầu):',
-    nbGuideStep1:
-      'Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> rồi bấm vào 1 Notebook bạn muốn lưu biên bản họp.',
-    nbGuideStep2:
-      'Copy đường link trên thanh địa chỉ dán vào ô bên dưới (hoặc chọn từ danh sách tự động):',
-    lblSavedNb: 'Notebook đã lưu',
-    nbUrlPlaceholder: 'Dán link https://notebook.google.com/notebook/...',
-    chkExportTrans: 'Kèm bản dịch (bỏ tích nếu chỉ lấy câu gốc)',
-    chkExportPinyin: 'Kèm dòng Pinyin',
-    chkDownloadMd: 'Đồng thời tải file .txt về máy',
-    exportEmptyHint:
-      'Chưa có phụ đề nào trong phiên họp này — hãy bật CC trên Meet hoặc tạo đoạn mẫu để gửi/xuất.',
-    btnSendNb: 'Gửi sang Google NotebookLM',
-    secManualExport: 'XUẤT FILE & TÓM TẮT',
-    btnDownloadTxt: 'Tải file .txt',
-    btnCopyAll: 'Copy toàn bộ',
-    btnGenSummary: 'Tóm tắt cuộc họp bằng AI',
-    btnCopy: 'Copy',
-    btnCopied: 'Đã chép',
-    btnCopyFail: 'Lỗi — Thử lại',
-    btnRetry: 'Thử lại',
-    btnExplain: 'Giải thích',
-    cardReadings: 'Thẻ dịch',
-    translateReadings: 'Dịch ở bảng bên',
-    captionReadings: 'Phụ đề trực tiếp',
-    hidepinyin: 'Ẩn Pinyin cho từ đã biết',
-    hidehanViet: 'Ẩn Hán Việt cho từ đã biết',
-    readingHighlight: 'Tô màu từ khó',
-    readingOpacity: 'Độ đậm (%)',
-    secWebReading: 'ĐỌC & TRA TỪ TRÊN TRANG WEB',
-    cardWidth: 'Chiều rộng thẻ (px)',
-    cardIconSize: 'Biểu tượng chọn (px)',
-    cardChineseSize: 'Chữ Hán',
-    cardVietnameseSize: 'Tiếng Việt',
-    cardSystem: 'Hệ thống', cardLight: 'Sáng', cardDark: 'Tối',
-    cardTheme: 'Giao diện thẻ',
-    lblWebLearningEnabled: 'Bật chế độ học & đọc trên web (Reading Mode)',
-    lblSentenceShortcut: 'Dịch câu khi di chuột',
-    lblSentenceOff: 'Tắt',
-    lblWebHoverLookup: 'Tra từ khi giữ Alt/Option + di chuột',
-    lblWebSelectionLookup: 'Hiện nút tra từ / dịch khi bôi đen văn bản',
-    secSiteBlacklist: 'DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)',
-    secSiteReadingModes: 'CHẾ ĐỘ ĐỌC MẶC ĐỊNH THEO TRANG',
-    btnResetAllReadingModes: 'Đặt lại tất cả',
-    btnResetSiteReadingMode: 'Đặt lại',
-    siteReadingModesEmpty:
-      'Chưa có chế độ đọc mặc định cho trang web nào. Chọn Pinyin hoặc Hán Việt ở thanh trang web phía trên để lưu.',
-    lblBlacklistHost: 'Tên miền cần chặn',
-    blacklistPlaceholder: 'Nhập tên miền hoặc URL (vd: example.com)',
-    btnAddBlacklist: 'Chặn',
-    btnRemoveBlacklist: 'Bỏ chặn',
-    blacklistEmpty: 'Chưa có trang web nào bị chặn.',
-    blacklistInvalid: 'Hãy nhập tên miền hoặc URL HTTP(S) hợp lệ (không hỗ trợ trang nội bộ trình duyệt).',
-    secSpeech: 'PHÁT ÂM TIẾNG TRUNG',
-    lblSpeechLang: 'Giọng chuẩn',
-    speechLangTw: 'Đài Loan (zh-TW)',
-    speechLangCn: 'Đại lục (zh-CN)',
-    lblSpeechVoice: 'Giọng đọc',
-    speechVoiceAuto: 'Tự động theo hệ thống',
-    lblSpeechRate: 'Tốc độ đọc',
-    speechVoiceMissingHint:
-      'Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.',
-    lblPageTranslationCache: 'Lưu bộ nhớ đệm dịch trang (IndexedDB)',
-    lblPageTranslationMode: 'Chế độ dịch trang',
-    pageModeAutoLocal: 'Local First · Local → AI → Google',
-    pageOnlineConsent: 'Cho phép tự động gửi đoạn cần dịch đến Gemini/Gemma và Google Translate theo thứ tự trên, kể cả khi chuyển dịch vụ. Bỏ chọn để thu hồi.',
-    pageOnlineConsentWarning: 'Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.',
-    lblPageTranslationIncludeStudy: 'Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI',
-    lblPageTranslationContext: 'Bối cảnh & Thuật ngữ dịch trang',
-    pageTranslationContextPlaceholder: 'Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền',
-    pageModeLocalOnly: 'Chỉ trên thiết bị (không gửi từ xa)',
-    lblClearTranslationCache: 'Xoá bộ nhớ đệm dịch trang',
-    btnClearTranslationCache: 'Xoá đệm',
-    geminiVaultNotice:
-      'Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.',
-    lblTranslateSource: 'Đoạn văn tiếng Trung cần dịch',
-    translateSourcePlaceholder: 'Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)...',
-    btnTranslateLocal: 'Dịch',
-    btnTranslateRemote: 'Dịch Gemini (Từ xa)',
-    translateDownloadDesc:
-      'Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.',
-    btnTranslateDownload: 'Tải gói ngôn ngữ & Dịch',
-    translateRemoteConsentDesc:
-      'Trình dịch trên thiết bị chưa sẵn sàng. Bạn có muốn gửi đoạn văn này tới Gemini API (sử dụng API Key đã cấu hình) không?',
-    btnTranslateRemoteConfirm: 'Cho phép dịch qua Gemini (Từ xa)',
-    btnOpenSettings: 'Mở Cài đặt',
-    lblTranslateOriginal: 'Văn bản gốc',
-    lblTranslateOutput: 'Bản dịch tiếng Việt',
-    lblTranslateVocab: 'Từ vựng nổi bật',
-    lblTranslateNuance: 'Hàm ý'
-  },
-  en: {
-    siteLabel: 'Site:',
-    siteUnsupported: 'Unsupported browser page',
-    btnBlacklistSite: 'Blacklist',
-    btnUnblacklistSite: 'Unblacklist',
-    lblReadingMode: 'Reading Mode',
-    readingOff: 'Off',
-    readingHanViet: 'Hán Việt',
-    readingBoth: 'Both',
-    readingCharacters: 'By character',
-    topTabLive: 'Captions',
-    topTabDictionary: 'Dictionary',
-    topTabTranslate: 'Translate',
-    topTabVocabulary: 'Vocabulary',
-    lblDictSearch: 'Search Chinese dictionary',
-    dictSearchPlaceholder: 'Lookup word (e.g. 潛力)...',
-    btnDictSearch: 'Lookup',
-    dictEmptyHint:
-      'Enter a Chinese word (Traditional or Simplified) or choose "Open Details" from any Lookup Popup to inspect meanings, Hán Việt, and character breakdowns.',
-    translatePanelTitle: 'LOCAL-FIRST PAGE TRANSLATION',
-    translatePanelDesc:
-      'Translate Chinese into Vietnamese using the mode and permissions in Settings.',
-    vocabPanelTitle: 'PERSONAL VOCABULARY',
-    vocabPanelDesc:
-      'Save Chinese vocabulary with Pinyin, Hán Việt, Vietnamese definitions, captured context, and JSON/CSV import & export.',
-    lblVocabSearch: 'Search saved vocabulary',
-    vocabSearchPlaceholder: 'Search vocabulary...',
-    btnVocabExportJson: 'Export JSON',
-    btnVocabExportCsv: 'Export CSV',
-    btnVocabImport: 'Import JSON/CSV',
-    lblVocabCaptureUrl: 'Save source page URL when saving vocabulary (off by default)',
-    quickGroup: 'General settings',
-    aiGroup: 'API keys & AI models',
-    generalGroup: 'Speech, shortcuts & privacy',
-    viewWeb: 'Web',
-    viewPanel: 'Panel',
-    viewMeet: 'Meetings',
-    viewGroup: 'Settings by view',
-    ytEnabled: 'Enable subtitles',
-    ytNative: 'Hide original CC while active',
-    ytSize: 'Text size',
-    ytBottom: 'Bottom offset',
-    ytOpacity: 'Background opacity',
-    ytLines: 'Caption blocks',
-    viewOnly: 'Visibility for this view only',
-    viewDisabled: 'Choose an available website first',
-
-    translationGroup: 'Translation',
-    appearanceGroup: 'Translation card appearance',
-    keyboardGroup: 'Keyboard Shortcuts',
-    privacyGroup: 'Privacy & Data',
-    settingsSearch: 'Search settings',
-    settingsEmpty: 'No matching settings',
-    knownSettings: 'Known Words',
-    manageHistory: 'Manage translation history',
-    unmarkKnown: 'Unmark',
-    knownEmpty: 'No known words',
-    knownError: 'Could not update known words.',
-    resetCard: 'Restore card defaults',
-    resetAnnotations: 'Restore annotation defaults',
-    tabSettings: 'Settings',
-    tabTranscript: 'Captions',
-    tabExport: 'NotebookLM',
-    statusWaiting: 'Waiting for captions',
-    statusLive: 'Translating live',
-    statusTranslationError: 'Translation unavailable. Check the connection or retry.',
-    statusGoogleFallback: 'Showing Google Translate',
-    statusEngineSaveError: 'Could not save the engine. Please select it again.',
-    colPinyin: 'Pinyin color',
-    translationUnavailable: 'Translation unavailable',
-    statusNoMeet: 'No Meet / Teams / Zoom tab open',
-    statusMeetCcOff: 'Meet captions (CC) are off',
-    btnToggleMeetCC: 'Turn on Meet CC',
-    btnMicStart: '🎤 Listen Mic',
-    btnMicStop: '⏹ Stop Mic',
-    statusMicListening: 'Listening via Mic (Groq Whisper)...',
-    statusMicTranscribing: 'Transcribing speech...',
-    statusMicError: 'Mic error: ',
-    secMicStt: 'SPEECH TO TEXT (COMPUTER MIC - GROQ WHISPER)',
-    lblGroqKey: 'Groq API Key',
-    groqKeyHint:
-      'Free at <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Uses <b>whisper-large-v3-turbo</b> to transcribe from your computer mic (supports Traditional Chinese <code>zh-TW</code>) without Google Meet.',
-    btnStartDemo: 'Start demo',
-    btnTrySample: 'Try sample text',
-    lblSessionHistory: 'Saved meeting sessions',
-    lblSearchCaptions: 'Search captions',
-    searchPlaceholder: 'Search captions...',
-    btnJumpBottom: '↓ Latest',
-    secPreview: 'PREVIEW',
-    presetDark: 'Dark',
-    presetLight: 'Light',
-    lblSourceLang: 'Translate from',
-    lblTargetLang: 'Translate to',
-    lblEngine: 'Engine',
-    btnShowKey: 'Show',
-    btnHideKey: 'Hide',
-    btnTestKey: 'Test',
-    secDisplay: 'GOOGLE MEET DISPLAY',
-    lblShowBox: 'Show subtitle box (Alt+S / Ctrl+Shift+S)',
-    lblHideNative: 'Hide Meet native captions',
-    lblShowPinyin: 'Show Pinyin',
-    lblShowSentenceTrans: 'Show full sentence translation',
-    lblShowInlineGloss: 'Show short meaning under hard words',
-    lblWordLookup: 'Chinese word lookup',
-    lookupClick: 'Click',
-    lookupHover: 'Hover',
-    lookupOff: 'Off',
-    lblOverlayPos: 'Subtitle box position',
-    btnResetPos: 'Reset position',
-    pipTip:
-      'Tip: Press <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (or click <b>⧉ Pop out</b> on the subtitle box) to open an always-on-top window.',
-    secAdvanced: 'Advanced settings',
-    secAiModels: 'AI MODELS & CONTEXT',
-    lblLiveModel: 'Primary model',
-    lblFallbackModel: 'Fallback model',
-    lblMeetingContext: 'Meeting topic / glossary',
-    contextPlaceholder: 'Meeting topic or domain glossary (optional)',
-    modelQuotaHint:
-      'Recommended: <b>Gemma 4 31B</b> as primary (30 RPM, 14.4K RPD) + <b>Gemini 3.1 Flash Lite</b> as fallback. Shows fast Google Translate first, then refines smoothly.',
-    secSegmentation: 'SEGMENTATION & SPACING',
-    lblShowSpeaker: 'Show speaker name',
-    lblSentencesPerBlock: 'Sentences per block',
-    lblMinBlockUnits: 'Min length before break',
-    lblClauseGap: 'Gap after punctuation (. ,)',
-    secChinese: 'CHINESE & PINYIN',
-    lblPinyinPos: 'Pinyin position',
-    posAbove: 'Above',
-    posBelow: 'Below',
-    lblWordGap: 'Word spacing',
-    lblHideFamiliar: 'Hide through level',
-    lblHideLookupFamiliar: 'Hide short meaning for familiar words',
-    lblHighlightHigh: 'Highlight hard words',
-    secStyle: 'COLORS & SIZES',
-    colDefault: 'Source text color',
-    colHigh: 'Hard word color',
-    colTrans: 'Translation color',
-    colBg: 'Background color',
-    lblOpacity: 'Background opacity',
-    szSrc: 'Source',
-    szGloss: 'Short gloss',
-    szTrans: 'Translation',
-    szHeight: 'Box height',
-    btnRenameSession: 'Rename',
-    btnSave: 'Save',
-    btnCancel: 'Cancel',
-    btnClear: 'Clear',
-    emptyTranscript:
-      'No captions yet. Turn on CC in Google Meet, Teams Web, or Zoom Web, or try a sample below.',
-    emptySearch: 'No captions match your search.',
-    lblNbSession: 'Meeting session',
-    lblNbDest: 'Default Notebook',
-    nbGuideTitle: 'Set up your Default Notebook (one-time setup):',
-    nbGuideStep1:
-      'Open <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> and click the Notebook where you want to save meetings.',
-    nbGuideStep2:
-      'Copy the URL from the address bar and paste it below (or pick from the list):',
-    lblSavedNb: 'Saved notebooks',
-    nbUrlPlaceholder: 'Paste https://notebook.google.com/notebook/...',
-    chkExportTrans: 'Include translation (uncheck for original only)',
-    chkExportPinyin: 'Include Pinyin line',
-    chkDownloadMd: 'Also download .txt backup file',
-    exportEmptyHint:
-      'No captions in this session yet — turn on Meet CC or load a sample to export.',
-    btnSendNb: 'Send to Google NotebookLM',
-    secManualExport: 'EXPORT & AI SUMMARY',
-    btnDownloadTxt: 'Download .txt',
-    btnCopyAll: 'Copy all',
-    btnGenSummary: 'Summarize meeting with AI',
-    btnCopy: 'Copy',
-    btnCopied: 'Copied',
-    btnCopyFail: 'Failed — Retry',
-    btnRetry: 'Retry',
-    btnExplain: 'Explain',
-    cardReadings: 'Card',
-    translateReadings: 'Side Panel Translate',
-    captionReadings: 'Live Captions',
-    hidepinyin: 'Hide familiar Pinyin',
-    hidehanViet: 'Hide familiar Hán Việt',
-    readingHighlight: 'Highlight difficult words',
-    readingOpacity: 'Highlight opacity (%)',
-    secWebReading: 'WEB READING & LOOKUP',
-    cardWidth: 'Card width (px)',
-    cardIconSize: 'Selection icon (px)',
-    cardChineseSize: 'Chinese text',
-    cardVietnameseSize: 'Vietnamese text',
-    cardSystem: 'System', cardLight: 'Light', cardDark: 'Dark',
-    cardTheme: 'Card theme',
-    lblWebLearningEnabled: 'Enable web reading & learning (Reading Mode)',
-    lblSentenceShortcut: 'Translate sentence on hover',
-    lblSentenceOff: 'Off',
-    lblWebHoverLookup: 'Hover Lookup (hold Alt/Option + hover)',
-    lblWebSelectionLookup: 'Selection Lookup trigger on text selection',
-    secSiteBlacklist: 'SITE BLACKLIST',
-    secSiteReadingModes: 'PER-SITE READING MODE DEFAULTS',
-    btnResetAllReadingModes: 'Reset all',
-    btnResetSiteReadingMode: 'Reset',
-    siteReadingModesEmpty:
-      'No saved per-site Reading Mode defaults yet. Choose Pinyin or Hán Việt in the Current Site bar above to save one.',
-    lblBlacklistHost: 'Hostname to blacklist',
-    blacklistPlaceholder: 'Enter hostname or URL (e.g. example.com)',
-    btnAddBlacklist: 'Block',
-    btnRemoveBlacklist: 'Remove',
-    blacklistEmpty: 'No blacklisted sites yet.',
-    blacklistInvalid: 'Enter a valid HTTP(S) URL or hostname (browser-protected pages are unsupported).',
-    secSpeech: 'CHINESE SPEECH',
-    lblSpeechLang: 'Preferred accent',
-    speechLangTw: 'Taiwan (zh-TW)',
-    speechLangCn: 'Mainland (zh-CN)',
-    lblSpeechVoice: 'Voice',
-    speechVoiceAuto: 'System automatic',
-    lblSpeechRate: 'Speech rate',
-    speechVoiceMissingHint:
-      'No Chinese TTS voice was detected on this device; the browser will use its default fallback when speaking.',
-    lblPageTranslationCache: 'Enable page translation cache (IndexedDB)',
-    lblPageTranslationMode: 'Page translation mode',
-    pageModeAutoLocal: 'Local First · Local → AI → Google',
-    pageOnlineConsent: 'Allow requested text to go automatically to Gemini/Gemma and Google Translate in the order above, including fallback. Uncheck to revoke.',
-    pageOnlineConsentWarning: 'This mode currently stays on-device until online consent above is enabled.',
-    lblPageTranslationIncludeStudy: 'Include key vocabulary & implied meaning with AI translation',
-    lblPageTranslationContext: 'Page Translation Context & Glossary',
-    pageTranslationContextPlaceholder: 'Casual tone; 儀式感 = thoughtful ritual / romance; CP值 = value for money',
-    pageModeLocalOnly: 'On-device only (never send remotely)',
-    lblClearTranslationCache: 'Clear page translation cache',
-    btnClearTranslationCache: 'Clear cache',
-    geminiVaultNotice:
-      'Security notice: Your API key is stored locally in <code>chrome.storage.local</code> (not a hardware-backed vault) and is only used inside the privileged background worker, never exposed to webpages.',
-    lblTranslateSource: 'Chinese text to translate',
-    translateSourcePlaceholder: 'Enter or paste Chinese text (up to 5,000 Unicode characters)...',
-    btnTranslateLocal: 'Translate',
-    btnTranslateRemote: 'Translate via Gemini (Remote)',
-    translateDownloadDesc:
-      'The on-device Chinese–Vietnamese language pack needs a direct button click to download.',
-    btnTranslateDownload: 'Download Language Pack & Translate',
-    translateRemoteConsentDesc:
-      'Local Translator is not ready yet. Do you want to send this text to Gemini API (using your configured API key)?',
-    btnTranslateRemoteConfirm: 'Allow Gemini Remote Fallback',
-    btnOpenSettings: 'Open Settings',
-    lblTranslateOriginal: 'Original text',
-    lblTranslateOutput: 'Vietnamese translation',
-    lblTranslateVocab: 'Key Vocabulary',
-    lblTranslateNuance: 'Implied Meaning'
-  }
-};
-
-function t(key: string): string {
-  const loc = settings?.uiLocale || 'vi';
-  return UI_STRINGS[loc]?.[key] || UI_STRINGS.vi[key] || key;
-}
-
-const listEl = document.getElementById('transcript-list') as HTMLDivElement;
-const badgeCountEl = document.getElementById('badge-count') as HTMLSpanElement;
-const jumpBtnEl = document.getElementById('btn-jump-bottom') as HTMLButtonElement;
-const summaryBoxEl = document.getElementById('summary-output') as HTMLDivElement;
-const exportStatusEl = document.getElementById('export-status') as HTMLDivElement;
-const exportEmptyHintEl = document.getElementById('export-empty-hint') as HTMLDivElement;
-
-
-export async function safeCopyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return Boolean(ok);
-    } catch {
-      return false;
-    }
-  }
-}
-
-/**
- * Groups consecutive segments from the same speaker into longer, comfortable reading paragraphs
- * inside the Side Panel (while keeping floating Meet overlay concise for fast live scanning).
- */
-export function groupSegmentsForReading(segments: TranscriptSegment[]): ReadingBlock[] {
-  const blocks: ReadingBlock[] = [];
-  const MAX_GAP_MS = 60_000;
-  const MAX_CHARS = 240;
-  const MAX_SEGS_PER_BLOCK = 4;
-
-  for (const seg of segments) {
-    const prev = blocks[blocks.length - 1];
-    const canMerge =
-      prev &&
-      prev.speaker === seg.speaker &&
-      seg.timestamp - prev.segments[prev.segments.length - 1].timestamp <= MAX_GAP_MS &&
-      prev.segments.length < MAX_SEGS_PER_BLOCK &&
-      prev.sourceText.length < MAX_CHARS;
-
-    if (canMerge) {
-      const srcHasCjk = /[\u4e00-\u9fff\u3040-\u30ff]/.test(prev.sourceText);
-      const srcJoiner = srcHasCjk ? '' : ' ';
-      prev.sourceText = `${prev.sourceText}${srcJoiner}${seg.sourceText}`.trim();
-      const nextTrans = seg.translatedText?.trim() || '';
-      if (nextTrans) {
-        prev.translatedText = prev.translatedText
-          ? `${prev.translatedText} ${nextTrans}`
-          : nextTrans;
-      }
-      prev.segments.push(seg);
-    } else {
-      blocks.push({
-        groupId: seg.id,
-        speaker: seg.speaker,
-        timestamp: seg.timestamp,
-        sourceText: seg.sourceText,
-        translatedText: seg.translatedText || '',
-        segments: [seg]
-      });
-    }
-  }
-
-  return blocks;
-}
-
-function getViewedSession(selectorValue = selectedTranscriptSessionId): MeetingSession | null {
-  if (selectorValue === 'live' || !selectorValue) {
-    return activeLiveSession;
-  }
-  if (activeLiveSession?.id === selectorValue) {
-    return activeLiveSession;
-  }
-  return archivedSessions.find((s) => s.id === selectorValue) || activeLiveSession;
-}
-
-async function refreshMeetStatus(): Promise<void> {
-  try {
-    const res = await chrome.runtime.sendMessage({ type: 'GET_MEET_STATUS' });
-    if (res?.ok) {
-      meetTabStatus = {
-        hasMeetTab: Boolean(res.hasMeetTab),
-        inRoom: Boolean(res.inRoom),
-        captionDetected: Boolean(res.captionDetected),
-        meetingCode: res.meetingCode || '',
-        platform:
-          res.platform === 'youtube' || res.platform === 'teams' || res.platform === 'zoom'
-            ? res.platform
-            : 'meet'
-      };
-      updateLiveStatusBar();
-    }
-  } catch {
-    // Ignore when background not ready
-  }
-}
-
-function updateMicControls(): void {
-  const micBtn = document.getElementById('btn-mic-listen') as HTMLButtonElement | null;
-  const emptyMicBtn = document.getElementById('btn-empty-mic-listen') as HTMLButtonElement | null;
-  const levelBar = document.getElementById('mic-level-bar');
-  const active = micCaptureState === 'listening' || micCaptureState === 'transcribing';
-
-  if (micBtn) {
-    micBtn.textContent = active ? t('btnMicStop') : t('btnMicStart');
-    micBtn.classList.toggle('mic-active', active);
-  }
-  if (emptyMicBtn) {
-    emptyMicBtn.textContent = active ? t('btnMicStop') : t('btnMicStart');
-  }
-  levelBar?.classList.toggle('hidden', !active);
-}
-
-function updateLiveStatusBar(): void {
-  const pairEl = document.getElementById('lbl-lang-pair');
-  const statusEl = document.getElementById('lbl-live-status');
-  const startBtn = document.getElementById('btn-start-meet-cc') as HTMLButtonElement | null;
-  if (!settings) return;
-
-  const isEn = settings.uiLocale === 'en';
-  const srcObj = SOURCE_LANGUAGES.find((l) => l.code === settings.sourceLang);
-  const tgtObj = TARGET_LANGUAGES.find((l) => l.code === settings.targetLang);
-  const srcLabel = srcObj ? (isEn ? srcObj.labelEn : srcObj.labelVi) : settings.sourceLang;
-  const tgtLabel = tgtObj ? (isEn ? tgtObj.labelEn : tgtObj.labelVi) : settings.targetLang;
-  if (pairEl) {
-    pairEl.textContent = `${srcLabel} → ${tgtLabel}`;
-  }
-
-  const segments = activeLiveSession?.segments || [];
-  const latest = segments.at(-1);
-  const retryBtn = document.getElementById('btn-retry-translation');
-  retryBtn?.classList.toggle('hidden', !segments.some((seg) => seg.status === 'error'));
-  if (statusEl) {
-    if (micCaptureState === 'error' && micCaptureError) {
-      statusEl.textContent = `${t('statusMicError')}${micCaptureError}`;
-    } else if (micCaptureState === 'transcribing') {
-      statusEl.textContent = t('statusMicTranscribing');
-    } else if (micCaptureState === 'listening') {
-      statusEl.textContent = t('statusMicListening');
-    } else if (latest?.status === 'error') {
-      statusEl.textContent = t('statusTranslationError');
-    } else if (settings.translationMode !== 'google_free' && latest?.status === 'done' &&
-               latest.engine === 'google_fast') {
-      statusEl.textContent = t('statusGoogleFallback');
-    } else if (meetTabStatus.captionDetected || segments.length) {
-      statusEl.textContent = t('statusLive');
-    } else if (meetTabStatus.inRoom) {
-      statusEl.textContent =
-        meetTabStatus.platform === 'youtube'
-          ? isEn
-            ? 'YouTube captions (CC) are off'
-            : 'Chưa bật phụ đề (CC) trên YouTube'
-          : t('statusMeetCcOff');
-    } else if (!meetTabStatus.hasMeetTab) {
-      statusEl.textContent = t('statusNoMeet');
-    } else {
-      statusEl.textContent = t('statusWaiting');
-    }
-  }
-
-  if (startBtn) {
-    if (meetTabStatus.hasMeetTab) {
-      startBtn.textContent =
-        meetTabStatus.platform === 'youtube'
-          ? isEn
-            ? 'Turn on YouTube CC'
-            : 'Bật phụ đề YouTube'
-          : t('btnToggleMeetCC');
-    } else {
-      startBtn.textContent = t('btnStartDemo');
-    }
-  }
-  updateMicControls();
-}
-
-function readingModeLabel(mode: ReadingMode): string {
-  if (mode === 'off') return t('readingOff');
-  const base = mode.startsWith('both') ? t('readingBoth')
-    : mode.startsWith('han_viet') ? t('readingHanViet') : 'Pinyin';
-  return mode.endsWith('_char') ? base + ' · ' + t('readingCharacters') : base;
-}
-
-function renderCurrentSiteBar(): void {
-  const hostEl = document.getElementById('current-site-host');
-  const blacklistBtn = document.getElementById('btn-site-blacklist') as HTMLButtonElement | null;
-  const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
-  const isEn = settings?.uiLocale === 'en';
-
-  const siteOnly = document.querySelector<HTMLInputElement>('#local-only-site');
-  const label = document.getElementById('local-only-site-label');
-  const host = activeSiteState.hostname;
-  if (siteOnly && label) {
-    siteOnly.disabled = !host || !activeSiteState.supported;
-    siteOnly.checked = !!host && !!settings?.localOnlySites?.includes(host);
-    label.textContent = (isEn ? 'Local Only · ' : 'Chỉ trên thiết bị · ') + (host || '—');
-  }
-  if (hostEl) {
-    hostEl.textContent = activeSiteState.supported && activeSiteState.hostname
-      ? activeSiteState.hostname
-      : t('siteUnsupported');
-    hostEl.classList.toggle('unsupported', !activeSiteState.supported);
-  }
-
-  if (blacklistBtn) {
-    blacklistBtn.disabled = !activeSiteState.supported;
-    blacklistBtn.setAttribute('aria-pressed', String(activeSiteState.blacklisted));
-    blacklistBtn.textContent = activeSiteState.blacklisted
-      ? t('btnUnblacklistSite')
-      : t('btnBlacklistSite');
-    blacklistBtn.title = activeSiteState.blacklisted
-      ? (isEn ? 'Remove site from blacklist' : 'Bỏ chặn trang web này')
-      : (isEn ? 'Disable web lookup & Reading Mode on this site' : 'Tắt tra từ & chế độ đọc trên trang này');
-  }
-
-  const disableModes = !activeSiteState.supported || activeSiteState.blacklisted;
-  if (settings && settingsView?.getReadingView() === 'web') settingsView.renderView(settings);
-  const effectiveMode: ReadingMode = disableModes ? 'off' : activeSiteState.readingMode;
-  const modeLabel = document.getElementById('current-reading-mode')!;
-  modeLabel.textContent = readingModeLabel(effectiveMode);
-  modeLabel.classList.toggle('active', effectiveMode !== 'off');
-  for (const btn of modeBtns) {
-    const mode = btn.dataset.readingMode as ReadingMode | undefined;
-    const grouping = btn.id === 'site-character-mode';
-    const isActive = grouping ? effectiveMode.endsWith('_char') : mode === effectiveMode.replace(/_char$/, '');
-    btn.hidden = !grouping && isActive;
-    btn.disabled = disableModes || (grouping && effectiveMode === 'off');
-    btn.classList.toggle('active', isActive);
-    btn.setAttribute('aria-pressed', String(isActive));
-  }
-}
-
-async function refreshActiveSiteState(): Promise<void> {
-  try {
-    const res = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_SITE_STATE' });
-    if (res?.ok) {
-      activeSiteState = {
-        hostname: res.hostname ?? null,
-        url: res.url ?? '',
-        supported: Boolean(res.supported),
-        readingMode: res.readingMode ?? 'off',
-        blacklisted: Boolean(res.blacklisted)
-      };
-      renderCurrentSiteBar();
-    }
-  } catch {
-    // Ignore when background not ready
-  }
-}
-
-function setupCurrentSiteBar(): void {
-  const modeBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.site-mode-btn'));
-  modeBtns.forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (!activeSiteState.supported || !activeSiteState.hostname || activeSiteState.blacklisted) {
-        return;
-      }
-      const activeHost = activeSiteState.hostname;
-      const current = activeSiteState.readingMode;
-      const grouping = btn.id === 'site-character-mode';
-      const base = grouping ? current.replace(/_char$/, '') : btn.dataset.readingMode;
-      const characters = grouping !== current.endsWith('_char');
-      const candidate = characters && base !== 'off' ? base + '_char' : base;
-      const mode = isActiveReadingMode(candidate) ? candidate : 'off';
-      const res = await chrome.runtime
-        .sendMessage({
-          type: 'SET_SITE_READING_MODE',
-          hostname: activeHost,
-          mode
-        })
-        .catch(() => null);
-      if (res?.ok) {
-        const nextMode: ReadingMode = res.readingMode ?? mode;
-        activeSiteState = {
-          ...activeSiteState,
-          readingMode: nextMode,
-          blacklisted: Boolean(res.blacklisted)
-        };
-        if (settings) {
-          const nextModes = { ...(settings.siteReadingModes || {}) };
-          if (nextMode === 'off') {
-            delete nextModes[activeHost];
-          } else {
-            nextModes[activeHost] = nextMode;
-          }
-          settings = { ...settings, siteReadingModes: nextModes };
-          settingsView?.renderSiteReadingModes(settings);
-        }
-        const menu = btn.closest('details')!;
-        if (menu.open) {
-          menu.open = false;
-          menu.querySelector('summary')?.focus();
-        }
-        renderCurrentSiteBar();
-      }
-    });
-  });
-
-  document.getElementById('btn-site-blacklist')?.addEventListener('click', async () => {
-    if (!activeSiteState.supported || !activeSiteState.hostname) return;
-    const nextBlacklisted = !activeSiteState.blacklisted;
-    const res = await chrome.runtime
-      .sendMessage({
-        type: 'SET_SITE_BLACKLIST',
-        hostname: activeSiteState.hostname,
-        blacklisted: nextBlacklisted
-      })
-      .catch(() => null);
-    if (res?.ok) {
-      activeSiteState = {
-        ...activeSiteState,
-        blacklisted: Boolean(res.blacklisted),
-        readingMode: res.readingMode ?? (nextBlacklisted ? 'off' : activeSiteState.readingMode)
-      };
-      renderCurrentSiteBar();
-    }
-  });
-}
-
-function switchTopTab(target: TopTabId, closeCaptionLookup?: () => void): void {
-  activeTopTab = target;
-  if (target === 'settings') settingsView?.refreshTranslationCacheStats().catch(() => {});
-  if (target !== 'live') closeCaptionLookup?.();
-  if (target === 'vocabulary') {
-    if (!vocabLoaded || vocabDirty) {
-      refreshVocabularyList().catch(() => {});
-    } else if (vocabNeedsRender) {
-      vocabNeedsRender = false;
-      renderVocabularyTabState(closeCaptionLookup);
-    }
-  }
-
-  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
-  const topPanels = Array.from(document.querySelectorAll<HTMLElement>('.top-panel'));
-
-  topTabs.forEach((btn) => {
-    const isActive = btn.dataset.topTab === target;
-    btn.classList.toggle('active', isActive);
-    btn.setAttribute('aria-selected', String(isActive));
-    btn.tabIndex = isActive ? 0 : -1;
-  });
-
-  topPanels.forEach((panel) => {
-    const isActive = panel.id === `top-panel-${target}`;
-    panel.classList.toggle('active', isActive);
-    panel.hidden = !isActive;
-  });
-}
-
-function wireTablistKeyboardNav(
-  buttons: HTMLButtonElement[],
-  onActivate: (btn: HTMLButtonElement) => void
-): void {
-  buttons.forEach((btn, idx) => {
-    btn.addEventListener('keydown', (e) => {
-      let nextIdx = -1;
-      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length;
-      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + buttons.length) % buttons.length;
-      else if (e.key === 'Home') nextIdx = 0;
-      else if (e.key === 'End') nextIdx = buttons.length - 1;
-      if (nextIdx >= 0) {
-        e.preventDefault();
-        const nextBtn = buttons[nextIdx];
-        onActivate(nextBtn);
-        nextBtn.focus();
-      }
-    });
-  });
-}
-
-function renderDictionaryState(state: DictionaryDetailsViewData): void {
-  lastDictionaryState = state;
-  const container = document.getElementById('dict-details-container');
-  const noticeEl = document.getElementById('dict-speech-notice');
-  if (!container) return;
-  renderDictionaryDetailsView(container, state, {
-    getSettings: () => settings || DEFAULT_SETTINGS,
-    noticeEl,
-    onSelectQuery: (nextQuery) => {
-      const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
-      if (inp) inp.value = nextQuery;
-      performDictionarySearch(nextQuery).catch(() => {});
-    },
-    onTranslateSenses: async (word, pinyin) => {
-      const res = await chrome.runtime.sendMessage({
-        type: 'TRANSLATE_DICTIONARY_SENSES',
-        word,
-        pinyin
-      });
-      if (!res?.ok || !Array.isArray(res.senses)) {
-        throw new Error(res?.error || 'Dictionary translation unavailable');
-      }
-      return res.senses as string[];
-    }
-  });
-}
-
-async function performDictionarySearch(
-  rawQuery: string,
-  preferredPinyin?: string
-): Promise<void> {
-  const query = (rawQuery || '').trim();
-  const reqId = ++dictRequestId;
-  if (!query) {
-    renderDictionaryState({ query: '', entry: undefined, characters: [] });
-    return;
-  }
-
-  const res = await chrome.runtime
-    .sendMessage({ type: 'LOOKUP_DICTIONARY_DETAILS', query })
-    .catch(() => null);
-  if (reqId !== dictRequestId) return;
-
-  if (res?.ok) {
-    renderDictionaryState({
-      query: res.query ?? query,
-      entry: res.entry,
-      characters: Array.isArray(res.characters) ? res.characters : [],
-      suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
-      preferredPinyin
-    });
-  } else {
-    renderDictionaryState({ query, entry: undefined, characters: [] });
-  }
-}
-
-function openDictionaryDetailsInPanel(
-  details: { word: string; entry?: DictionaryEntry; pinyin?: string },
-  closeCaptionLookup?: () => void
-): void {
-  switchTopTab('dictionary', closeCaptionLookup);
-  const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
-  if (inp) inp.value = details.word;
-
-  if (details.entry && details.entry.characters?.length) {
-    dictRequestId += 1;
-    renderDictionaryState({
-      query: details.word,
-      entry: details.entry,
-      characters: details.entry.characters,
-      suggestions: details.entry.alternatives ?? [],
-      preferredPinyin: details.pinyin
-    });
-    return;
-  }
-
-  if (details.entry) {
-    renderDictionaryState({
-      query: details.word,
-      entry: details.entry,
-      characters: details.entry.characters ?? [],
-      suggestions: details.entry.alternatives ?? [],
-      preferredPinyin: details.pinyin
-    });
-  }
-  performDictionarySearch(details.word, details.pinyin).catch(() => {});
-}
-
-function setupDictionaryTab(): void {
-  const form = document.getElementById('dict-search-form');
-  const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
-  form?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    performDictionarySearch(inp?.value || '').catch(() => {});
-  });
-}
-
-function renderVocabularyTabState(closeCaptionLookup: (() => void) | undefined = closeActiveCaptionLookup): void {
-  const listContainer = document.getElementById('vocab-list');
-  const badgeEl = document.getElementById('vocab-count-badge');
-  const noticeEl = document.getElementById('vocab-status-notice');
-  const previewEl = document.getElementById('vocab-import-preview');
-  const chkUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
-  const en = settings?.uiLocale === 'en';
-
-  if (chkUrl) {
-    chkUrl.checked = Boolean(settings?.vocabCaptureSourceUrl);
-  }
-
-  const filtered = vocabSearchQuery.trim()
-    ? vocabItems.filter((item) => matchesVocabularyQuery(item, vocabSearchQuery))
-    : vocabItems;
-
-  if (badgeEl) {
-    badgeEl.textContent = vocabSearchQuery.trim()
-      ? `${filtered.length}/${vocabItems.length}`
-      : String(vocabItems.length);
-  }
-
-  if (listContainer) {
-    renderVocabularyList(listContainer, filtered, vocabItems.length, vocabSearchQuery, {
-      getSettings: () => settings || DEFAULT_SETTINGS,
-      noticeEl,
-      onRemove: (id) => {
-        removeVocabularyEntry(id).catch(() => {});
-      },
-      onOpenDetails: (item) => {
-        openDictionaryDetailsInPanel(
-          { word: item.word, pinyin: item.pinyin || undefined },
-          closeCaptionLookup
-        );
-      }
-    });
-  }
-
-  if (previewEl) {
-    renderVocabularyImportPreview(
-      previewEl,
-      pendingVocabImport?.preview ?? null,
-      pendingVocabImport?.filename ?? '',
-      en,
-      {
-        onConfirm: () => {
-          confirmVocabularyImport().catch(() => {});
-        },
-        onCancel: () => {
-          pendingVocabImport = null;
-          const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
-          if (fileInp) fileInp.value = '';
-          renderVocabularyTabState(closeCaptionLookup);
-        }
-      }
-    );
-  }
-}
-
-async function refreshVocabularyList(): Promise<void> {
-  const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' }).catch(() => null);
-  if (res?.ok && Array.isArray(res.items)) {
-    vocabItems = res.items as VocabularyItem[];
-    vocabLoaded = true;
-    vocabDirty = false;
-    if (pendingVocabImport) {
-      pendingVocabImport.preview = parseAndValidateVocabularyImport(
-        pendingVocabImport.content,
-        pendingVocabImport.format,
-        vocabItems
-      );
-    }
-    if (activeTopTab === 'vocabulary') {
-      vocabNeedsRender = false;
-      renderVocabularyTabState();
-    } else {
-      vocabNeedsRender = true;
-    }
-  }
-}
-
-async function removeVocabularyEntry(id: string): Promise<void> {
-  const res = await chrome.runtime
-    .sendMessage({ type: 'VOCABULARY_REMOVE', id })
-    .catch(() => null);
-  if (res?.ok && res.removed) {
-    vocabItems = vocabItems.filter((item) => item.id !== id);
-    renderVocabularyTabState();
-  }
-}
-
-async function exportVocabularyFile(format: 'json' | 'csv'): Promise<void> {
-  const noticeEl = document.getElementById('vocab-status-notice');
-  const en = settings?.uiLocale === 'en';
-  const res = await chrome.runtime
-    .sendMessage({ type: 'VOCABULARY_EXPORT', format })
-    .catch(() => null);
-  if (!res?.ok || typeof res.content !== 'string') {
-    showVocabularyNotice(
-      noticeEl,
-      en ? 'Could not export vocabulary right now.' : 'Không thể xuất sổ từ vựng lúc này.',
-      'warn'
-    );
-    return;
-  }
-
-  const filename =
-    typeof res.filename === 'string' && res.filename
-      ? res.filename
-      : `vocabulary.${format}`;
-  if (format === 'csv') {
-    downloadBlobFile(filename, `\uFEFF${res.content}`, 'text/csv;charset=utf-8');
-  } else {
-    downloadBlobFile(filename, res.content, 'application/json;charset=utf-8');
-  }
-
-  const count = Number(res.itemCount ?? vocabItems.length);
-  showVocabularyNotice(
-    noticeEl,
-    en
-      ? `Exported ${count} item(s) to ${filename}.`
-      : `Đã xuất ${count} từ ra tệp ${filename}.`,
-    'info'
-  );
-}
-
-async function confirmVocabularyImport(): Promise<void> {
-  if (!pendingVocabImport) return;
-  const noticeEl = document.getElementById('vocab-status-notice');
-  const en = settings?.uiLocale === 'en';
-  const { format, content } = pendingVocabImport;
-  const res = await chrome.runtime
-    .sendMessage({ type: 'VOCABULARY_IMPORT', format, content })
-    .catch(() => null);
-
-  pendingVocabImport = null;
-  const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
-  if (fileInp) fileInp.value = '';
-
-  if (!res?.ok) {
-    renderVocabularyTabState();
-    showVocabularyNotice(
-      noticeEl,
-      String(res?.error || (en ? 'Import failed.' : 'Nhập dữ liệu thất bại.')),
-      'warn'
-    );
-    return;
-  }
-
-  await refreshVocabularyList();
-  const added = Number(res.addedCount ?? 0);
-  const dupes = Number(res.duplicateCount ?? 0);
-  const errs = Number(res.errorCount ?? 0);
-  showVocabularyNotice(
-    noticeEl,
-    en
-      ? `Imported ${added} item(s), skipped ${dupes} duplicate(s), ${errs} invalid row(s).`
-      : `Đã nhập ${added} từ, bỏ qua ${dupes} từ trùng, ${errs} dòng lỗi.`,
-    errs > 0 ? 'warn' : 'info'
-  );
-}
-
-function setupVocabularyTab(closeCaptionLookup: () => void): void {
-  const searchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
-  const exportJsonBtn = document.getElementById('btn-vocab-export-json');
-  const exportCsvBtn = document.getElementById('btn-vocab-export-csv');
-  const importChooseBtn = document.getElementById('btn-vocab-import-choose');
-  const importFileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
-  const chkCaptureUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
-  const noticeEl = document.getElementById('vocab-status-notice');
-
-  searchInp?.addEventListener('input', () => {
-    vocabSearchQuery = searchInp.value || '';
-    renderVocabularyTabState(closeCaptionLookup);
-  });
-
-  exportJsonBtn?.addEventListener('click', () => {
-    exportVocabularyFile('json').catch(() => {});
-  });
-  exportCsvBtn?.addEventListener('click', () => {
-    exportVocabularyFile('csv').catch(() => {});
-  });
-
-  importChooseBtn?.addEventListener('click', () => {
-    importFileInp?.click();
-  });
-
-  importFileInp?.addEventListener('change', async () => {
-    const file = importFileInp.files?.[0];
-    if (!file) return;
-    const en = settings?.uiLocale === 'en';
-    try {
-      const content = await file.text();
-      const format = detectVocabularyImportFormat(file.name, content);
-      const preview = parseAndValidateVocabularyImport(content, format, vocabItems);
-      pendingVocabImport = {
-        format,
-        content,
-        filename: file.name,
-        preview
-      };
-      showVocabularyNotice(noticeEl, '');
-      renderVocabularyTabState(closeCaptionLookup);
-    } catch {
-      pendingVocabImport = null;
-      showVocabularyNotice(
-        noticeEl,
-        en ? 'Could not read the selected file.' : 'Không thể đọc tệp đã chọn.',
-        'warn'
-      );
-      renderVocabularyTabState(closeCaptionLookup);
-    }
-  });
-
-  chkCaptureUrl?.addEventListener('change', async () => {
-    const next = await saveSettings({ vocabCaptureSourceUrl: chkCaptureUrl.checked });
-    settings = next;
-  });
-}
-
-async function initSidePanel(): Promise<void> {
-  settings = await getSettings();
-  settingsView = createSettingsView({
-    getSettings: () => settings,
-    setSettings: (next) => { settings = next; },
-    getActiveSiteState: () => activeSiteState,
-    setActiveSiteState: (next) => { activeSiteState = next; },
-    t,
-    readingModeLabel,
-    renderCurrentSiteBar,
-    sortNotebooksForPicker
-  });
-  void captionTokenRenderer.refreshReadings(settings.readingAppearance, () => renderTranscript(true));
-  applyUiLocale(settings.uiLocale || 'vi');
-  populateLanguageDropdowns(settings);
-  settingsView.populate(settings);
-  renderCurrentSiteBar();
-  settingsView.renderLivePreview();
-  const captionLookup = new CaptionLookup(listEl, document.body, () => settings);
-  const closeLookup = () => captionLookup.close();
-  closeActiveCaptionLookup = closeLookup;
-  micController = new MicGroqController({
-    getSettings: () => settings,
-    onStateChange: (state, detail) => {
-      micCaptureState = state;
-      micCaptureError = state === 'error' ? (detail || '') : '';
-      updateLiveStatusBar();
-    },
-    onLevel: (level) => {
-      const fill = document.getElementById('mic-level-fill');
-      if (fill) fill.style.width = `${Math.round(level * 100)}%`;
-    },
-    onTranscript: (text) => {
-      const isEn = settings?.uiLocale === 'en';
-      micSeq += 1;
-      chrome.runtime
-        .sendMessage({
-          type: 'CAPTION_SEGMENT_UPSERT',
-          segment: {
-            id: `mic-${Date.now()}-${micSeq}`,
-            meetingCode: 'mic-session',
-            speaker: isEn ? 'Speaker' : 'Giảng viên',
-            sourceText: text,
-            isFinal: true,
-            timestamp: Date.now()
-          }
-        })
-        .catch(() => {});
-    },
-    onPermissionNeeded: () => {
-      chrome.tabs
-        .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
-        .catch(() => {});
-    }
-  });
-  window.addEventListener('pagehide', () => micController?.stop());
-  setupCurrentSiteBar();
-  setupTopTabs(closeLookup);
-  setupTabs(closeLookup);
-  setupDictionaryTab();
-  translateController = new TranslateTabController({
-    getSettings: () => settings || DEFAULT_SETTINGS,
-    copyText: safeCopyText,
-    onActivateTranslateTab: () => switchTopTab('translate', closeLookup),
-    onOpenSettings: () => {
-      switchTopTab('settings', closeLookup);
-      settingsView?.focusTranslationModeSetting();
-    }
-  });
-  setupVocabularyTab(closeLookup);
-  setupTranscriptActions();
-  setupExportActions();
-  settingsView.setup();
-
-  const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
-  if (pendingDetails?.word) {
-    openDictionaryDetailsInPanel(pendingDetails, closeLookup);
-  }
-
-  const pendingTranslation = await consumePendingPageTranslation().catch(() => null);
-  if (pendingTranslation?.text) {
-    await translateController.loadPendingTranslation(pendingTranslation);
-  }
-
-  const focusSettingsSection = (section: PendingSettingsFocusSection) => {
-    switchTopTab('settings', closeLookup);
-    if (section === 'ai') settingsView?.focusAiSettings();
-    else settingsView?.focusTranslationModeSetting();
-  };
-
-  const pendingSettingsFocus = await consumePendingSettingsFocus().catch(() => null);
-  if (pendingSettingsFocus) {
-    focusSettingsSection(pendingSettingsFocus);
-  }
-
-  refreshActiveSiteState().catch(() => {});
-  chrome.tabs?.onActivated?.addListener(() => {
-    refreshActiveSiteState().catch(() => {});
-  });
-  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
-    if (tab?.active && (changeInfo.url || changeInfo.status === 'complete')) {
-      refreshActiveSiteState().catch(() => {});
-    }
-  });
-
-  const res = await chrome.runtime.sendMessage({ type: 'GET_SESSION_STATE' });
-  if (res?.ok) {
-    activeLiveSession = res.session || null;
-    archivedSessions = Array.isArray(res.archive) ? res.archive : [];
-    populateSessionSelectors();
-    renderAll();
-  }
-
-  refreshMeetStatus().catch(() => {});
-  setInterval(() => refreshMeetStatus().catch(() => {}), 5000);
-
-  onSettingsChanged((next) => {
-    const localeChanged = next.uiLocale !== settings.uiLocale;
-    captionLookup.close();
-    settings = next;
-    if (activeSiteState.supported && activeSiteState.hostname) {
-      activeSiteState = {
-        ...activeSiteState,
-        readingMode: getReadingModeForHost(next, activeSiteState.hostname),
-        blacklisted: isHostBlacklisted(next, activeSiteState.hostname)
-      };
-    }
-    if (localeChanged) {
-      applyUiLocale(next.uiLocale || 'vi');
-      populateLanguageDropdowns(next);
-      populateSessionSelectors();
-      if (lastDictionaryState) renderDictionaryState(lastDictionaryState);
-      translateController?.applyLocale(next.uiLocale || 'vi');
-    }
-    const chkVocabUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
-    if (chkVocabUrl) {
-      chkVocabUrl.checked = Boolean(next.vocabCaptureSourceUrl);
-    }
-    if (activeTopTab === 'vocabulary') {
-      vocabNeedsRender = false;
-      renderVocabularyTabState(closeLookup);
-    } else if (localeChanged && vocabLoaded) {
-      vocabNeedsRender = true;
-    }
-    renderCurrentSiteBar();
-    settingsView?.populate(next);
-    translateController?.syncSettingsState();
-    updateLiveStatusBar();
-    settingsView?.renderLivePreview();
-    // Refresh known readings and render the transcript once per settings change
-    // instead of firing an immediate render plus a redundant async redraw.
-    const needsKnownLookup = Boolean(
-      next.readingAppearance?.filterPinyin ||
-      next.readingAppearance?.filterHanViet ||
-      next.readingAppearance?.highlightOpacity
-    );
-    if (needsKnownLookup) {
-      void captionTokenRenderer.refreshReadings(next.readingAppearance, () => {}).finally(() => {
-        renderTranscript(true);
-      });
-    } else {
-      void captionTokenRenderer.refreshReadings(next.readingAppearance, () => {});
-      renderTranscript(true);
-    }
-  });
-
-  chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
-    if (msg.type === 'AI_KEY_STATUS') {
-      settingsView?.handleKeyStatus(msg);
-      return;
-    }
-    if (msg.type === 'SIDEPANEL_LOCAL_TRANSLATE' && translateController) {
-      translateController
-        .handleBackgroundLocalTranslate(
-          msg.requestId,
-          msg.text,
-          msg.sourceLanguage,
-          msg.targetLanguage
-        )
-        .then(sendResponse)
-        .catch(() => sendResponse(undefined));
-      return true;
-    }
-    if (
-      (msg.type === 'SIDEPANEL_CANCEL_PAGE_TRANSLATION' || msg.type === 'CANCEL_PAGE_TRANSLATION') &&
-      translateController
-    ) {
-      translateController.cancelBackgroundLocalTranslate(msg.requestId);
-      return false;
-    }
-    if (msg.type === 'SIDEPANEL_CHECK_TRANSLATOR' && translateController) {
-      translateController
-        .handleBackgroundLocalCheck(msg.sourceLanguage, msg.targetLanguage)
-        .then(sendResponse)
-        .catch(() => sendResponse(undefined));
-      return true;
-    }
-    if (msg.type === 'PAGE_TRANSLATION_REQUESTED') {
-      setPendingPageTranslation(null).catch(() => {});
-      translateController?.loadPendingTranslation(msg.payload).catch(() => {});
-      return false;
-    }
-    if (msg.type === 'SETTINGS_FOCUS_REQUESTED') {
-      if (msg.section === 'page_translation' || msg.section === 'ai') {
-        focusSettingsSection(msg.section);
-      }
-      return false;
-    }
-    if (msg.type === 'SEGMENT_TRANSLATED') {
-      if (!activeLiveSession) {
-        activeLiveSession = {
-          id: `${msg.segment.meetingCode}-${Date.now()}`,
-          meetingCode: msg.segment.meetingCode,
-          title: `Meeting ${msg.segment.meetingCode}`,
-          startedAt: Date.now(),
-          updatedAt: Date.now(),
-          segments: [msg.segment]
-        };
-      } else {
-        const idx = activeLiveSession.segments.findIndex((s) => s.id === msg.segment.id);
-        if (idx >= 0) {
-          activeLiveSession.segments[idx] = msg.segment;
-        } else {
-          activeLiveSession.segments.push(msg.segment);
-        }
-      }
-      populateSessionSelectors();
-      if (selectedTranscriptSessionId === 'live') {
-        renderTranscript(false);
-      }
-      updateHeaderMeta();
-      updateLiveStatusBar();
-      updateExportButtonsState();
-    } else if (msg.type === 'SESSION_UPDATED') {
-      activeLiveSession = msg.session;
-      chrome.runtime
-        .sendMessage({ type: 'GET_SESSION_ARCHIVE' })
-        .then((r) => {
-          if (Array.isArray(r?.archive)) archivedSessions = r.archive;
-          populateSessionSelectors();
-          renderAll();
-        })
-        .catch(() => renderAll());
-    } else if (msg.type === 'SITE_STATE_UPDATED') {
-      if (activeSiteState.hostname === msg.hostname) {
-        activeSiteState = {
-          ...activeSiteState,
-          readingMode: msg.readingMode,
-          blacklisted: msg.blacklisted
-        };
-        renderCurrentSiteBar();
-      }
-    } else if (msg.type === 'DICTIONARY_DETAILS_REQUESTED') {
-      setPendingDictionaryDetails(null).catch(() => {});
-      openDictionaryDetailsInPanel(msg.details, closeLookup);
-    } else if (msg.type === 'DICTIONARY_DETAILS_OPENED') {
-      setPendingDictionaryDetails(null).catch(() => {});
-      openDictionaryDetailsInPanel(msg, closeLookup);
-    } else if (msg.type === 'VOCABULARY_UPDATED') {
-      if (activeTopTab === 'vocabulary') {
-        refreshVocabularyList().catch(() => {});
-      } else {
-        vocabDirty = true;
-      }
-    }
-  });
-}
-
-function applyUiLocale(locale: UiLocale): void {
-  document.documentElement.lang = locale;
-  const dict = UI_STRINGS[locale] || UI_STRINGS.vi;
-  const langBtn = document.getElementById('btn-ui-lang');
-  if (langBtn) langBtn.textContent = locale.toUpperCase();
-
-  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
-    const key = el.dataset.i18n;
-    if (key && dict[key]) {
-      if (key === 'pipTip' || key === 'modelQuotaHint' || key === 'nbGuideStep1' || key === 'groqKeyHint' || key === 'geminiVaultNotice') {
-        el.innerHTML = dict[key];
-      } else {
-        el.textContent = dict[key];
-      }
-    }
-  });
-
-  const settingsSearch = document.querySelector<HTMLInputElement>('#settings-search')!;
-  settingsSearch.placeholder = dict.settingsSearch;
-  settingsSearch.setAttribute('aria-label', dict.settingsSearch);
-  if (document.querySelector<HTMLDetailsElement>('#known-settings')?.open) {
-    void settingsView?.renderKnownSettings();
-  }
-  settingsSearch.dispatchEvent(new Event('input'));
-
-  const searchInp = document.getElementById('search-input') as HTMLInputElement | null;
-  if (searchInp) searchInp.placeholder = dict.searchPlaceholder;
-
-  const dictSearchInp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
-  if (dictSearchInp && dict.dictSearchPlaceholder) {
-    dictSearchInp.placeholder = dict.dictSearchPlaceholder;
-  }
-
-  const translateSrcInp = document.getElementById('inp-translate-source') as HTMLTextAreaElement | null;
-  if (translateSrcInp && dict.translateSourcePlaceholder) {
-    translateSrcInp.placeholder = dict.translateSourcePlaceholder;
-  }
-
-  const vocabSearchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
-  if (vocabSearchInp && dict.vocabSearchPlaceholder) {
-    vocabSearchInp.placeholder = dict.vocabSearchPlaceholder;
-  }
-
-  const ctxInp = document.getElementById('inp-meeting-context') as HTMLInputElement | null;
-  if (ctxInp) ctxInp.placeholder = dict.contextPlaceholder;
-
-  const pageCtxInp = document.getElementById('inp-page-translation-context') as HTMLTextAreaElement | null;
-  if (pageCtxInp && dict.pageTranslationContextPlaceholder) {
-    pageCtxInp.placeholder = dict.pageTranslationContextPlaceholder;
-  }
-
-  const nbUrlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement | null;
-  if (nbUrlInp) nbUrlInp.placeholder = dict.nbUrlPlaceholder;
-
-  const blacklistInp = document.getElementById('inp-blacklist-host') as HTMLInputElement | null;
-  if (blacklistInp && dict.blacklistPlaceholder) {
-    blacklistInp.placeholder = dict.blacklistPlaceholder;
-  }
-
-  const sentSel = document.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
-  if (sentSel) {
-    const isEn = locale === 'en';
-    const labels = isEn
-      ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
-      : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
-    Array.from(sentSel.options).forEach((opt, i) => {
-      if (labels[i]) opt.textContent = labels[i];
-    });
-  }
-
-  const cacheStatusEl = document.getElementById('translation-cache-status');
-  if (cacheStatusEl && document.getElementById('top-panel-settings')?.classList.contains('active')) {
-    settingsView?.refreshTranslationCacheStats().catch(() => {});
-  }
-  updateLiveStatusBar();
-  renderCurrentSiteBar();
-  if (settings) {
-    settingsView?.populateSpeechVoiceOptions(settings);
-    settingsView?.renderSiteReadingModes(settings);
-    settingsView?.renderSiteBlacklist(settings);
-  }
-}
+import { createVocabularyTab } from './vocabulary-view';
+import {
+  createWorkspaceStore,
+  type SidePanelTab,
+  type TopTabId
+} from './workspace-store';
+
+export { groupSegmentsForReading, safeCopyText, sortNotebooksForPicker };
 
 function populateLanguageDropdowns(s: ExtensionSettings): void {
   const isEn = s.uiLocale === 'en';
@@ -1680,860 +60,276 @@ function populateLanguageDropdowns(s: ExtensionSettings): void {
   tgtSel.value = s.targetLang || 'vi';
 }
 
-function resolveSessionTitleMap(): Map<string, string> {
-  return computeChronologicalSessionTitles(activeLiveSession, archivedSessions);
-}
-
-function getSessionDisplayTitle(s: MeetingSession, titleMap?: Map<string, string>): string {
-  const map = titleMap || resolveSessionTitleMap();
-  const key = s.id || `${s.meetingCode}-${s.startedAt}`;
-  return (
-    map.get(key) ||
-    s.title?.trim() ||
-    `${formatLocalDateYYYYMMDD(s.startedAt)} ${formatLocalTimeHHMM(s.startedAt)} #1`
-  );
-}
-
-function populateSessionSelectors(): void {
-  const histSel = document.getElementById('sel-session-history') as HTMLSelectElement;
-  const expSel = document.getElementById('sel-export-session') as HTMLSelectElement;
-  const prevHistVal = histSel.value || 'live';
-  const prevExpVal = expSel.value || 'live';
-  const isEn = settings?.uiLocale === 'en';
-  const titleMap = resolveSessionTitleMap();
-
-  const buildOpts = (sel: HTMLSelectElement, keepVal: string) => {
-    sel.innerHTML = '';
-    const liveCount = activeLiveSession?.segments.length || 0;
-    const now = Date.now();
-    const liveTitle = activeLiveSession
-      ? getSessionDisplayTitle(activeLiveSession, titleMap)
-      : `${formatLocalDateYYYYMMDD(now)} ${formatLocalTimeHHMM(now)} #1`;
-    const liveOpt = document.createElement('option');
-    liveOpt.value = 'live';
-    liveOpt.textContent = isEn
-      ? `${liveTitle} (${liveCount} lines)`
-      : `${liveTitle} (${liveCount} câu)`;
-    sel.appendChild(liveOpt);
-
-    for (const s of archivedSessions) {
-      if (activeLiveSession && s.id === activeLiveSession.id) continue;
-      const opt = document.createElement('option');
-      opt.value = s.id || s.meetingCode;
-      const title = getSessionDisplayTitle(s, titleMap);
-      opt.textContent = isEn
-        ? `${title} (${s.segments.length} lines)`
-        : `${title} (${s.segments.length} câu)`;
-      sel.appendChild(opt);
-    }
-
-    if (Array.from(sel.options).some((o) => o.value === keepVal)) {
-      sel.value = keepVal;
-    }
-  };
-
-  buildOpts(histSel, prevHistVal);
-  buildOpts(expSel, prevExpVal);
-  updateExportButtonsState();
-}
-
-function setupTopTabs(closeCaptionLookup: () => void): void {
-  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
-  topTabs.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = (btn.dataset.topTab as TopTabId) || 'live';
-      switchTopTab(target, closeCaptionLookup);
+function wireTablistKeyboardNav(
+  buttons: HTMLButtonElement[],
+  onActivate: (btn: HTMLButtonElement) => void
+): void {
+  buttons.forEach((btn, idx) => {
+    btn.addEventListener('keydown', (e) => {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % buttons.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + buttons.length) % buttons.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = buttons.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        const nextBtn = buttons[nextIdx];
+        onActivate(nextBtn);
+        nextBtn.focus();
+      }
     });
   });
-  wireTablistKeyboardNav(topTabs, (nextBtn) => {
-    const target = (nextBtn.dataset.topTab as TopTabId) || 'live';
-    switchTopTab(target, closeCaptionLookup);
+}
+
+function createTranslateTabAdapter(controller: TranslateTabController): SidePanelTab {
+  return {
+    id: 'translate',
+    onSettingsChanged(): void {
+      controller.syncSettingsState();
+    },
+    onLocaleChanged(locale: UiLocale): void {
+      controller.applyLocale(locale);
+    },
+    onMessage(msg: RuntimeMessage, sendResponse: (response?: unknown) => void): boolean | void {
+      if (msg.type === 'SIDEPANEL_LOCAL_TRANSLATE') {
+        controller
+          .handleBackgroundLocalTranslate(
+            msg.requestId,
+            msg.text,
+            msg.sourceLanguage,
+            msg.targetLanguage
+          )
+          .then(sendResponse)
+          .catch(() => sendResponse(undefined));
+        return true;
+      }
+      if (
+        msg.type === 'SIDEPANEL_CANCEL_PAGE_TRANSLATION' ||
+        msg.type === 'CANCEL_PAGE_TRANSLATION'
+      ) {
+        controller.cancelBackgroundLocalTranslate(msg.requestId);
+        return false;
+      }
+      if (msg.type === 'SIDEPANEL_CHECK_TRANSLATOR') {
+        controller
+          .handleBackgroundLocalCheck(msg.sourceLanguage, msg.targetLanguage)
+          .then(sendResponse)
+          .catch(() => sendResponse(undefined));
+        return true;
+      }
+      if (msg.type === 'PAGE_TRANSLATION_REQUESTED') {
+        setPendingPageTranslation(null).catch(() => {});
+        controller.loadPendingTranslation(msg.payload).catch(() => {});
+        return false;
+      }
+      return undefined;
+    }
+  };
+}
+
+function renderActiveTopTabDom(target: TopTabId): void {
+  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
+  const topPanels = Array.from(document.querySelectorAll<HTMLElement>('.top-panel'));
+
+  topTabs.forEach((btn) => {
+    const isActive = btn.dataset.topTab === target;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', String(isActive));
+    btn.tabIndex = isActive ? 0 : -1;
+  });
+
+  topPanels.forEach((panel) => {
+    const isActive = panel.id === `top-panel-${target}`;
+    panel.classList.toggle('active', isActive);
+    panel.hidden = !isActive;
   });
 }
 
-function setupTabs(closeCaptionLookup: () => void): void {
+function setupSubTabs(onCloseLookup: () => void, onOpenExport: () => void): void {
   const tabBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('.tab'));
   const panels = Array.from(document.querySelectorAll<HTMLElement>('.tab-panel'));
 
   const activateSubTab = (btn: HTMLButtonElement) => {
     const target = btn.dataset.tab;
-    if (target !== 'transcript') closeCaptionLookup();
+    if (target !== 'transcript') onCloseLookup();
     tabBtns.forEach((b) => {
       const isActive = b === btn;
       b.classList.toggle('active', isActive);
       b.setAttribute('aria-selected', String(isActive));
     });
     panels.forEach((p) => p.classList.toggle('active', p.id === `tab-${target}`));
-    if (target === 'export') {
-      updateExportButtonsState();
-    }
+    if (target === 'export') onOpenExport();
   };
 
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => activateSubTab(btn));
   });
   wireTablistKeyboardNav(tabBtns, activateSubTab);
-
-  document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
-    const nextLocale: UiLocale = settings.uiLocale === 'en' ? 'vi' : 'en';
-    await saveSettings({ uiLocale: nextLocale });
-  });
 }
 
-async function triggerToggleMeetOrDemo(): Promise<void> {
-  if (meetTabStatus.hasMeetTab) {
-    const res = await chrome.runtime.sendMessage({ type: 'TOGGLE_MEET_CC' }).catch(() => null);
-    if (!res?.ok) {
-      await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
-    } else {
-      setTimeout(() => refreshMeetStatus().catch(() => {}), 800);
-    }
-  } else {
-    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
-  }
-}
+/**
+ * Bootstraps the Side Panel workspace shell, connecting WorkspaceStore, Current Site bar,
+ * and all five tab controllers behind the uniform SidePanelTab interface.
+ */
+export async function bootstrapSidePanel(): Promise<void> {
+  const initialSettings = await getSettings();
+  const store = createWorkspaceStore({ settings: initialSettings, activeTab: 'live' });
 
-function setupTranscriptActions(): void {
-  const histSel = document.getElementById('sel-session-history') as HTMLSelectElement;
-  const renameRow = document.getElementById('session-rename-row') as HTMLDivElement | null;
-  const renameInp = document.getElementById('inp-rename-session') as HTMLInputElement | null;
-
-  const closeRenameRow = () => {
-    renameRow?.classList.add('hidden');
-  };
-
-  const commitRename = async () => {
-    const newTitle = (renameInp?.value || '').trim();
-    const viewed = getViewedSession();
-    if (!newTitle || !viewed) {
-      closeRenameRow();
-      return;
-    }
-    const targetId = selectedTranscriptSessionId === 'live' ? viewed.id || 'live' : viewed.id || selectedTranscriptSessionId;
-    const res = await chrome.runtime
-      .sendMessage({ type: 'RENAME_SESSION', sessionId: targetId, title: newTitle })
-      .catch(() => null);
-    if (res?.ok) {
-      if (res.session) activeLiveSession = res.session;
-      if (Array.isArray(res.archive)) archivedSessions = res.archive;
-      populateSessionSelectors();
-    }
-    closeRenameRow();
-  };
-
-  document.getElementById('btn-rename-session')?.addEventListener('click', () => {
-    const viewed = getViewedSession();
-    if (!viewed || !renameRow || !renameInp) return;
-    renameInp.value = getSessionDisplayTitle(viewed);
-    renameRow.classList.remove('hidden');
-    renameInp.focus();
-    renameInp.select();
-  });
-
-  document.getElementById('btn-rename-save')?.addEventListener('click', () => {
-    commitRename().catch(() => {});
-  });
-  document.getElementById('btn-rename-cancel')?.addEventListener('click', closeRenameRow);
-  renameInp?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      commitRename().catch(() => {});
-    } else if (e.key === 'Escape') {
-      closeRenameRow();
-    }
-  });
-
-  histSel.addEventListener('change', () => {
-    closeRenameRow();
-    selectedTranscriptSessionId = histSel.value;
-    renderTranscript(true);
-    updateExportButtonsState();
-  });
-
-  const searchInp = document.getElementById('search-input') as HTMLInputElement;
-  searchInp.addEventListener('input', () => {
-    searchQuery = searchInp.value.trim().toLowerCase();
-    renderTranscript(true);
-  });
-
-  const retryButton = document.getElementById('btn-retry-translation') as HTMLButtonElement;
-  retryButton.addEventListener('click', async () => {
-    retryButton.disabled = true;
-    try {
-      await chrome.runtime.sendMessage({ type: 'RETRY_TRANSLATION' });
-    } catch (error) {
-      console.warn('Retry translation failed:', error);
-    } finally {
-      retryButton.disabled = false;
-    }
-  });
-
-  document.getElementById('btn-start-meet-cc')?.addEventListener('click', () => {
-    triggerToggleMeetOrDemo().catch(() => {});
-  });
-
-  const toggleMicListening = async () => {
-    if (micController?.isRunning()) {
-      micController.stop();
-      return;
-    }
-    const groqKey = (settings?.groqApiKey || '').trim();
-    if (!groqKey) {
-      const settingsTab = document.querySelector<HTMLButtonElement>('#top-tab-settings');
-      settingsTab?.click();
+  const currentSiteBar = createCurrentSiteBar(store);
+  const settingsView = createSettingsView(store);
+  const liveTab = createLiveCaptionsTab(store, {
+    onNeedGroqKey: () => {
+      store.setActiveTab('settings');
       const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
       const groqRes = document.getElementById('groq-key-test-result');
       if (groqRes) {
         groqRes.textContent =
-          settings?.uiLocale === 'en'
+          store.getLocale() === 'en'
             ? 'Enter a free Groq API Key from console.groq.com/keys to use Mic'
             : 'Nhập Groq API Key miễn phí tại console.groq.com/keys để dùng Mic';
       }
       groqInp?.focus();
-      return;
     }
-    await micController?.start();
+  });
+  const dictionaryTab = createDictionaryTab(store, {
+    onActivateTab: () => store.setActiveTab('dictionary')
+  });
+  const translateController = new TranslateTabController({
+    getSettings: () => store.getSettings(),
+    copyText: safeCopyText,
+    onActivateTranslateTab: () => store.setActiveTab('translate'),
+    onOpenSettings: () => {
+      store.setActiveTab('settings');
+      settingsView.focusTranslationModeSetting();
+    }
+  });
+  const translateTab = createTranslateTabAdapter(translateController);
+  const vocabularyTab = createVocabularyTab(store, {
+    onOpenDetails: (details) => dictionaryTab.openDetails(details)
+  });
+
+  const tabs: SidePanelTab[] = [
+    liveTab,
+    dictionaryTab,
+    translateTab,
+    vocabularyTab,
+    settingsView
+  ];
+  const tabsById = new Map<TopTabId, SidePanelTab>(tabs.map((tab) => [tab.id, tab]));
+
+  store.subscribeActiveTab((next, prev) => {
+    tabsById.get(prev)?.onDeactivate?.();
+    renderActiveTopTabDom(next);
+    tabsById.get(next)?.onActivate?.();
+  });
+
+  const focusSettingsSection = (section: PendingSettingsFocusSection) => {
+    store.setActiveTab('settings');
+    if (section === 'ai') settingsView.focusAiSettings();
+    else settingsView.focusTranslationModeSetting();
   };
 
-  document.getElementById('btn-mic-listen')?.addEventListener('click', () => {
-    toggleMicListening().catch(() => {});
+  // Initial render and DOM wiring
+  void liveTab.refreshReadings();
+  applyUiLocaleDom(initialSettings.uiLocale || 'vi');
+  populateLanguageDropdowns(initialSettings);
+  settingsView.populate(initialSettings);
+  currentSiteBar.render();
+  settingsView.renderLivePreview();
+
+  currentSiteBar.setup();
+  const topTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.top-tab'));
+  topTabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.setActiveTab((btn.dataset.topTab as TopTabId) || 'live');
+    });
+  });
+  wireTablistKeyboardNav(topTabs, (nextBtn) => {
+    store.setActiveTab((nextBtn.dataset.topTab as TopTabId) || 'live');
+  });
+  setupSubTabs(
+    () => liveTab.closeLookup(),
+    () => liveTab.updateExportButtonsState()
+  );
+  document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
+    const nextLocale: UiLocale = store.getLocale() === 'en' ? 'vi' : 'en';
+    await saveSettings({ uiLocale: nextLocale });
   });
 
-  document.getElementById('btn-empty-mic-listen')?.addEventListener('click', () => {
-    toggleMicListening().catch(() => {});
+  dictionaryTab.setup();
+  vocabularyTab.setup();
+  liveTab.setup();
+  settingsView.setup();
+
+  // Consume any pending handoffs from content scripts / popups
+  const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
+  if (pendingDetails?.word) {
+    dictionaryTab.openDetails(pendingDetails);
+  }
+  const pendingTranslation = await consumePendingPageTranslation().catch(() => null);
+  if (pendingTranslation?.text) {
+    await translateController.loadPendingTranslation(pendingTranslation);
+  }
+  const pendingSettingsFocus = await consumePendingSettingsFocus().catch(() => null);
+  if (pendingSettingsFocus) {
+    focusSettingsSection(pendingSettingsFocus);
+  }
+
+  // Hydrate active site state, session history, and meet status
+  currentSiteBar.refresh().catch(() => {});
+  chrome.tabs?.onActivated?.addListener(() => {
+    currentSiteBar.refresh().catch(() => {});
+  });
+  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
+    if (tab?.active && (changeInfo.url || changeInfo.status === 'complete')) {
+      currentSiteBar.refresh().catch(() => {});
+    }
   });
 
-  document.getElementById('btn-empty-toggle-cc')?.addEventListener('click', () => {
-    triggerToggleMeetOrDemo().catch(() => {});
-  });
+  await liveTab.loadSessionState();
+  liveTab.refreshMeetStatus().catch(() => {});
 
-  document.getElementById('btn-try-sample')?.addEventListener('click', async () => {
-    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
-  });
+  // Global settings & runtime message fan-out
+  onSettingsChanged((next) => {
+    const prev = store.getSettings();
+    const localeChanged = next.uiLocale !== prev.uiLocale;
+    store.setSettings(next);
 
-  document.getElementById('btn-clear')?.addEventListener('click', async () => {
-    const viewed = getViewedSession();
-    if (!viewed) return;
-
-    const isEn = settings?.uiLocale === 'en';
-    if (selectedTranscriptSessionId !== 'live' && viewed.id) {
-      if (!confirm(isEn ? 'Delete this archived session?' : 'Xoá phiên họp đã lưu này khỏi lịch sử?'))
-        return;
-      const res = await chrome.runtime.sendMessage({
-        type: 'DELETE_ARCHIVED_SESSION',
-        sessionId: viewed.id
+    const currentSite = store.getActiveSiteState();
+    if (currentSite.supported && currentSite.hostname) {
+      store.setActiveSiteState({
+        ...currentSite,
+        readingMode: getReadingModeForHost(next, currentSite.hostname),
+        blacklisted: isHostBlacklisted(next, currentSite.hostname)
       });
-      if (Array.isArray(res?.archive)) archivedSessions = res.archive;
-      selectedTranscriptSessionId = 'live';
-      populateSessionSelectors();
-      renderAll();
-      return;
     }
 
-    if (viewed.segments.length === 0) return;
-    if (!confirm(isEn ? 'Clear captions in current session?' : 'Xoá phụ đề của phiên hiện tại?'))
-      return;
-    explanations.clear();
-    const res = await chrome.runtime.sendMessage({ type: 'CLEAR_SESSION' });
-    if (res?.ok) {
-      activeLiveSession = res.session;
-      populateSessionSelectors();
-      renderAll();
-    }
-  });
-
-  listEl.addEventListener('scroll', () => {
-    const distanceToBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight;
-    autoScroll = distanceToBottom < 65;
-    jumpBtnEl.classList.toggle('hidden', autoScroll);
-  });
-
-  jumpBtnEl.addEventListener('click', () => {
-    autoScroll = true;
-    listEl.scrollTop = listEl.scrollHeight;
-    jumpBtnEl.classList.add('hidden');
-  });
-}
-
-function updateExportButtonsState(): void {
-  const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
-  const targetSession = getViewedSession(expSessionSel?.value || 'live');
-  const hasSegments = Boolean(targetSession && targetSession.segments.length > 0);
-
-  const sendBtn = document.getElementById('btn-send-notebooklm') as HTMLButtonElement | null;
-  const dlBtn = document.getElementById('btn-download-md') as HTMLButtonElement | null;
-  const copyBtn = document.getElementById('btn-copy-all') as HTMLButtonElement | null;
-  const sumBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement | null;
-  const clearBtn = document.getElementById('btn-clear') as HTMLButtonElement | null;
-
-  if (sendBtn) sendBtn.disabled = !hasSegments;
-  if (dlBtn) dlBtn.disabled = !hasSegments;
-  if (copyBtn) copyBtn.disabled = !hasSegments;
-  if (sumBtn) sumBtn.disabled = !hasSegments;
-
-  const viewedTranscript = getViewedSession(selectedTranscriptSessionId);
-  if (clearBtn) {
-    clearBtn.disabled = !viewedTranscript || viewedTranscript.segments.length === 0;
-  }
-
-  exportEmptyHintEl?.classList.toggle('hidden', hasSegments);
-}
-
-function showExportStatusWithActions(
-  msg: string,
-  isWarn: boolean,
-  actions?: { label: string; onClick: () => void }[]
-): void {
-  exportStatusEl.innerHTML = '';
-  exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
-  const textDiv = document.createElement('div');
-  textDiv.textContent = msg;
-  exportStatusEl.appendChild(textDiv);
-
-  if (actions && actions.length > 0) {
-    const actRow = document.createElement('div');
-    actRow.className = 'status-actions';
-    for (const act of actions) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'sample-link-btn';
-      btn.textContent = act.label;
-      btn.addEventListener('click', act.onClick);
-      actRow.appendChild(btn);
-    }
-    exportStatusEl.appendChild(actRow);
-  }
-}
-
-function setupExportActions(): void {
-  const sendNblmBtn = document.getElementById('btn-send-notebooklm') as HTMLButtonElement;
-  const alsoDlChk = document.getElementById('chk-also-download-md') as HTMLInputElement;
-  const expTransChk = document.getElementById('chk-export-translation') as HTMLInputElement;
-  const expPinyinChk = document.getElementById('chk-export-pinyin') as HTMLInputElement;
-  const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement;
-  const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
-  const urlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement;
-
-  const getExportOpts = () => ({
-    includePinyin: expPinyinChk.checked,
-    includeTranslation: expTransChk.checked
-  });
-
-  expSessionSel.addEventListener('change', () => updateExportButtonsState());
-
-  document.getElementById('btn-export-try-sample')?.addEventListener('click', async () => {
-    await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
-  });
-
-  expTransChk.addEventListener('change', () => {
-    saveSettings({ exportIncludeTranslation: expTransChk.checked }).catch(() => {});
-  });
-  expPinyinChk.addEventListener('change', () => {
-    saveSettings({ exportIncludePinyin: expPinyinChk.checked }).catch(() => {});
-  });
-
-  const defaultNbGuideEl = document.getElementById('default-nb-guide') as HTMLDivElement;
-
-  const updateDefaultNbGuideVisibility = () => {
-    const hasLink = isValidNotebookLMUrl(urlInp.value);
-    defaultNbGuideEl?.classList.toggle('hidden', hasLink);
-  };
-
-  savedSel.addEventListener('change', async () => {
-    if (savedSel.value) {
-      urlInp.value = savedSel.value;
-      updateDefaultNbGuideVisibility();
-      await saveSettings({ defaultNotebookUrl: savedSel.value });
-    }
-  });
-
-  urlInp.addEventListener('input', updateDefaultNbGuideVisibility);
-  urlInp.addEventListener('change', async () => {
-    updateDefaultNbGuideVisibility();
-    await saveSettings({ defaultNotebookUrl: urlInp.value.trim() });
-  });
-
-  const withResolvedTitle = (session: MeetingSession): MeetingSession => ({
-    ...session,
-    title: getSessionDisplayTitle(session)
-  });
-
-  const downloadSessionTxt = (targetSession: MeetingSession) => {
-    const resolved = withResolvedTitle(targetSession);
-    const txt = buildMarkdownExport(resolved, [], getExportOpts());
-    const datePart = new Date(resolved.startedAt).toISOString().slice(0, 10);
-    downloadTextFile(`meet-${resolved.meetingCode}-${datePart}.txt`, txt);
-    showExportStatus(
-      settings?.uiLocale === 'en' ? 'Downloaded .txt file.' : 'Đã tải xuống file văn bản (.txt).'
-    );
-  };
-
-  const executeNotebookLMSend = async (useSampleIfEmpty = false) => {
-    const isEn = settings?.uiLocale === 'en';
-    const rawTargetSession = getViewedSession(expSessionSel.value);
-    const targetSession = rawTargetSession ? withResolvedTitle(rawTargetSession) : null;
-    const typedUrl = normalizeNotebookLMUrl(urlInp.value);
-    const hasValidTypedUrl = isValidNotebookLMUrl(typedUrl);
-
-    if (!hasValidTypedUrl) {
-      updateDefaultNbGuideVisibility();
-      urlInp.focus();
-      showExportStatus(
-        isEn
-          ? 'Please set your Default Notebook URL first using the 2 steps above.'
-          : 'Bạn chưa gắn link Notebook mặc định! Hãy làm theo 2 bước hướng dẫn màu xanh ở trên để dán link Notebook.',
-        true
-      );
-      return;
-    }
-
-    if ((!targetSession || targetSession.segments.length === 0) && !useSampleIfEmpty) {
-      updateExportButtonsState();
-      return;
-    }
-
-    sendNblmBtn.disabled = true;
-    const exportOptions = getExportOpts();
-    let copiedToClipboard = false;
-    let lastContent = '';
-    try {
-      if (targetSession && targetSession.segments.length > 0) {
-        const localPreview = buildNotebookLMSource(targetSession, [], exportOptions);
-        lastContent = localPreview.content;
-        copiedToClipboard = await safeCopyText(localPreview.content);
-      }
-
-      await saveSettings({
-        notebookTargetMode: 'saved_notebook',
-        defaultNotebookUrl: typedUrl
-      });
-
-      const res = await chrome.runtime.sendMessage({
-        type: 'PREPARE_NOTEBOOKLM',
-        sessionId: targetSession?.id,
-        meetingCode: targetSession?.meetingCode,
-        sessionSnapshot:
-          targetSession && targetSession.segments.length > 0 ? targetSession : undefined,
-        exportOptions,
-        targetMode: 'saved_notebook',
-        targetNotebookUrl: typedUrl,
-        useSampleIfEmpty
-      });
-      if (!res?.ok) throw new Error(res?.error || 'Failed to prepare NotebookLM payload');
-
-      lastContent = res.content || lastContent;
-      if (!copiedToClipboard && res.content) {
-        copiedToClipboard = await safeCopyText(res.content);
-      }
-      if (alsoDlChk.checked && res.mdContent) {
-        downloadTextFile(res.fileName || 'meet-transcript.txt', res.mdContent);
-      }
-
-      if (copiedToClipboard) {
-        showExportStatus(
-          isEn
-            ? 'Copied to clipboard & opened NotebookLM for auto-upload (press Cmd+V / Ctrl+V if auto-upload fails).'
-            : 'Đã sao chép vào bộ nhớ & mở trang Notebook mới để tự động tải lên (nếu tải tự động lỗi, nhấn Cmd+V / Ctrl+V để dán).'
-        );
-      } else {
-        showExportStatusWithActions(
-          isEn
-            ? 'Opened NotebookLM, but automatic clipboard copy failed. Retry copy or download .txt instead.'
-            : 'Đã mở NotebookLM, nhưng không thể tự sao chép vào bộ nhớ (Clipboard). Bạn có thể thử lại hoặc tải file .txt.',
-          true,
-          [
-            {
-              label: t('btnRetry'),
-              onClick: async () => {
-                const ok = await safeCopyText(lastContent);
-                if (ok) {
-                  showExportStatus(
-                    isEn ? 'Copied to clipboard!' : 'Đã sao chép thành công vào bộ nhớ!'
-                  );
-                }
-              }
-            },
-            ...(targetSession
-              ? [{ label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }]
-              : [])
-          ]
-        );
-      }
-    } catch (err) {
-      if (targetSession && targetSession.segments.length > 0 && !copiedToClipboard) {
-        const fallbackDoc = buildNotebookLMSource(targetSession, [], exportOptions);
-        lastContent = fallbackDoc.content;
-        copiedToClipboard = await safeCopyText(fallbackDoc.content);
-      }
-      const errMsg = err instanceof Error ? err.message : String(err);
-      if (copiedToClipboard) {
-        showExportStatus(
-          isEn
-            ? `Copied transcript to clipboard. Please open NotebookLM and paste (${errMsg}).`
-            : `Đã sao chép toàn bộ nội dung vào bộ nhớ (Clipboard). Vui lòng mở Notebook và nhấn Cmd+V / Ctrl+V để dán! (${errMsg})`,
-          true
-        );
-      } else {
-        showExportStatusWithActions(
-          isEn
-            ? `Failed to send and could not copy to clipboard (${errMsg}). Please retry or download .txt.`
-            : `Gửi thất bại và không thể sao chép vào bộ nhớ (${errMsg}). Hãy bấm Thử lại hoặc Tải file .txt.`,
-          true,
-          [
-            {
-              label: t('btnRetry'),
-              onClick: () => executeNotebookLMSend(useSampleIfEmpty).catch(() => {})
-            },
-            ...(targetSession
-              ? [{ label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }]
-              : [])
-          ]
-        );
-      }
-    } finally {
-      updateExportButtonsState();
-    }
-  };
-
-  sendNblmBtn.addEventListener('click', () => {
-    executeNotebookLMSend(false).catch(() => {});
-  });
-
-  document.getElementById('btn-download-md')?.addEventListener('click', () => {
-    const targetSession = getViewedSession(expSessionSel.value);
-    if (!targetSession || targetSession.segments.length === 0) return;
-    downloadSessionTxt(targetSession);
-  });
-
-  const performCopyAll = async () => {
-    const isEn = settings?.uiLocale === 'en';
-    const targetSession = getViewedSession(expSessionSel.value);
-    if (!targetSession || targetSession.segments.length === 0) return;
-    const text = buildMarkdownExport(targetSession, [], getExportOpts());
-    const ok = await safeCopyText(text);
-    if (ok) {
-      showExportStatus(
-        isEn
-          ? 'Copied full transcript to clipboard.'
-          : 'Đã sao chép toàn bộ phụ đề vào Clipboard.'
-      );
-    } else {
-      showExportStatusWithActions(
-        isEn
-          ? 'Could not copy to clipboard. Please retry or download .txt.'
-          : 'Không thể sao chép vào Clipboard. Hãy bấm Thử lại hoặc Tải file .txt.',
-        true,
-        [
-          { label: t('btnRetry'), onClick: () => performCopyAll().catch(() => {}) },
-          { label: t('btnDownloadTxt'), onClick: () => downloadSessionTxt(targetSession) }
-        ]
-      );
-    }
-  };
-
-  document.getElementById('btn-copy-all')?.addEventListener('click', () => {
-    performCopyAll().catch(() => {});
-  });
-
-  const summaryBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement;
-  summaryBtn.addEventListener('click', async () => {
-    const isEn = settings?.uiLocale === 'en';
-    const targetSession = getViewedSession(expSessionSel.value);
-    if (!targetSession || targetSession.segments.length === 0) return;
-    summaryBtn.disabled = true;
-    const origLabel = summaryBtn.textContent;
-    summaryBtn.textContent = isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
-    summaryBoxEl.classList.remove('hidden');
-    summaryBoxEl.textContent = isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
-
-    try {
-      const res = await chrome.runtime.sendMessage({
-        type: 'GENERATE_SUMMARY',
-        sessionId: targetSession.id,
-        meetingCode: targetSession.meetingCode
-      });
-      if (!res?.ok) throw new Error(res?.error || 'Could not generate summary');
-      summaryBoxEl.textContent = res.summary;
-    } catch (err) {
-      summaryBoxEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
-    } finally {
-      summaryBtn.textContent = origLabel;
-      updateExportButtonsState();
-    }
-  });
-}
-
-export function sortNotebooksForPicker(
-  notebooks: readonly SavedNotebookInfo[],
-  locale: string
-): SavedNotebookInfo[] {
-  const alphabetical = new Intl.Collator(locale === 'en' ? 'en' : 'vi', {
-    sensitivity: 'base', numeric: true
-  });
-  return [...notebooks].sort((first, second) => alphabetical.compare(first.title, second.title));
-}
-
-function renderAll(): void {
-  updateHeaderMeta();
-  updateLiveStatusBar();
-  updateExportButtonsState();
-  renderTranscript(true);
-  const viewed = getViewedSession();
-  if (viewed?.aiSummary) {
-    summaryBoxEl.classList.remove('hidden');
-    summaryBoxEl.textContent = viewed.aiSummary;
-  } else {
-    summaryBoxEl.classList.add('hidden');
-  }
-}
-
-function updateHeaderMeta(): void {
-  const count = activeLiveSession?.segments.length || 0;
-  badgeCountEl.textContent = String(count);
-}
-
-/**
- * Incrementally reconciles reading blocks in `#transcript-list` keyed by `data-group-id`
- * so live updates NEVER wipe existing DOM cards or steal keyboard focus from Copy/Explain buttons!
- */
-function renderTranscript(forceRebuild = false): void {
-  const viewed = getViewedSession();
-  const segments = viewed?.segments || [];
-  const blocks = groupSegmentsForReading(segments);
-  const filtered = searchQuery
-    ? blocks.filter(
-        (b) =>
-          b.sourceText.toLowerCase().includes(searchQuery) ||
-          b.translatedText.toLowerCase().includes(searchQuery) ||
-          b.speaker.toLowerCase().includes(searchQuery)
-      )
-    : blocks;
-
-  const emptyStateEl = document.getElementById('transcript-empty-state') as HTMLDivElement | null;
-  const emptyTextEl = document.getElementById('transcript-empty-text') as HTMLParagraphElement | null;
-
-  if (filtered.length === 0) {
-    // Remove any existing cards while preserving `#transcript-empty-state`
-    Array.from(listEl.querySelectorAll('.seg-card')).forEach((el) => el.remove());
-    if (emptyStateEl) {
-      emptyStateEl.classList.remove('hidden');
-      if (emptyTextEl) {
-        emptyTextEl.textContent = searchQuery ? t('emptySearch') : t('emptyTranscript');
+    if (localeChanged) {
+      const nextLocale = next.uiLocale || 'vi';
+      applyUiLocaleDom(nextLocale);
+      populateLanguageDropdowns(next);
+      for (const tab of tabs) {
+        tab.onLocaleChanged?.(nextLocale);
       }
     }
-    return;
-  }
 
-  emptyStateEl?.classList.add('hidden');
-
-  if (forceRebuild) {
-    Array.from(listEl.querySelectorAll('.seg-card')).forEach((el) => el.remove());
-  }
-
-  const existingById = new Map<string, HTMLElement>();
-  listEl.querySelectorAll<HTMLElement>('.seg-card[data-group-id]').forEach((el) => {
-    const id = el.dataset.groupId;
-    if (id) existingById.set(id, el);
-  });
-
-  const keepIds = new Set(filtered.map((b) => b.groupId));
-  for (const [id, el] of existingById.entries()) {
-    if (!keepIds.has(id)) {
-      el.remove();
-      existingById.delete(id);
-    }
-  }
-
-  filtered.forEach((block, idx) => {
-    const existing = existingById.get(block.groupId);
-    if (existing) {
-      patchReadingBlockCard(existing, block);
-    } else {
-      const card = buildReadingBlockCard(block, idx, filtered);
-      listEl.appendChild(card);
+    for (const tab of tabs) {
+      tab.onSettingsChanged?.(next, prev);
     }
   });
 
-  if (autoScroll && !searchQuery && selectedTranscriptSessionId === 'live') {
-    listEl.scrollTop = listEl.scrollHeight;
-  }
-}
-
-function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void {
-  captionTokenRenderer.render(bodyEl, block.sourceText, settings, (doc, text) => {
-    const srcEl = doc.createElement('div');
-    srcEl.style.fontSize = '14px';
-    srcEl.style.color = '#334155';
-    srcEl.style.lineHeight = '1.5';
-    srcEl.textContent = text;
-    return srcEl;
+  chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
+    currentSiteBar.onMessage(msg);
+    let isAsync = false;
+    for (const tab of tabs) {
+      if (tab.onMessage?.(msg, sendResponse) === true) {
+        isAsync = true;
+      }
+    }
+    return isAsync;
   });
-
-  let translation = bodyEl.querySelector<HTMLElement>('.seg-vi');
-  if (!translation) {
-    translation = document.createElement('div');
-    translation.className = 'seg-vi';
-    bodyEl.appendChild(translation);
-  }
-  updateBlockTranslation(translation, block);
-}
-
-function updateBlockTranslation(translationEl: HTMLElement, block: ReadingBlock): void {
-  translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
-  translationEl.textContent = block.translatedText ||
-    (block.segments.some((seg) => seg.status === 'error') ? t('translationUnavailable') : '...');
-}
-
-function patchReadingBlockCard(card: HTMLElement, block: ReadingBlock): void {
-  const sig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
-  if (card.dataset.contentSig !== sig) {
-    const bodyEl = card.querySelector<HTMLElement>('.seg-body');
-    if (bodyEl && card.dataset.copySource !== block.sourceText) {
-      renderBlockBodyContent(bodyEl, block);
-    } else {
-      // Keep dictionary anchors and keyboard focus when only the translation changes.
-      const translationEl = bodyEl?.querySelector<HTMLElement>('.seg-vi');
-      if (translationEl) updateBlockTranslation(translationEl, block);
-    }
-    card.dataset.contentSig = sig;
-    card.dataset.copySource = block.sourceText;
-    card.dataset.copyTrans = block.translatedText;
-  }
-
-  const exp = explanations.get(block.groupId);
-  let expEl = card.querySelector<HTMLElement>('.seg-explain');
-  if (exp) {
-    if (!expEl) {
-      expEl = document.createElement('div');
-      expEl.className = 'seg-explain';
-      card.appendChild(expEl);
-    }
-    expEl.textContent = exp;
-  } else if (expEl) {
-    expEl.remove();
-  }
-}
-
-function buildReadingBlockCard(
-  block: ReadingBlock,
-  idx: number,
-  allVisible: ReadingBlock[]
-): HTMLElement {
-  const card = document.createElement('div');
-  card.className = 'seg-card';
-  card.dataset.groupId = block.groupId;
-  card.dataset.contentSig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
-  card.dataset.copySource = block.sourceText;
-  card.dataset.copyTrans = block.translatedText;
-
-  const top = document.createElement('div');
-  top.className = 'seg-top';
-
-  const leftMeta = document.createElement('span');
-  const timeStr = formatClockTime(block.timestamp);
-  leftMeta.innerHTML = `<span class="seg-speaker">${escapeHtml(block.speaker)}</span> • ${timeStr}`;
-
-  const actions = document.createElement('div');
-  actions.className = 'seg-actions';
-
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'mini-btn';
-  copyBtn.textContent = t('btnCopy');
-  copyBtn.addEventListener('click', async () => {
-    const src = card.dataset.copySource || block.sourceText;
-    const tr = card.dataset.copyTrans || block.translatedText;
-    const ok = await safeCopyText(`${src}\n${tr}`);
-    if (ok) {
-      copyBtn.textContent = t('btnCopied');
-      setTimeout(() => {
-        copyBtn.textContent = t('btnCopy');
-      }, 1200);
-    } else {
-      copyBtn.textContent = t('btnCopyFail');
-    }
-  });
-
-  const explainBtn = document.createElement('button');
-  explainBtn.type = 'button';
-  explainBtn.className = 'mini-btn';
-  explainBtn.textContent = t('btnExplain');
-  explainBtn.addEventListener('click', async () => {
-    explainBtn.disabled = true;
-    explainBtn.textContent = '...';
-    const ctx = allVisible
-      .slice(Math.max(0, idx - 2), idx + 1)
-      .map((s) => `${s.speaker}: ${s.sourceText}`)
-      .join('\n');
-    try {
-      const res = await chrome.runtime.sendMessage({
-        type: 'EXPLAIN_SEGMENT',
-        segmentId: block.groupId,
-        sourceText: card.dataset.copySource || block.sourceText,
-        contextText: ctx
-      });
-      if (!res?.ok) throw new Error(res?.error || 'Error');
-      explanations.set(block.groupId, res.explanation);
-      patchReadingBlockCard(card, block);
-    } catch (err) {
-      explanations.set(
-        block.groupId,
-        `Error: ${err instanceof Error ? err.message : String(err)}`
-      );
-      patchReadingBlockCard(card, block);
-    } finally {
-      explainBtn.disabled = false;
-      explainBtn.textContent = t('btnExplain');
-    }
-  });
-
-  actions.append(copyBtn, explainBtn);
-  top.append(leftMeta, actions);
-  card.appendChild(top);
-
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'seg-body';
-  renderBlockBodyContent(bodyEl, block);
-  card.appendChild(bodyEl);
-
-  const exp = explanations.get(block.groupId);
-  if (exp) {
-    const expEl = document.createElement('div');
-    expEl.className = 'seg-explain';
-    expEl.textContent = exp;
-    card.appendChild(expEl);
-  }
-
-  return card;
-}
-
-function showExportStatus(msg: string, isWarn = false): void {
-  exportStatusEl.textContent = msg;
-  exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
-}
-
-function downloadBlobFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function downloadTextFile(filename: string, content: string): void {
-  downloadBlobFile(filename, content, 'text/plain;charset=utf-8');
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-  initSidePanel().catch((err) => console.error('SidePanel init error:', err));
+  bootstrapSidePanel().catch((err) => console.error('SidePanel init error:', err));
 }

@@ -38,7 +38,7 @@ const ENGLISH_ABBREVIATIONS = new Set([
   'corp.'
 ]);
 
-function isAbbreviationAt(text: string, dotIndex: number): boolean {
+export function isAbbreviationAt(text: string, dotIndex: number): boolean {
   if (text[dotIndex] !== '.') return false;
   let start = dotIndex;
   while (start > 0 && !/\s/.test(text[start - 1])) {

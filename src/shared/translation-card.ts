@@ -327,6 +327,7 @@ export const TRANSLATION_CARD_STYLES = `
 `;
 
 const readingKeys = ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const;
+const HAN_CHAR_RE = /\p{Script=Han}/u;
 
 export interface TranslationCardHooks {
   lookupOffline?: (word: string) => Promise<DictionaryEntry | null | undefined>;
@@ -342,13 +343,20 @@ export interface TranslationCardHooks {
   translatePageText: (req: {
     requestId: string;
     text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
     fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
-  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: {
+    text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    promptDownload?: boolean;
+  }) => void | Promise<void>;
   openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
 }
@@ -367,6 +375,7 @@ export class TranslationCard {
   private readonly providerEl: HTMLElement;
   private readonly pinButton: HTMLButtonElement;
   private readonly closeButton: HTMLButtonElement;
+  private readonly readingControls: HTMLElement;
   private readonly readingButtons = new Map<typeof readingKeys[number], HTMLButtonElement>();
   private lookupTimer = 0;
   private annotationId = 0;
@@ -530,8 +539,13 @@ export class TranslationCard {
     this.openPanelButton.className = 'mbt-tr-open-panel mbt-tr-primary';
     this.openPanelButton.hidden = true;
     this.openPanelButton.addEventListener('click', () => {
+      const settings = this.getSettings();
+      const sourceLanguage = settings.sourceLang?.trim();
+      const targetLanguage = settings.targetLang?.trim();
       void this.hooks.openTranslateInSidePanel?.({
         text: this.currentSourceText,
+        ...(sourceLanguage ? { sourceLanguage } : {}),
+        ...(targetLanguage ? { targetLanguage } : {}),
         promptDownload: true
       });
     });
@@ -653,6 +667,7 @@ export class TranslationCard {
       this.readingButtons.set(key, button);
       controls.append(button);
     }
+    this.readingControls = controls;
     controls.hidden = !hooks.annotate;
     this.element.append(
       header,
@@ -727,13 +742,17 @@ export class TranslationCard {
 
   applyAppearance(): void {
     const settings = this.getSettings();
+    const hasHan = HAN_CHAR_RE.test(this.currentSourceText);
+    this.readingControls.hidden = !this.hooks.annotate || !hasHan;
     if (this.openState && this.hooks.annotate) {
-      const labels = ['Pinyin', 'Hán Việt', settings.uiLocale === 'en' ? 'Characters' : 'Từng chữ'];
-      readingKeys.forEach((key, index) => {
-        const button = this.readingButtons.get(key)!;
-        button.textContent = labels[index];
-        button.setAttribute('aria-pressed', String(settings[key] ?? (key !== 'cardCharacters')));
-      });
+      if (hasHan) {
+        const labels = ['Pinyin', 'Hán Việt', settings.uiLocale === 'en' ? 'Characters' : 'Từng chữ'];
+        readingKeys.forEach((key, index) => {
+          const button = this.readingButtons.get(key)!;
+          button.textContent = labels[index];
+          button.setAttribute('aria-pressed', String(settings[key] ?? (key !== 'cardCharacters')));
+        });
+      }
       void this.renderReadings(this.hooks.annotate, settings);
     }
     const systemDark = this.win.matchMedia?.('(prefers-color-scheme: dark)').matches;
@@ -758,6 +777,7 @@ export class TranslationCard {
   private async renderReadings(annotate: AnnotateReadingFn, settings: WebLearningPublicSettings): Promise<void> {
     const id = ++this.annotationId;
     const text = this.currentSourceText;
+    if (!HAN_CHAR_RE.test(text)) return;
     try {
       const words = knownReadings(settings.readingAppearance);
       const [tokens] = await annotate([text], settings.cardCharacters ? 'both_char' : 'both');
@@ -765,7 +785,7 @@ export class TranslationCard {
       if (id !== this.annotationId || !this.openState || tokens?.map(t => t.text).join('') !== text) return;
       // Generated readings leave the original sentence intact for selection and copying.
       this.sourceEl.replaceChildren(...tokens.map(token => {
-        if (!/\p{Script=Han}/u.test(token.text)) return token.text;
+        if (!HAN_CHAR_RE.test(token.text)) return token.text;
         const unit = this.doc.createElement('span');
         unit.className = 'mbt-tr-unit';
         unit.textContent = token.text;
@@ -808,6 +828,10 @@ export class TranslationCard {
     const { annotate, lookupOffline } = this.hooks;
     if (!annotate || !lookupOffline) return;
     const contextSentence = this.currentSourceText;
+    if (!HAN_CHAR_RE.test(contextSentence)) {
+      this.analysis.replaceChildren();
+      return;
+    }
     const en = this.getSettings().uiLocale === 'en';
     const list = this.doc.createElement('ol');
     list.textContent = en ? 'Analyzing…' : 'Đang phân tích…';
@@ -815,7 +839,7 @@ export class TranslationCard {
     try {
       // Always segment by word, even when the source shows individual characters.
       const [tokens] = await annotate([contextSentence], 'both');
-      const words = tokens.filter(token => /\p{Script=Han}/u.test(token.text));
+      const words = tokens.filter(token => HAN_CHAR_RE.test(token.text));
       if (!words.length) throw new Error('No words');
       list.replaceChildren();
       const entries = new Map<string, DictionaryEntry | null | undefined>();
@@ -887,7 +911,8 @@ export class TranslationCard {
     this.translationSettingsButton.textContent = en ? 'Translation settings →' : 'Cài đặt dịch →';
     this.openAiSettingsButton.textContent = en ? 'Open AI Settings' : 'Mở Cài đặt AI';
     this.switchLookupButton.textContent = en ? 'Word Lookup' : 'Tra từ';
-    this.switchLookupButton.hidden = !this.hooks.onSwitchToLookup;
+    this.switchLookupButton.hidden =
+      !this.hooks.onSwitchToLookup || !HAN_CHAR_RE.test(this.currentSourceText);
   }
 
   private canExplain(): boolean {
@@ -905,8 +930,15 @@ export class TranslationCard {
     this.explainButton.disabled = true;
     this.explanation.textContent = 'Gemini…';
     try {
+      const settings = this.getSettings();
+      const sourceLanguage = settings.sourceLang?.trim();
+      const targetLanguage = settings.targetLang?.trim();
       const result = await this.hooks.translatePageText({
-        requestId, text: this.currentSourceText, explain: true
+        requestId,
+        text: this.currentSourceText,
+        ...(sourceLanguage ? { sourceLanguage } : {}),
+        ...(targetLanguage ? { targetLanguage } : {}),
+        explain: true
       });
       if (this.activeRequestId !== requestId) return;
       this.explanation.textContent = result.ok
@@ -1001,9 +1033,14 @@ export class TranslationCard {
       this.reposition();
     });
     try {
+      const settings = this.getSettings();
+      const sourceLanguage = settings.sourceLang?.trim();
+      const targetLanguage = settings.targetLang?.trim();
       const result = await this.hooks.translatePageText({
         requestId,
         text: validation.text,
+        ...(sourceLanguage ? { sourceLanguage } : {}),
+        ...(targetLanguage ? { targetLanguage } : {}),
         mode,
         allowRemoteFallback: mode === 'remote_fallback'
       });

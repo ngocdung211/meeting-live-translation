@@ -1,8 +1,13 @@
 import { speakWithNotice } from '../shared/speech';
-import { formatLocalDateYYYYMMDD } from '../shared/storage';
-import type { ExtensionSettings, VocabularyItem } from '../shared/types';
-import { sanitizeVocabularySourceUrl } from '../shared/vocabulary';
-import type { VocabularyImportPreview } from '../shared/vocabulary-io';
+import { formatLocalDateYYYYMMDD, saveSettings } from '../shared/storage';
+import type { ExtensionSettings, RuntimeMessage, VocabularyItem } from '../shared/types';
+import { matchesVocabularyQuery, sanitizeVocabularySourceUrl } from '../shared/vocabulary';
+import {
+  detectVocabularyImportFormat,
+  parseAndValidateVocabularyImport,
+  type VocabularyImportPreview
+} from '../shared/vocabulary-io';
+import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
 export interface VocabularyViewCallbacks {
   getSettings: () => ExtensionSettings;
@@ -266,4 +271,307 @@ export function renderVocabularyImportPreview(
 
   actions.append(confirmBtn, cancelBtn);
   container.appendChild(actions);
+}
+
+function downloadBlobFile(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export interface VocabularyTabController extends SidePanelTab {
+  setup(): void;
+  refresh(): Promise<void>;
+  render(): void;
+}
+
+export interface VocabularyTabOptions {
+  onOpenDetails: (details: { word: string; pinyin?: string }) => void;
+}
+
+/**
+ * Stateful Side Panel Vocabulary controller owning lazy-load/dirty flags, search,
+ * import preview state, export actions, and VOCABULARY_UPDATED IPC handling.
+ */
+export function createVocabularyTab(
+  store: WorkspaceStore,
+  options: VocabularyTabOptions
+): VocabularyTabController {
+  let vocabItems: VocabularyItem[] = [];
+  let vocabSearchQuery = '';
+  let vocabLoaded = false;
+  let vocabDirty = true;
+  let vocabNeedsRender = false;
+  let pendingVocabImport: {
+    format: 'json' | 'csv';
+    content: string;
+    filename: string;
+    preview: VocabularyImportPreview;
+  } | null = null;
+
+  const isEn = () => store.getLocale() === 'en';
+
+  const render = (): void => {
+    const listContainer = document.getElementById('vocab-list');
+    const badgeEl = document.getElementById('vocab-count-badge');
+    const noticeEl = document.getElementById('vocab-status-notice');
+    const previewEl = document.getElementById('vocab-import-preview');
+    const chkUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+    const settings = store.getSettings();
+
+    if (chkUrl) {
+      chkUrl.checked = Boolean(settings.vocabCaptureSourceUrl);
+    }
+
+    const filtered = vocabSearchQuery.trim()
+      ? vocabItems.filter((item) => matchesVocabularyQuery(item, vocabSearchQuery))
+      : vocabItems;
+
+    if (badgeEl) {
+      badgeEl.textContent = vocabSearchQuery.trim()
+        ? `${filtered.length}/${vocabItems.length}`
+        : String(vocabItems.length);
+    }
+
+    if (listContainer) {
+      renderVocabularyList(listContainer, filtered, vocabItems.length, vocabSearchQuery, {
+        getSettings: () => store.getSettings(),
+        noticeEl,
+        onRemove: (id) => {
+          void removeEntry(id);
+        },
+        onOpenDetails: (item) => {
+          options.onOpenDetails({ word: item.word, pinyin: item.pinyin || undefined });
+        }
+      });
+    }
+
+    if (previewEl) {
+      renderVocabularyImportPreview(
+        previewEl,
+        pendingVocabImport?.preview ?? null,
+        pendingVocabImport?.filename ?? '',
+        isEn(),
+        {
+          onConfirm: () => {
+            void confirmImport();
+          },
+          onCancel: () => {
+            pendingVocabImport = null;
+            const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+            if (fileInp) fileInp.value = '';
+            render();
+          }
+        }
+      );
+    }
+  };
+
+  const refresh = async (): Promise<void> => {
+    const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' }).catch(() => null);
+    if (res?.ok && Array.isArray(res.items)) {
+      vocabItems = res.items as VocabularyItem[];
+      vocabLoaded = true;
+      vocabDirty = false;
+      if (pendingVocabImport) {
+        pendingVocabImport.preview = parseAndValidateVocabularyImport(
+          pendingVocabImport.content,
+          pendingVocabImport.format,
+          vocabItems
+        );
+      }
+      if (store.getActiveTab() === 'vocabulary') {
+        vocabNeedsRender = false;
+        render();
+      } else {
+        vocabNeedsRender = true;
+      }
+    }
+  };
+
+  const removeEntry = async (id: string): Promise<void> => {
+    const res = await chrome.runtime
+      .sendMessage({ type: 'VOCABULARY_REMOVE', id })
+      .catch(() => null);
+    if (res?.ok && res.removed) {
+      vocabItems = vocabItems.filter((item) => item.id !== id);
+      render();
+    }
+  };
+
+  const exportFile = async (format: 'json' | 'csv'): Promise<void> => {
+    const noticeEl = document.getElementById('vocab-status-notice');
+    const en = isEn();
+    const res = await chrome.runtime
+      .sendMessage({ type: 'VOCABULARY_EXPORT', format })
+      .catch(() => null);
+    if (!res?.ok || typeof res.content !== 'string') {
+      showVocabularyNotice(
+        noticeEl,
+        en ? 'Could not export vocabulary right now.' : 'Không thể xuất sổ từ vựng lúc này.',
+        'warn'
+      );
+      return;
+    }
+
+    const filename =
+      typeof res.filename === 'string' && res.filename
+        ? res.filename
+        : `vocabulary.${format}`;
+    if (format === 'csv') {
+      downloadBlobFile(filename, `\uFEFF${res.content}`, 'text/csv;charset=utf-8');
+    } else {
+      downloadBlobFile(filename, res.content, 'application/json;charset=utf-8');
+    }
+
+    const count = Number(res.itemCount ?? vocabItems.length);
+    showVocabularyNotice(
+      noticeEl,
+      en
+        ? `Exported ${count} item(s) to ${filename}.`
+        : `Đã xuất ${count} từ ra tệp ${filename}.`,
+      'info'
+    );
+  };
+
+  const confirmImport = async (): Promise<void> => {
+    if (!pendingVocabImport) return;
+    const noticeEl = document.getElementById('vocab-status-notice');
+    const en = isEn();
+    const { format, content } = pendingVocabImport;
+    const res = await chrome.runtime
+      .sendMessage({ type: 'VOCABULARY_IMPORT', format, content })
+      .catch(() => null);
+
+    pendingVocabImport = null;
+    const fileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+    if (fileInp) fileInp.value = '';
+
+    if (!res?.ok) {
+      render();
+      showVocabularyNotice(
+        noticeEl,
+        String(res?.error || (en ? 'Import failed.' : 'Nhập dữ liệu thất bại.')),
+        'warn'
+      );
+      return;
+    }
+
+    await refresh();
+    const added = Number(res.addedCount ?? 0);
+    const dupes = Number(res.duplicateCount ?? 0);
+    const errs = Number(res.errorCount ?? 0);
+    showVocabularyNotice(
+      noticeEl,
+      en
+        ? `Imported ${added} item(s), skipped ${dupes} duplicate(s), ${errs} invalid row(s).`
+        : `Đã nhập ${added} từ, bỏ qua ${dupes} từ trùng, ${errs} dòng lỗi.`,
+      errs > 0 ? 'warn' : 'info'
+    );
+  };
+
+  return {
+    id: 'vocabulary',
+    setup(): void {
+      const searchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
+      const exportJsonBtn = document.getElementById('btn-vocab-export-json');
+      const exportCsvBtn = document.getElementById('btn-vocab-export-csv');
+      const importChooseBtn = document.getElementById('btn-vocab-import-choose');
+      const importFileInp = document.getElementById('inp-vocab-import-file') as HTMLInputElement | null;
+      const chkCaptureUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+      const noticeEl = document.getElementById('vocab-status-notice');
+
+      searchInp?.addEventListener('input', () => {
+        vocabSearchQuery = searchInp.value || '';
+        render();
+      });
+
+      exportJsonBtn?.addEventListener('click', () => {
+        void exportFile('json');
+      });
+      exportCsvBtn?.addEventListener('click', () => {
+        void exportFile('csv');
+      });
+
+      importChooseBtn?.addEventListener('click', () => {
+        importFileInp?.click();
+      });
+
+      importFileInp?.addEventListener('change', async () => {
+        const file = importFileInp.files?.[0];
+        if (!file) return;
+        const en = isEn();
+        try {
+          const content = await file.text();
+          const format = detectVocabularyImportFormat(file.name, content);
+          const preview = parseAndValidateVocabularyImport(content, format, vocabItems);
+          pendingVocabImport = {
+            format,
+            content,
+            filename: file.name,
+            preview
+          };
+          showVocabularyNotice(noticeEl, '');
+          render();
+        } catch {
+          pendingVocabImport = null;
+          showVocabularyNotice(
+            noticeEl,
+            en ? 'Could not read the selected file.' : 'Không thể đọc tệp đã chọn.',
+            'warn'
+          );
+          render();
+        }
+      });
+
+      chkCaptureUrl?.addEventListener('change', async () => {
+        const next = await saveSettings({ vocabCaptureSourceUrl: chkCaptureUrl.checked });
+        store.setSettings(next);
+      });
+    },
+    refresh,
+    render,
+    onActivate(): void {
+      if (!vocabLoaded || vocabDirty) {
+        void refresh();
+      } else if (vocabNeedsRender) {
+        vocabNeedsRender = false;
+        render();
+      }
+    },
+    onSettingsChanged(next, prev): void {
+      const chkVocabUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
+      if (chkVocabUrl) {
+        chkVocabUrl.checked = Boolean(next.vocabCaptureSourceUrl);
+      }
+      if (store.getActiveTab() === 'vocabulary') {
+        vocabNeedsRender = false;
+        render();
+      } else if (next.uiLocale !== prev.uiLocale && vocabLoaded) {
+        vocabNeedsRender = true;
+      }
+    },
+    onLocaleChanged(): void {
+      if (store.getActiveTab() === 'vocabulary') {
+        vocabNeedsRender = false;
+        render();
+      } else if (vocabLoaded) {
+        vocabNeedsRender = true;
+      }
+    },
+    onMessage(msg: RuntimeMessage): boolean {
+      if (msg.type === 'VOCABULARY_UPDATED') {
+        if (store.getActiveTab() === 'vocabulary') {
+          void refresh();
+        } else {
+          vocabDirty = true;
+        }
+      }
+      return false;
+    }
+  };
 }

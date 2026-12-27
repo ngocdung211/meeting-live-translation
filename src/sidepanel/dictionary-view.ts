@@ -8,7 +8,9 @@ import {
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
 import { speakWithNotice } from '../shared/speech';
-import type { ExtensionSettings } from '../shared/types';
+import { setPendingDictionaryDetails } from '../shared/storage';
+import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
+import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
 export interface DictionaryDetailsViewData {
   query: string;
@@ -563,4 +565,142 @@ export function renderDictionaryDetailsView(
     }
     container.appendChild(charsWrap);
   }
+}
+
+export interface DictionaryTabController extends SidePanelTab {
+  setup(): void;
+  search(rawQuery: string, preferredPinyin?: string): Promise<void>;
+  openDetails(details: { word: string; entry?: DictionaryEntry; pinyin?: string }): void;
+}
+
+export interface DictionaryTabOptions {
+  onActivateTab: () => void;
+}
+
+/**
+ * Stateful Side Panel Dictionary controller owning search lifecycle, stale-request
+ * cancellation, last rendered state for locale switches, and dictionary IPC messages.
+ */
+export function createDictionaryTab(
+  store: WorkspaceStore,
+  options: DictionaryTabOptions
+): DictionaryTabController {
+  let dictRequestId = 0;
+  let lastDictionaryState: DictionaryDetailsViewData | null = null;
+
+  const renderState = (state: DictionaryDetailsViewData): void => {
+    lastDictionaryState = state;
+    const container = document.getElementById('dict-details-container');
+    const noticeEl = document.getElementById('dict-speech-notice');
+    if (!container) return;
+    renderDictionaryDetailsView(container, state, {
+      getSettings: () => store.getSettings(),
+      noticeEl,
+      onSelectQuery: (nextQuery) => {
+        const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+        if (inp) inp.value = nextQuery;
+        void search(nextQuery);
+      },
+      onTranslateSenses: async (word, pinyin) => {
+        const res = await chrome.runtime.sendMessage({
+          type: 'TRANSLATE_DICTIONARY_SENSES',
+          word,
+          pinyin
+        });
+        if (!res?.ok || !Array.isArray(res.senses)) {
+          throw new Error(res?.error || 'Dictionary translation unavailable');
+        }
+        return res.senses as string[];
+      }
+    });
+  };
+
+  const search = async (rawQuery: string, preferredPinyin?: string): Promise<void> => {
+    const query = (rawQuery || '').trim();
+    const reqId = ++dictRequestId;
+    if (!query) {
+      renderState({ query: '', entry: undefined, characters: [] });
+      return;
+    }
+
+    const res = await chrome.runtime
+      .sendMessage({ type: 'LOOKUP_DICTIONARY_DETAILS', query })
+      .catch(() => null);
+    if (reqId !== dictRequestId) return;
+
+    if (res?.ok) {
+      renderState({
+        query: res.query ?? query,
+        entry: res.entry,
+        characters: Array.isArray(res.characters) ? res.characters : [],
+        suggestions: Array.isArray(res.suggestions) ? res.suggestions : [],
+        preferredPinyin
+      });
+    } else {
+      renderState({ query, entry: undefined, characters: [] });
+    }
+  };
+
+  const openDetails = (details: {
+    word: string;
+    entry?: DictionaryEntry;
+    pinyin?: string;
+  }): void => {
+    options.onActivateTab();
+    const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+    if (inp) inp.value = details.word;
+
+    if (details.entry && details.entry.characters?.length) {
+      dictRequestId += 1;
+      renderState({
+        query: details.word,
+        entry: details.entry,
+        characters: details.entry.characters,
+        suggestions: details.entry.alternatives ?? [],
+        preferredPinyin: details.pinyin
+      });
+      return;
+    }
+
+    if (details.entry) {
+      renderState({
+        query: details.word,
+        entry: details.entry,
+        characters: details.entry.characters ?? [],
+        suggestions: details.entry.alternatives ?? [],
+        preferredPinyin: details.pinyin
+      });
+    }
+    void search(details.word, details.pinyin);
+  };
+
+  return {
+    id: 'dictionary',
+    setup(): void {
+      const form = document.getElementById('dict-search-form');
+      const inp = document.getElementById('inp-dict-search') as HTMLInputElement | null;
+      form?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        void search(inp?.value || '');
+      });
+    },
+    search,
+    openDetails,
+    onLocaleChanged(): void {
+      if (lastDictionaryState) renderState(lastDictionaryState);
+    },
+    onMessage(msg: RuntimeMessage): boolean {
+      if (msg.type === 'DICTIONARY_DETAILS_REQUESTED') {
+        setPendingDictionaryDetails(null).catch(() => {});
+        openDetails(msg.details);
+        return false;
+      }
+      if (msg.type === 'DICTIONARY_DETAILS_OPENED') {
+        setPendingDictionaryDetails(null).catch(() => {});
+        openDetails(msg);
+        return false;
+      }
+      return false;
+    }
+  };
 }

@@ -90,23 +90,56 @@ function tokensMatch(oldToken: HTMLElement, newToken: HTMLElement, prefix: Capti
   return true;
 }
 
+interface PrefixStyleConfig {
+  lineClass: string;
+  tokenClass: string;
+  highClass: string;
+  gateTokenizeBySourceLang: boolean;
+  alwaysAllowLookup: boolean;
+  inlineHighColor: boolean;
+  syncColumnGap: boolean;
+  stylePunctuation: boolean;
+  applyPinyinBelowClass: boolean;
+}
+
+const PREFIX_CONFIG: Record<CaptionTokenPrefix, PrefixStyleConfig> = {
+  mbt: {
+    lineClass: 'mbt-zh-line',
+    tokenClass: 'mbt-word',
+    highClass: 'tier-high',
+    gateTokenizeBySourceLang: true,
+    alwaysAllowLookup: true,
+    inlineHighColor: false,
+    syncColumnGap: false,
+    stylePunctuation: true,
+    applyPinyinBelowClass: true
+  },
+  seg: {
+    lineClass: 'seg-zh-tokens',
+    tokenClass: 'seg-token',
+    highClass: 'high',
+    gateTokenizeBySourceLang: false,
+    alwaysAllowLookup: false,
+    inlineHighColor: true,
+    syncColumnGap: true,
+    stylePunctuation: false,
+    applyPinyinBelowClass: false
+  }
+};
+
 /**
- * Unified Chinese caption token renderer and prefix-preserving DOM reconciler
+ * In-process Chinese caption token renderer and prefix-preserving DOM reconciler
  * shared by the floating overlay (`mbt`) and Side Panel Live Captions (`seg`).
  */
 export class CaptionTokenRenderer {
   private readonly prefix: CaptionTokenPrefix;
-  private readonly lineClass: string;
-  private readonly tokenClass: string;
-  private readonly highClass: string;
+  private readonly cfg: PrefixStyleConfig;
   private readonly readings: CaptionReadings;
   private readonly glossClient: InlineGlossClient;
 
   constructor(options: CaptionTokenRendererOptions) {
     this.prefix = options.prefix;
-    this.lineClass = options.prefix === 'mbt' ? 'mbt-zh-line' : 'seg-zh-tokens';
-    this.tokenClass = options.prefix === 'mbt' ? 'mbt-word' : 'seg-token';
-    this.highClass = options.prefix === 'mbt' ? 'tier-high' : 'high';
+    this.cfg = PREFIX_CONFIG[options.prefix];
     this.readings = options.readings ?? new CaptionReadings();
     this.glossClient = options.glossClient ?? new InlineGlossClient();
   }
@@ -123,10 +156,9 @@ export class CaptionTokenRenderer {
   ): boolean {
     const doc = container.ownerDocument || document;
     const previousSource = container.firstElementChild as HTMLElement | null;
-    const shouldTokenize =
-      this.prefix === 'mbt'
-        ? isChineseCaptionText(sourceText, settings.sourceLang)
-        : isChineseCaptionText(sourceText);
+    const shouldTokenize = this.cfg.gateTokenizeBySourceLang
+      ? isChineseCaptionText(sourceText, settings.sourceLang)
+      : isChineseCaptionText(sourceText);
 
     if (!shouldTokenize) {
       const plain = createPlainElement(doc, sourceText);
@@ -139,7 +171,7 @@ export class CaptionTokenRenderer {
     }
 
     const { lineEl, pendingGlosses } = this.buildTokenLine(doc, sourceText, settings);
-    if (previousSource?.classList.contains(this.lineClass)) {
+    if (previousSource?.classList.contains(this.cfg.lineClass)) {
       this.reconcileLinePrefix(previousSource, lineEl);
     } else if (previousSource) {
       previousSource.replaceWith(lineEl);
@@ -166,17 +198,16 @@ export class CaptionTokenRenderer {
     settings: CaptionSettings
   ): { lineEl: HTMLElement; pendingGlosses: PendingGlossBinding[] } {
     const lineEl = doc.createElement('div');
-    if (this.prefix === 'mbt') {
-      lineEl.className = `${this.lineClass} ${
-        settings.pinyinPosition === 'below' ? 'pinyin-below' : ''
-      }`;
-    } else {
-      lineEl.className = this.lineClass;
+    lineEl.className =
+      this.cfg.applyPinyinBelowClass && settings.pinyinPosition === 'below'
+        ? `${this.cfg.lineClass} pinyin-below`
+        : this.cfg.lineClass;
+    if (this.cfg.syncColumnGap) {
       lineEl.style.columnGap = `${Math.max(4, Math.round((settings.wordGapPx ?? 11) * 0.75))}px`;
     }
 
     const targetLang = settings.targetLang || 'vi';
-    const allowLookupByLang = this.prefix === 'mbt' || isChineseSourceLang(settings.sourceLang);
+    const allowLookupByLang = this.cfg.alwaysAllowLookup || isChineseSourceLang(settings.sourceLang);
     const pendingGlosses: PendingGlossBinding[] = [];
     let lineHasGloss = false;
 
@@ -184,7 +215,7 @@ export class CaptionTokenRenderer {
     tokens.forEach((tok, idx) => {
       if (!tok.isChineseWord) {
         const punct = doc.createElement('span');
-        if (this.prefix === 'mbt') {
+        if (this.cfg.stylePunctuation) {
           const isClausePunct = CLAUSE_PUNCT_RE.test(tok.surface.trim());
           const isLastToken = idx === tokens.length - 1;
           punct.className = isClausePunct
@@ -199,8 +230,8 @@ export class CaptionTokenRenderer {
       const styleInfo = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
       const tokenEl = doc.createElement('span');
       const isHigh = styleInfo.colorType === 'high';
-      tokenEl.className = `${this.tokenClass} ${isHigh ? this.highClass : ''}`;
-      if (this.prefix === 'seg' && isHigh) {
+      tokenEl.className = `${this.cfg.tokenClass} ${isHigh ? this.cfg.highClass : ''}`;
+      if (this.cfg.inlineHighColor && isHigh) {
         tokenEl.style.color = settings.highLevelColor;
       }
 
@@ -243,7 +274,7 @@ export class CaptionTokenRenderer {
   private reconcileLinePrefix(previousLine: HTMLElement, nextLine: HTMLElement): void {
     // Preserve unchanged prefix token nodes during live ASR updates so open lookup popups and focus do not drop.
     previousLine.className = nextLine.className;
-    if (this.prefix === 'seg') {
+    if (this.cfg.syncColumnGap) {
       previousLine.style.columnGap = nextLine.style.columnGap;
     }
     const previousTokens = Array.from(previousLine.children) as HTMLElement[];

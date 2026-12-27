@@ -205,14 +205,12 @@ export interface GoogleMirrorOptions {
   transport?: HttpTransport;
 }
 
-export async function fetchGoogleMirrorText(
-  text: string,
-  options: GoogleMirrorOptions = {}
-): Promise<string> {
+async function fetchGoogleJson(
+  url: string,
+  options: GoogleMirrorOptions,
+  errorPrefix: string
+): Promise<unknown> {
   const transport = options.transport ?? defaultFetchTransport;
-  const targetLang = options.targetLang ?? 'vi';
-  const sourceLang = options.sourceLang ?? 'zh-TW';
-  const url = buildGoogleMirrorUrl(text, targetLang, sourceLang);
   const res = await transport({
     method: 'GET',
     url,
@@ -225,10 +223,21 @@ export async function fetchGoogleMirrorText(
     throw new GoogleHttpError(
       res.status,
       res.headers?.get('Retry-After') ?? null,
-      `Google Translate mirror HTTP ${res.status}`
+      errorPrefix ? `${errorPrefix} HTTP ${res.status}` : undefined
     );
   }
-  const translated = parseClients5GoogleResponse(parseJsonSafe(res.text));
+  return parseJsonSafe(res.text);
+}
+
+export async function fetchGoogleMirrorText(
+  text: string,
+  options: GoogleMirrorOptions = {}
+): Promise<string> {
+  const targetLang = options.targetLang ?? 'vi';
+  const sourceLang = options.sourceLang ?? 'zh-TW';
+  const url = buildGoogleMirrorUrl(text, targetLang, sourceLang);
+  const json = await fetchGoogleJson(url, options, 'Google Translate mirror');
+  const translated = parseClients5GoogleResponse(json);
   if (!translated) {
     throw new Error('Google Translate returned no translation');
   }
@@ -239,26 +248,11 @@ export async function fetchGoogleWordMeaningPrimary(
   word: string,
   options: GoogleMirrorOptions = {}
 ): Promise<{ meaning: string; details: string[] }> {
-  const transport = options.transport ?? defaultFetchTransport;
   const targetLang = options.targetLang ?? 'vi';
   const sourceLang = options.sourceLang ?? 'zh-TW';
   const url = buildGoogleTranslateUrl(word, targetLang, sourceLang, { includeDictionary: true });
-  const res = await transport({
-    method: 'GET',
-    url,
-    timeoutMs: options.timeoutMs ?? DEFAULT_GOOGLE_TIMEOUT_MS,
-    signal: options.signal,
-    credentials: options.credentials,
-    redirect: options.redirect
-  });
-  if (res.status < 200 || res.status >= 300) {
-    throw new GoogleHttpError(
-      res.status,
-      res.headers?.get('Retry-After') ?? null,
-      `Lookup HTTP ${res.status}`
-    );
-  }
-  const parsed = parseGoogleTranslateResponse(parseJsonSafe(res.text));
+  const json = await fetchGoogleJson(url, options, 'Lookup');
+  const parsed = parseGoogleTranslateResponse(json);
   if (!parsed.translatedText || parsed.translatedText === word) {
     throw new Error('Word meaning unavailable');
   }
@@ -280,7 +274,6 @@ export async function translateWithGoogle(
   text: string,
   options: GoogleTranslateOptions = {}
 ): Promise<GoogleTranslateResult> {
-  const transport = options.transport ?? defaultFetchTransport;
   const targetLang = options.targetLang ?? 'vi';
   const sourceLang = detectGoogleSourceLang(text, options.sourceLang ?? 'zh-TW');
   const timeoutMs = options.timeoutMs ?? DEFAULT_GOOGLE_TIMEOUT_MS;
@@ -291,19 +284,8 @@ export async function translateWithGoogle(
   let primaryError: Error | null = null;
 
   try {
-    const res = await transport({
-      method: 'GET',
-      url: gtxUrl,
-      timeoutMs,
-      signal: options.signal,
-      credentials: options.credentials,
-      redirect: options.redirect
-    });
-    if (res.status < 200 || res.status >= 300) {
-      throw new GoogleHttpError(res.status, res.headers?.get('Retry-After') ?? null);
-    }
-
-    const parsed = parseGoogleTranslateResponse(parseJsonSafe(res.text), {
+    const json = await fetchGoogleJson(gtxUrl, { ...options, timeoutMs }, '');
+    const parsed = parseGoogleTranslateResponse(json, {
       includePinyin: options.includePinyin
     });
     if (parsed.translatedText) {
@@ -330,7 +312,7 @@ export async function translateWithGoogle(
       signal: options.signal,
       credentials: options.credentials,
       redirect: options.redirect,
-      transport
+      transport: options.transport
     });
     return { translatedText, usedMirror: true };
   } catch (mirrorError) {

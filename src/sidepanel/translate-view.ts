@@ -1,5 +1,6 @@
 import { setupHistory } from './history-view';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
+import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { createLocalTranslatorHost } from '../shared/local-translator-host';
 import {
   watchTranslationProgress,
@@ -287,11 +288,8 @@ export class TranslateTabController {
     const en = this.isEn();
     button.disabled = true;
     try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'VOCABULARY_SAVE',
-        item
-      });
-      if (!response?.ok) throw new Error('Save failed');
+      const ok = await defaultLearningRuntimeClient.saveVocabulary(item);
+      if (!ok) throw new Error('Save failed');
       if (this.activeStreamSourceText === expectedSource) {
         this.savedVocabWords.add(item.word);
         button.textContent = en ? 'Saved' : 'Đã lưu';
@@ -368,9 +366,7 @@ export class TranslateTabController {
     if (this.activeRemoteRequestId) {
       const reqId = this.activeRemoteRequestId;
       this.activeRemoteRequestId = null;
-      chrome.runtime
-        .sendMessage({ type: 'CANCEL_PAGE_TRANSLATION', requestId: reqId })
-        .catch(() => {});
+      defaultLearningRuntimeClient.cancelPageTranslation(reqId);
     }
     this.setBusy(false);
   }
@@ -538,8 +534,7 @@ export class TranslateTabController {
       studyView?.renderNuance(chunk.nuance);
     });
     try {
-      const response = (await chrome.runtime.sendMessage({
-        type: 'TRANSLATE_PAGE_TEXT',
+      const response = await defaultLearningRuntimeClient.translatePageText({
         requestId,
         text: rawText,
         sourceLanguage: this.deps.getSettings().sourceLang,
@@ -547,7 +542,7 @@ export class TranslateTabController {
         mode: localOnly ? 'local_only' : explicit ? 'remote_fallback' : 'auto_local',
         allowRemoteFallback: explicit,
         bypassCache
-      })) as PageTranslationResult | undefined;
+      });
 
       if (seq !== this.requestSeq) return;
       this.activeRemoteRequestId = null;

@@ -542,8 +542,11 @@ function createPageTranslationDispatcher(deps: BackgroundMessageRouterDeps): Dom
           if (!isSidePanelSender(sender.url, sidePanelUrl)) {
             return { ok: false };
           }
+          const site =
+            normalizeSiteHostname(sender.tab?.url || '') ||
+            normalizeSiteHostname((await deps.tabs.findActiveTab())?.url || '');
           const settings = await deps.storage.getSettings();
-          return deps.pageTranslation.commitLocal(message, settings);
+          return deps.pageTranslation.commitLocal(message, settings, site ?? '');
         })();
 
       case 'CANCEL_PAGE_TRANSLATION':

@@ -338,6 +338,11 @@ describe('createBackgroundMessageHandler', () => {
       { type: 'COMMIT_LOCAL_PAGE_TRANSLATION', sourceText: '你好', translatedText: 'Xin chào', sourceLanguage: 'zh', targetLanguage: 'vi' },
       { url: SIDEPANEL_URL }
     )).response).toMatchObject({ ok: true });
+    expect(h.deps.pageTranslation.commitLocal).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'COMMIT_LOCAL_PAGE_TRANSLATION', sourceText: '你好' }),
+      expect.anything(),
+      'example.com'
+    );
 
     // TEST_GEMINI_KEY requires extension origin.
     expect((await h.send(

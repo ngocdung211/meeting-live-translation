@@ -7,6 +7,7 @@ import {
   sortDictionaryReadings
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
+import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { speakWithNotice } from '../shared/speech';
 import { setPendingDictionaryDetails } from '../shared/storage';
 import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
@@ -601,17 +602,8 @@ export function createDictionaryTab(
         if (inp) inp.value = nextQuery;
         void search(nextQuery);
       },
-      onTranslateSenses: async (word, pinyin) => {
-        const res = await chrome.runtime.sendMessage({
-          type: 'TRANSLATE_DICTIONARY_SENSES',
-          word,
-          pinyin
-        });
-        if (!res?.ok || !Array.isArray(res.senses)) {
-          throw new Error(res?.error || 'Dictionary translation unavailable');
-        }
-        return res.senses as string[];
-      }
+      onTranslateSenses: (word, pinyin) =>
+        defaultLearningRuntimeClient.translateDictionarySenses(word, pinyin)
     });
   };
 

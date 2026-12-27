@@ -5,6 +5,10 @@ import {
   type DictionarySense,
   sortDictionaryReadings
 } from './dictionary-types';
+import {
+  defaultLearningRuntimeClient,
+  type LearningRuntimeClient
+} from './learning-runtime-client';
 import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import { speakChineseText, type SpeechPlaybackResult, type SpeechSettings } from './speech';
 import type { WebLearningPublicSettings } from './types';
@@ -531,11 +535,6 @@ export function renderDictionaryEntry(
   }
   lexicalDetails.append(sources);
 }
-
-import {
-  defaultLearningRuntimeClient,
-  type LearningRuntimeClient
-} from './learning-runtime-client';
 
 export interface LookupPopupHooks {
   client?: LearningRuntimeClient;

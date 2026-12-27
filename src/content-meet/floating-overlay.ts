@@ -1,13 +1,7 @@
 import { normalizeForMatch } from '../shared/segmenter';
-import { CaptionReadings } from '../shared/learning-readings';
-import {
-  AnalyzedToken,
-  analyzeChineseSentence,
-  evaluateTokenVisualStyle
-} from '../shared/chinese-nlp';
-import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
+import { CaptionLookup } from '../shared/caption-lookup';
+import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
-import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
 import { type CaptionSettings, saveSettings } from '../shared/content-settings';
 import {
   DEFAULT_OVERLAY_HEIGHT,
@@ -41,8 +35,6 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const EMPTY_SET = new Set<string>();
-const CLAUSE_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
 const CLAUSE_TEXT_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
 const NON_CONTAINER_FULLSCREEN_TAGS = new Set([
   'VIDEO',
@@ -386,17 +378,15 @@ export class FloatingSubtitleOverlay {
   private pipCaptionLookup: CaptionLookup | null = null;
   private readonly captionSentenceTranslator: CaptionSentenceTranslator;
   private pipCaptionSentenceTranslator: CaptionSentenceTranslator | null = null;
-  private readonly inlineGloss = new InlineGlossClient();
+  private readonly tokenRenderer = new CaptionTokenRenderer({ prefix: 'mbt' });
 
   private settings: CaptionSettings;
-  private readonly readings = new CaptionReadings();
   private callbacks: OverlayCallbacks;
   private segments: TranscriptSegment[] = [];
   private autoScroll = true;
   private inActiveRoom = true;
   private captionDetected = false;
   private visualSettingsKey = '';
-  private tokenCache = new Map<string, AnalyzedToken[]>();
 
   // Dragging state
   private isDragging = false;
@@ -1304,7 +1294,7 @@ export class FloatingSubtitleOverlay {
   }
 
   public applySettings(settings: CaptionSettings): void {
-    void this.readings.refresh(settings.readingAppearance, () => {
+    void this.tokenRenderer.refreshReadings(settings.readingAppearance, () => {
       if (!this.disposed) this.renderSegmentsFull();
     });
     const prevVisualKey = this.visualSettingsKey;
@@ -1377,141 +1367,13 @@ export class FloatingSubtitleOverlay {
     this.syncJumpButtonVisibility();
   }
 
-  private getTokensCached(text: string): AnalyzedToken[] {
-    const existing = this.tokenCache.get(text);
-    if (existing) return existing;
-    const computed = analyzeChineseSentence(text);
-    this.tokenCache.set(text, computed);
-    if (this.tokenCache.size > 600) {
-      const firstKey = this.tokenCache.keys().next().value;
-      if (firstKey) this.tokenCache.delete(firstKey);
-    }
-    return computed;
-  }
-
-  private shouldRenderChineseRuby(text: string): boolean {
-    const src = this.settings.sourceLang || 'zh-TW';
-    if (!src.startsWith('zh') && src !== 'auto') {
-      return false;
-    }
-    return /[\u4e00-\u9fff]/.test(text) && !/[\u3040-\u30ff]/.test(text);
-  }
-
   private populateSourceWrap(srcWrap: HTMLElement, sourceText: string): void {
-    const doc = srcWrap.ownerDocument || document;
-    const previousChild = srcWrap.firstElementChild as HTMLElement | null;
-
-    if (this.shouldRenderChineseRuby(sourceText)) {
-      const zhLine = doc.createElement('div');
-      zhLine.className = `mbt-zh-line ${
-        this.settings.pinyinPosition === 'below' ? 'pinyin-below' : ''
-      }`;
-      const targetLang = this.settings.targetLang || 'vi';
-      let lineHasGloss = false;
-
-      const tokens = this.getTokensCached(sourceText);
-      tokens.forEach((tok, tIdx) => {
-        if (!tok.isChineseWord) {
-          const punct = doc.createElement('span');
-          const isClausePunct = CLAUSE_PUNCT_RE.test(tok.surface.trim());
-          const isLastToken = tIdx === tokens.length - 1;
-          punct.className = isClausePunct
-            ? `mbt-punct ${isLastToken ? 'is-last' : ''}`
-            : 'mbt-word';
-          punct.textContent = tok.surface;
-          zhLine.appendChild(punct);
-          return;
-        }
-
-        const styleInfo = evaluateTokenVisualStyle(tok, this.settings, EMPTY_SET, EMPTY_SET);
-        const wordEl = doc.createElement('span');
-        wordEl.className = `mbt-word ${styleInfo.colorType === 'high' ? 'tier-high' : ''}`;
-
-        this.readings.append(wordEl, tok, this.settings, styleInfo.showPinyin, 'mbt');
-
-        markLookupToken(
-          wordEl,
-          tok.surface,
-          tok.pinyin,
-          this.settings.wordLookupMode,
-          styleInfo.showLookup
-        );
-        const hz = doc.createElement('span');
-        hz.className = 'mbt-hz';
-        hz.textContent = tok.surface;
-        wordEl.appendChild(hz);
-
-        if (styleInfo.showInlineGloss) {
-          lineHasGloss = true;
-          wordEl.classList.add('has-word-gloss');
-          const gKey = glossItemKey(tok.surface, tok.pinyin);
-          wordEl.dataset.glossKey = gKey;
-          const glossEl = doc.createElement('span');
-          glossEl.className = 'mbt-gloss';
-          const cached = this.inlineGloss.getCached(tok.surface, tok.pinyin, targetLang);
-          if (cached !== undefined) {
-            glossEl.textContent = cached;
-          } else {
-            this.inlineGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
-              // Each occurrence has its own callback, even when the request is batched.
-              glossEl.textContent = gloss;
-            });
-          }
-          wordEl.appendChild(glossEl);
-        }
-
-        zhLine.appendChild(wordEl);
-      });
-
-      if (lineHasGloss) {
-        zhLine.classList.add('has-gloss');
-      }
-
-      if (previousChild?.classList.contains('mbt-zh-line')) {
-        // Preserve unchanged prefix token nodes during live speech updates so open lookup popups and focus do not drop.
-        previousChild.className = zhLine.className;
-        const previousTokens = Array.from(previousChild.children) as HTMLElement[];
-        const nextTokens = Array.from(zhLine.children) as HTMLElement[];
-        let prefix = 0;
-        while (prefix < previousTokens.length && prefix < nextTokens.length) {
-          const oldToken = previousTokens[prefix];
-          const newToken = nextTokens[prefix];
-          const oldHz = oldToken.querySelector('.mbt-hz');
-          const newHz = newToken.querySelector('.mbt-hz');
-          if (!oldHz && !newHz) {
-            if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) {
-              break;
-            }
-          } else if (
-            oldToken.className !== newToken.className ||
-            oldHz?.textContent !== newHz?.textContent ||
-            oldToken.querySelector('.mbt-py')?.textContent !== newToken.querySelector('.mbt-py')?.textContent ||
-            oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
-            oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
-            oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
-            oldToken.dataset.glossKey !== newToken.dataset.glossKey
-          ) {
-            break;
-          } else {
-            const oldGloss = oldToken.querySelector<HTMLElement>('.mbt-gloss');
-            const newGloss = newToken.querySelector<HTMLElement>('.mbt-gloss');
-            if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
-              oldGloss.textContent = newGloss.textContent;
-            }
-          }
-          prefix += 1;
-        }
-        previousTokens.slice(prefix).forEach((token) => token.remove());
-        previousChild.append(...nextTokens.slice(prefix));
-      } else {
-        srcWrap.replaceChildren(zhLine);
-      }
-    } else {
+    this.tokenRenderer.render(srcWrap, sourceText, this.settings, (doc, text) => {
       const srcEl = doc.createElement('div');
       srcEl.className = 'mbt-plain-src';
-      appendTextWithClauseGaps(srcEl, sourceText);
-      srcWrap.replaceChildren(srcEl);
-    }
+      appendTextWithClauseGaps(srcEl, text);
+      return srcEl;
+    });
   }
 
   private populateTranslationEl(viEl: HTMLElement, seg: TranscriptSegment): void {

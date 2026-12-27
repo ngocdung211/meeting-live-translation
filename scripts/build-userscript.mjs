@@ -24,6 +24,7 @@ const banner = `// ==UserScript==
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @connect      translate.googleapis.com
+// @connect      clients5.google.com
 // @connect      generativelanguage.googleapis.com
 // ==/UserScript==
 `;

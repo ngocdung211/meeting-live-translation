@@ -800,4 +800,137 @@ describe('Issue #37 Side Panel Settings & 3-section streaming Translate tab', ()
     expect(document.getElementById('translate-vocab-section')?.classList.contains('hidden')).toBe(true);
     expect(document.getElementById('translate-nuance-section')?.classList.contains('hidden')).toBe(true);
   });
+
+  it('syncs Source ⇄ Target quick switcher two-way with Settings, auto-swaps duplicates, and sends active pair instead of hardcoded vi', async () => {
+    const availability = vi.fn(async () => 'unavailable');
+    vi.stubGlobal('Translator', { availability, create: vi.fn() });
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          uiLocale: 'en',
+          sourceLang: 'en',
+          targetLang: 'zh-TW'
+        }
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    const tSrc = document.getElementById('sel-translate-source-lang') as HTMLSelectElement;
+    const tTgt = document.getElementById('sel-translate-target-lang') as HTMLSelectElement;
+    const swapBtn = document.getElementById('btn-translate-swap-langs') as HTMLButtonElement;
+    const sSrc = document.getElementById('sel-source-lang') as HTMLSelectElement;
+    const sTgt = document.getElementById('sel-target-lang') as HTMLSelectElement;
+
+    await vi.waitFor(() => expect(tSrc.value).toBe('en'));
+    expect(tTgt.value).toBe('zh-TW');
+    expect(swapBtn.disabled).toBe(false);
+    await vi.waitFor(() =>
+      expect(availability).toHaveBeenCalledWith({ sourceLanguage: 'en', targetLanguage: 'zh-Hant' })
+    );
+    expect(document.getElementById('lbl-local-translator-status')?.textContent).toContain('en→zh-TW');
+
+    // Swap button flips en -> zh-TW to zh-TW -> en and syncs Settings dropdowns
+    swapBtn.click();
+    await vi.waitFor(() => {
+      expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'zh-TW', targetLang: 'en' });
+      expect(sSrc.value).toBe('zh-TW');
+      expect(sTgt.value).toBe('en');
+    });
+
+    // Picking duplicate non-auto target auto-swaps source
+    tTgt.value = 'zh-TW';
+    tTgt.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'en', targetLang: 'zh-TW' });
+      expect(tSrc.value).toBe('en');
+      expect(sSrc.value).toBe('en');
+      expect(sTgt.value).toBe('zh-TW');
+    });
+
+    // Selecting from Settings tab syncs back to Translate quick switcher
+    sTgt.value = 'zh-CN';
+    sTgt.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(tTgt.value).toBe('zh-CN');
+      expect(availability).toHaveBeenCalledWith({ sourceLanguage: 'en', targetLanguage: 'zh-Hans' });
+    });
+
+    // Translate request uses active en -> zh-CN, not hardcoded vi
+    const textarea = document.getElementById('inp-translate-source') as HTMLTextAreaElement;
+    textarea.value = 'Hello';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    env.sendMessage.mockClear();
+    document.getElementById('btn-translate-local')?.click();
+    await vi.waitFor(() =>
+      expect(env.sendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'TRANSLATE_PAGE_TEXT',
+          sourceLanguage: 'en',
+          targetLanguage: 'zh-CN'
+        })
+      )
+    );
+
+    // Selecting auto disables swap button
+    tSrc.value = 'auto';
+    tSrc.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(swapBtn.disabled).toBe(true));
+  });
+
+  it('displays optional history language pairs, stays compatible with legacy entries, and updates history labels live on locale toggle', async () => {
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: { ...DEFAULT_SETTINGS, uiLocale: 'vi', sourceLang: 'en', targetLang: 'zh-TW' },
+        translationHistoryEnabled: true
+      }
+    });
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    const { recordTranslation } = await import('../src/shared/translation-history');
+    await recordTranslation('legacy source', 'legacy result', false, true);
+    await recordTranslation('Hello', '你好', false, true, 'en', 'zh-TW');
+
+    const panel = document.getElementById('translation-history') as HTMLDetailsElement;
+    const summary = panel.querySelector('summary')!;
+    const search = document.getElementById('history-search') as HTMLInputElement;
+    const clearBtn = document.getElementById('history-clear') as HTMLButtonElement;
+    const list = document.getElementById('history-list')!;
+    const label = document.getElementById('history-enabled')!.closest('label')!;
+
+    await vi.waitFor(() => expect(summary.textContent).toBe('Lịch sử dịch'));
+    panel.querySelector('summary')!.click();
+    await vi.waitFor(() => expect(list.children).toHaveLength(2));
+    expect(list.textContent).toContain('en → zh-TW');
+    expect(list.textContent).not.toContain('undefined');
+    expect(list.querySelector('[data-history-copy]')?.textContent).toBe('Sao chép');
+    expect(list.querySelector('[data-history-retry]')?.textContent).toBe('Dịch lại');
+    expect(list.querySelector('[data-history-delete]')?.textContent).toBe('Xóa');
+    expect(clearBtn.textContent).toBe('Xóa tất cả');
+    expect(search.placeholder).toBe('Tìm trong lịch sử');
+
+    // Toggle Interface Language live to EN
+    document.getElementById('btn-ui-lang')?.click();
+    await vi.waitFor(() => {
+      expect(summary.textContent).toBe('Translation history');
+      expect(search.placeholder).toBe('Search history');
+      expect(search.getAttribute('aria-label')).toBe('Search history');
+      expect(clearBtn.textContent).toBe('Clear all');
+      expect(list.querySelector('[data-history-copy]')?.textContent).toBe('Copy');
+      expect(list.querySelector('[data-history-retry]')?.textContent).toBe('Retranslate');
+      expect(list.querySelector('[data-history-delete]')?.textContent).toBe('Delete');
+      expect(label.textContent?.trim()).toBe('Save translations on this device (last 500)');
+    });
+    expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'en' });
+
+    // Toggle back to VI — must not duplicate checkbox label text
+    document.getElementById('btn-ui-lang')?.click();
+    await vi.waitFor(() => {
+      expect(summary.textContent).toBe('Lịch sử dịch');
+      expect(label.textContent?.trim()).toBe('Lưu 500 bản dịch gần nhất trên thiết bị');
+    });
+  });
 });

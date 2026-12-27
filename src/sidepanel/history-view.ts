@@ -1,26 +1,47 @@
 import { deleteHistory, historyEnabled, readHistory } from '../shared/translation-history';
 
+export interface HistoryViewController {
+  applyLocale(en: boolean): void;
+}
+
 export function setupHistory(
-  en: boolean,
+  initialEn: boolean,
   copy: (text: string) => Promise<boolean>,
   retry: (source: string, localOnly: boolean) => void
-): void {
+): HistoryViewController {
   const panel = document.querySelector<HTMLDetailsElement>('#translation-history');
-  if (!panel) return;
+  if (!panel) return { applyLocale() {} };
   const enabled = panel.querySelector<HTMLInputElement>('#history-enabled')!;
   const search = panel.querySelector<HTMLInputElement>('#history-search')!;
   const clear = panel.querySelector<HTMLButtonElement>('#history-clear')!;
   const list = panel.querySelector<HTMLElement>('#history-list')!;
   const status = panel.querySelector<HTMLElement>('[role=status]')!;
-  panel.querySelector('summary')!.textContent = en ? 'Translation history' : 'Lịch sử dịch';
-  enabled.after(en ? ' Save translations on this device (last 500)' : ' Lưu 500 bản dịch gần nhất trên thiết bị');
-  search.placeholder = en ? 'Search history' : 'Tìm trong lịch sử';
-  search.setAttribute('aria-label', search.placeholder);
-  clear.textContent = en ? 'Clear all' : 'Xóa tất cả';
+  const summary = panel.querySelector('summary')!;
+
+  let enabledLabel = panel.querySelector<HTMLElement>('#history-enabled-label');
+  if (!enabledLabel) {
+    enabledLabel = document.createElement('span');
+    enabledLabel.id = 'history-enabled-label';
+    enabled.after(enabledLabel);
+  }
+
+  let en = initialEn;
   let revision = 0;
+
+  function applyStaticLabels() {
+    summary.textContent = en ? 'Translation history' : 'Lịch sử dịch';
+    enabledLabel!.textContent = en
+      ? ' Save translations on this device (last 500)'
+      : ' Lưu 500 bản dịch gần nhất trên thiết bị';
+    search.placeholder = en ? 'Search history' : 'Tìm trong lịch sử';
+    search.setAttribute('aria-label', search.placeholder);
+    clear.textContent = en ? 'Clear all' : 'Xóa tất cả';
+  }
+
   function failed() {
     status.textContent = en ? 'Cannot access history.' : 'Không thể truy cập lịch sử.';
   }
+
   async function render() {
     const current = ++revision;
     if (!panel?.open) return;
@@ -32,9 +53,17 @@ export function setupHistory(
     for (const entry of entries) {
       if (![entry.source, entry.result].some(text => text.toLowerCase().includes(query))) continue;
       const item = document.createElement('article');
-      const time = document.createElement('small');
-      time.textContent = new Date(entry.time).toLocaleString();
-      item.append(time);
+      const meta = document.createElement('small');
+      const pair =
+        entry.sourceLanguage && entry.targetLanguage
+          ? ` · ${entry.sourceLanguage} → ${entry.targetLanguage}`
+          : entry.targetLanguage
+          ? ` · → ${entry.targetLanguage}`
+          : entry.sourceLanguage
+          ? ` · ${entry.sourceLanguage}`
+          : '';
+      meta.textContent = `${new Date(entry.time).toLocaleString()}${pair}`;
+      item.append(meta);
       for (const text of [entry.source, entry.result]) {
         const line = document.createElement('div');
         line.textContent = text;
@@ -57,6 +86,9 @@ export function setupHistory(
       list.append(item);
     }
   }
+
+  applyStaticLabels();
+
   enabled.onchange = async () => {
     enabled.disabled = true;
     try {
@@ -85,4 +117,12 @@ export function setupHistory(
     if (changes.translationHistoryUpdated) render().catch(failed);
     if (changes.translationHistoryEnabled) enabled.checked = changes.translationHistoryEnabled.newValue === true;
   });
+
+  return {
+    applyLocale(nextEn: boolean) {
+      en = nextEn;
+      applyStaticLabels();
+      if (panel.open) render().catch(failed);
+    }
+  };
 }

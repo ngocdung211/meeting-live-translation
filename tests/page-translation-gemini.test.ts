@@ -380,4 +380,84 @@ describe('Gemini SSE streaming, structured study notes, context, and two-tier ti
       translatedText: 'Giải thích ngữ pháp và tiếng lóng.'
     });
   });
+
+  it('generalizes prompts for en -> zh-TW/zh-CN (no pinyin, regional script discipline) and target-language explain mode', async () => {
+    vi.stubGlobal('navigator', { onLine: true });
+    const capturedPrompts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as {
+        systemInstruction?: { parts?: Array<{ text: string }> };
+        contents?: Array<{ parts?: Array<{ text: string }> }>;
+      };
+      capturedPrompts.push(
+        body.systemInstruction?.parts?.[0]?.text || body.contents?.[0]?.parts?.[0]?.text || ''
+      );
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [{
+              text: '[TRANSLATION]\n這項權衡很關鍵。\n[VOCAB]\n- trade-off: 權衡'
+            }]
+          }
+        }]
+      });
+    }));
+
+    // en -> zh-TW with study notes
+    const twRes = await translatePageTextViaGemini(
+      'This trade-off is crucial.',
+      makeSettings({ liveModel: 'gemini-3.1-flash-lite', sourceLang: 'en', targetLang: 'zh-TW' }),
+      { requestId: 'mt-tw', includeStudy: true }
+    );
+    expect(capturedPrompts[0]).toContain('English-to-Traditional Chinese');
+    expect(capturedPrompts[0]).not.toContain('Chinese-to-');
+    expect(capturedPrompts[0]).not.toMatch(/Taiwanese idioms/i);
+    expect(capturedPrompts[0]).toMatch(/Traditional Chinese|繁體中文/);
+    expect(capturedPrompts[0]).toMatch(/軟體|資訊|影片/);
+    expect(capturedPrompts[0]).not.toMatch(/word \(pinyin\)/i);
+    expect(capturedPrompts[0]).toMatch(/phrase: Traditional Chinese meaning/i);
+    expect(twRes).toMatchObject({
+      ok: true,
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-TW',
+      vocab: [{ word: 'trade-off', pinyin: '', meaning: '權衡' }]
+    });
+
+    // en -> zh-CN with study notes
+    await translatePageTextViaGemini(
+      'Software quality matters.',
+      makeSettings({ liveModel: 'gemini-3.1-flash-lite', sourceLang: 'en', targetLang: 'zh-CN' }),
+      { requestId: 'mt-cn', includeStudy: true }
+    );
+    expect(capturedPrompts[1]).toContain('English-to-Simplified Chinese');
+    expect(capturedPrompts[1]).toMatch(/Simplified Chinese|简体中文/);
+    expect(capturedPrompts[1]).toMatch(/软件|信息|视频/);
+    expect(capturedPrompts[1]).not.toMatch(/word \(pinyin\)/i);
+
+    // en -> zh-TW explain mode
+    await translatePageTextViaGemini(
+      'Break a leg!',
+      makeSettings({ liveModel: 'gemini-3.1-flash-lite', sourceLang: 'en', targetLang: 'zh-TW' }),
+      { requestId: 'mt-exp-tw', explain: true }
+    );
+    expect(capturedPrompts[2]).toContain('Explain in concise Traditional Chinese');
+    expect(capturedPrompts[2]).not.toContain('Explain in concise Vietnamese');
+
+    // zh-TW -> en study mode keeps (pinyin)
+    await translatePageTextViaGemini(
+      '你是用雞腿換來的駕照嗎？',
+      makeSettings({ liveModel: 'gemini-3.1-flash-lite', sourceLang: 'zh-TW', targetLang: 'en' }),
+      { requestId: 'mt-zh-en', includeStudy: true }
+    );
+    expect(capturedPrompts[3]).toContain('Traditional Chinese-to-English');
+    expect(capturedPrompts[3]).toMatch(/word \(pinyin\): English meaning/);
+
+    // zh-TW -> en explain mode
+    await translatePageTextViaGemini(
+      '你是用雞腿換來的駕照嗎？',
+      makeSettings({ liveModel: 'gemini-3.1-flash-lite', sourceLang: 'zh-TW', targetLang: 'en' }),
+      { requestId: 'mt-exp-en', explain: true }
+    );
+    expect(capturedPrompts[4]).toContain('Explain in concise English');
+  });
 });

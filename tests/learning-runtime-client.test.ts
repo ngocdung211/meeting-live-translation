@@ -240,4 +240,30 @@ describe('LearningRuntimeClient', () => {
     await expect(client.openSettingsInSidePanel('ai')).resolves.toBeUndefined();
     await expect(client.openDictionaryDetails({ word: '你好' })).resolves.toBeUndefined();
   });
+
+  it('formats fallback translatePageText errors in the active Interface Language', async () => {
+    const clientEn = createLearningRuntimeClient(async () => undefined, { getLocale: () => 'en' });
+    const errEn = await clientEn.translatePageText({ requestId: 'loc-en', text: 'Hello' });
+    expect(errEn.ok).toBe(false);
+    if (!errEn.ok) {
+      expect(errEn.error).toBe('Gemini translation failed. Please retry.');
+    }
+
+    const clientVi = createLearningRuntimeClient(async () => undefined, { getLocale: () => 'vi' });
+    const errVi = await clientVi.translatePageText({ requestId: 'loc-vi', text: '你好' });
+    expect(errVi.ok).toBe(false);
+    if (!errVi.ok) {
+      expect(errVi.error).toBe('Dịch qua Gemini thất bại. Vui lòng thử lại.');
+    }
+
+    const errOverride = await clientEn.translatePageText({
+      requestId: 'loc-override',
+      text: '你好',
+      locale: 'vi'
+    });
+    expect(errOverride.ok).toBe(false);
+    if (!errOverride.ok) {
+      expect(errOverride.error).toBe('Dịch qua Gemini thất bại. Vui lòng thử lại.');
+    }
+  });
 });

@@ -1058,6 +1058,20 @@
           <span id="lbl-translate-char-count" class="translate-char-count">0 / 5.000</span>
         </div>
 
+        <div class="translate-pair-bar">
+          <label class="sr-only" for="sel-translate-source-lang" data-i18n="lblSourceLang">Dịch từ</label>
+          <select id="sel-translate-source-lang" class="row-select translate-pair-select"></select>
+          <button
+            id="btn-translate-swap-langs"
+            type="button"
+            class="btn btn-xs translate-swap-btn"
+            aria-label="Hoán đổi ngôn ngữ"
+            title="Hoán đổi ngôn ngữ"
+          >⇄</button>
+          <label class="sr-only" for="sel-translate-target-lang" data-i18n="lblTargetLang">Dịch sang</label>
+          <select id="sel-translate-target-lang" class="row-select translate-pair-select"></select>
+        </div>
+
         <label class="sr-only" for="inp-translate-source" data-i18n="lblTranslateSource">
           Đoạn văn tiếng Trung cần dịch
         </label>
@@ -1154,7 +1168,7 @@
         </article>
         <details id="translation-history">
           <summary></summary>
-          <label><input id="history-enabled" type="checkbox" disabled /></label>
+          <label><input id="history-enabled" type="checkbox" disabled /><span id="history-enabled-label"></span></label>
           <div class="translate-actions-row">
             <input id="history-search" type="search" />
             <button id="history-clear" class="btn btn-xs" disabled></button>

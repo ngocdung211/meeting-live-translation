@@ -1,11 +1,12 @@
-import { translateWithGoogle } from '../shared/google-translate';
+import { detectGoogleSourceLang, translateWithGoogle } from '../shared/google-translate';
 import { recordTranslation } from '../shared/translation-history';
 import {
-  detectChineseSourceCandidates,
   formatPageTranslationError,
   formatPageTranslationProviderLabel,
   hashPageTranslationContext,
   PAGE_TRANSLATION_STUDY_MAX_CHARS,
+  resolveLocalSourceCandidates,
+  resolveLocalTargetCandidates,
   validatePageTranslationText,
   type LocalAvailabilityProbe,
   type PageTranslationProvider,
@@ -115,13 +116,16 @@ export function cancelPageTranslationRequest(requestId: string): void {
 
 export async function checkLocalTranslatorAvailability(
   sourceLanguage?: string,
-  targetLanguage = 'vi'
+  targetLanguage?: string,
+  text = ''
 ): Promise<LocalAvailabilityProbe> {
-  const candidates = detectChineseSourceCandidates('', sourceLanguage);
+  const candidates = resolveLocalSourceCandidates(text, sourceLanguage);
+  const resolvedTarget = (targetLanguage || '').trim() || 'en';
+  const targetCandidates = resolveLocalTargetCandidates(resolvedTarget);
   const fallback: LocalAvailabilityProbe = {
     availability: 'unsupported',
-    sourceLanguage: candidates[0] || 'zh-Hant',
-    targetLanguage
+    sourceLanguage: candidates[0] || sourceLanguage || 'auto',
+    targetLanguage: targetCandidates[0] || resolvedTarget
   };
 
   if (await hasExtensionContext('SIDE_PANEL')) {
@@ -129,7 +133,7 @@ export async function checkLocalTranslatorAvailability(
       .sendMessage({
         type: 'SIDEPANEL_CHECK_TRANSLATOR',
         sourceLanguage,
-        targetLanguage
+        targetLanguage: resolvedTarget
       })
       .catch(() => null)) as (LocalAvailabilityProbe & { ok?: boolean }) | null;
     if (res?.ok && res.availability) {
@@ -148,7 +152,7 @@ export async function checkLocalTranslatorAvailability(
     .sendMessage({
       type: 'OFFSCREEN_CHECK_TRANSLATOR',
       sourceLanguage,
-      targetLanguage
+      targetLanguage: resolvedTarget
     })
     .catch(() => null)) as (LocalAvailabilityProbe & { ok?: boolean }) | null;
 
@@ -213,12 +217,17 @@ export async function commitLocalPageTranslation(
     false
   );
 
+  const sourceLanguage =
+    (message.sourceLanguage || '').trim() ||
+    resolveLocalSourceCandidates(validation.text, settings.sourceLang)[0];
+  const targetLanguage = (message.targetLanguage || settings.targetLang || '').trim() || 'en';
+
   if (settings.pageTranslationCacheEnabled) {
     await setCachedPageTranslation(
       {
         sourceText: validation.text,
-        sourceLanguage: message.sourceLanguage || 'zh-Hant',
-        targetLanguage: message.targetLanguage || 'vi',
+        sourceLanguage,
+        targetLanguage,
         provider: 'local_translator',
         translatedText,
         includeStudy,
@@ -230,7 +239,14 @@ export async function commitLocalPageTranslation(
 
   const manual = message.manual === true;
   const restricted = !manual || localOnly;
-  await recordTranslation(validation.text, translatedText, restricted, manual).catch(() => {});
+  await recordTranslation(
+    validation.text,
+    translatedText,
+    restricted,
+    manual,
+    sourceLanguage,
+    targetLanguage
+  ).catch(() => {});
   return { ok: true };
 }
 
@@ -275,9 +291,10 @@ export async function coordinatePageTranslation(
 
   const started = Date.now();
   const text = validation.text;
-  const targetLanguage = 'vi';
-  const sourceLanguage = settings.sourceLang || 'zh-TW';
-  const sourceCandidates = detectChineseSourceCandidates(text, message.sourceLanguage);
+  const targetLanguage = (message.targetLanguage || settings.targetLang || '').trim() || 'en';
+  const sourceLanguage = (message.sourceLanguage || settings.sourceLang || '').trim() || 'auto';
+  const sourceCandidates = resolveLocalSourceCandidates(text, sourceLanguage);
+  const googleSourceLang = detectGoogleSourceLang(text, sourceLanguage);
   const mode = settings.pageTranslationMode ?? 'auto_local';
   const localOnly = mode === 'local_only' || message.mode === 'local_only' ||
     isHostnameBlacklisted(hostname, settings.localOnlySites);
@@ -344,7 +361,10 @@ export async function coordinatePageTranslation(
       if (!last.ok) {
         if (!local && globalThis.navigator?.onLine === false) continue;
         if (local) {
-          last = await translateLocally({ ...message, requestId, text, targetLanguage }, settings);
+          last = await translateLocally(
+            { ...message, requestId, text, sourceLanguage, targetLanguage },
+            settings
+          );
           if (!last.ok) localFailure = last;
         } else if (provider === 'gemini') {
           last = await translatePageTextViaGemini(text, settings, {
@@ -362,7 +382,7 @@ export async function coordinatePageTranslation(
         } else {
           try {
             const googleResult = await translateWithGoogle(text, {
-              sourceLang: 'zh-TW',
+              sourceLang: googleSourceLang,
               targetLang: targetLanguage,
               signal,
               timeoutMs: 5000,
@@ -407,7 +427,15 @@ export async function coordinatePageTranslation(
       if (!explain) {
         // Keep site restrictions on replay without storing the page URL.
         const restricted = !manual || localOnly;
-        await recordTranslation(text, last.translatedText, restricted, manual).catch(() => {});
+        const recordedSource = sourceLanguage === 'auto' ? last.sourceLanguage || sourceLanguage : sourceLanguage;
+        await recordTranslation(
+          text,
+          last.translatedText,
+          restricted,
+          manual,
+          recordedSource,
+          targetLanguage
+        ).catch(() => {});
       }
       if (signal.aborted) return failure('CANCELLED');
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };
@@ -432,7 +460,8 @@ async function translateLocally(message: PageRequest, settings: ExtensionSetting
         requestId,
         text,
         sourceLanguage: message.sourceLanguage,
-        targetLanguage
+        targetLanguage,
+        locale
       })
       .catch(() => null)) as PageTranslationResult | null;
     if (sidePanelReply && typeof sidePanelReply.ok === 'boolean') {
@@ -449,7 +478,8 @@ async function translateLocally(message: PageRequest, settings: ExtensionSetting
           requestId,
           text,
           sourceLanguage: message.sourceLanguage,
-          targetLanguage
+          targetLanguage,
+          locale
         })
         .catch(() => null)) as PageTranslationResult | null;
       if (offscreenReply && typeof offscreenReply.ok === 'boolean') {
@@ -474,7 +504,7 @@ async function translateLocally(message: PageRequest, settings: ExtensionSetting
       code: 'LOCAL_UNAVAILABLE',
       error: formatPageTranslationError('LOCAL_UNAVAILABLE', locale),
       availability: 'unsupported',
-      sourceLanguage: message.sourceLanguage || 'zh-Hant',
+      sourceLanguage: message.sourceLanguage || resolveLocalSourceCandidates(text, message.sourceLanguage)[0],
       targetLanguage,
       canOfferRemoteFallback: false
     };

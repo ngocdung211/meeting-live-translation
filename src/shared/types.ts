@@ -774,6 +774,7 @@ export type RuntimeMessage =
       text: string;
       sourceLanguage?: string;
       targetLanguage?: string;
+      locale?: UiLocale;
     }
   | {
       type: 'SIDEPANEL_CHECK_TRANSLATOR';
@@ -790,6 +791,7 @@ export type RuntimeMessage =
       text: string;
       sourceLanguage?: string;
       targetLanguage?: string;
+      locale?: UiLocale;
     }
   | {
       type: 'OFFSCREEN_CHECK_TRANSLATOR';

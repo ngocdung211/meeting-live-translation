@@ -1,7 +1,8 @@
+import { formatHanVietLabel } from '../shared/dictionary-types';
 import type { AnnotateReadingFn } from '../shared/learning-runtime-client';
 import { highlightReading, readingVisibility } from '../shared/learning-readings';
 import { normalizeReadingAppearance } from '../shared/types';
-import type { ReadingAnnotationToken, ReadingAppearance, ReadingMode } from '../shared/types';
+import type { ReadingAnnotationToken, ReadingAppearance, ReadingMode, UiLocale } from '../shared/types';
 import { isExcludedWebTarget } from './exclusions';
 
 export type { AnnotateReadingFn };
@@ -220,6 +221,7 @@ export class ReadingModeAnnotator {
   private readonly mutationDelayMs: number;
 
   private mode: ReadingMode = 'off';
+  private uiLocale: UiLocale = 'vi';
   private appearance = normalizeReadingAppearance();
   private known = new Set<string>();
   private destroyed = false;
@@ -258,11 +260,18 @@ export class ReadingModeAnnotator {
     return this.mode;
   }
 
-  async setMode(nextMode: ReadingMode, appearance: ReadingAppearance = {}, known: string[] = []): Promise<void> {
+  async setMode(
+    nextMode: ReadingMode,
+    appearance: ReadingAppearance = {},
+    known: string[] = [],
+    uiLocale: UiLocale = 'vi'
+  ): Promise<void> {
     if (this.destroyed) return;
     const normalized = normalizeReadingAppearance(appearance);
-    if (nextMode === this.mode && JSON.stringify(this.appearance) === JSON.stringify(normalized)
+    if (nextMode === this.mode && uiLocale === this.uiLocale
+      && JSON.stringify(this.appearance) === JSON.stringify(normalized)
       && this.known.size === known.length && known.every(word => this.known.has(word))) return;
+    this.uiLocale = uiLocale;
     this.appearance = normalized;
     this.known = new Set(known);
 
@@ -671,7 +680,7 @@ export class ReadingModeAnnotator {
         below.textContent = hanViet;
         if (token.hanVietSource) {
           below.dataset.source = token.hanVietSource;
-          ruby.title = token.hanVietSource === 'curated' ? 'Hán Việt' : 'Hán Việt (ghép theo chữ)';
+          ruby.title = formatHanVietLabel(token.hanVietSource, this.uiLocale);
         }
         ruby.append(below);
       }

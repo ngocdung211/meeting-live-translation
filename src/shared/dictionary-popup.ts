@@ -3,6 +3,9 @@ import {
   type DictionaryExampleSource,
   type DictionaryReading,
   type DictionarySense,
+  formatHanVietLabel,
+  formatMachineReadingBadge,
+  localizeEntryForDisplay,
   sortDictionaryReadings
 } from './dictionary-types';
 import {
@@ -11,7 +14,7 @@ import {
 } from './learning-runtime-client';
 import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import { speakChineseText, type SpeechPlaybackResult, type SpeechSettings } from './speech';
-import type { WebLearningPublicSettings } from './types';
+import { getTargetLanguageLabel, type WebLearningPublicSettings } from './types';
 
 const SYNSET_POS_LABELS: Record<string, { vi: string; en: string }> = {
   n: { vi: 'Danh từ', en: 'Noun' },
@@ -282,7 +285,11 @@ export const POPUP_STYLES = `
   }
 `;
 
-function appendSenses(list: HTMLOListElement, senses: DictionarySense[]): void {
+function appendSenses(
+  list: HTMLOListElement,
+  senses: DictionarySense[],
+  showExamples: boolean
+): void {
   const document = list.ownerDocument;
   for (const sense of senses) {
     const item = document.createElement('li');
@@ -293,7 +300,7 @@ function appendSenses(list: HTMLOListElement, senses: DictionarySense[]): void {
       item.append(tag, ' ');
     }
     item.append(sense.meaning);
-    if (sense.example) {
+    if (showExamples && sense.example) {
       const example = document.createElement('small');
       example.className = 'mbt-lookup-example';
       example.textContent = sense.example.join(' — ');
@@ -316,9 +323,16 @@ function appendReading(
   parent: HTMLElement,
   reading: DictionaryReading,
   en: boolean,
+  targetLang: string,
   translate: (pinyin: string) => Promise<string[]>
 ): void {
   const document = parent.ownerDocument;
+  const uiLocale = en ? 'en' : 'vi';
+  const isEnglishTarget = targetLang.startsWith('en');
+  const isVietnameseTarget = targetLang.startsWith('vi');
+  const targetLabel = getTargetLanguageLabel(targetLang, uiLocale);
+  const targetLabelVi = targetLabel.replace(/^Tiếng/, 'tiếng');
+
   const title = document.createElement('h4');
   title.textContent = reading.pinyin;
   if (reading.source === 'cedict') {
@@ -329,27 +343,31 @@ function appendReading(
   } else if (reading.source === 'machine') {
     const tag = document.createElement('span');
     tag.className = 'mbt-lookup-tag';
-    tag.textContent = en ? 'Vietnamese · machine' : 'Dịch máy';
+    tag.textContent = formatMachineReadingBadge(targetLang, uiLocale);
     title.append(' ', tag);
   }
 
   const list = document.createElement('ol');
-  appendSenses(list, reading.senses.slice(0, 2));
+  appendSenses(list, reading.senses.slice(0, 2), isVietnameseTarget);
   parent.append(title, list);
-  if (reading.source === 'cedict') {
+  if (reading.source === 'cedict' && !isEnglishTarget) {
     const translateButton = document.createElement('button');
     translateButton.type = 'button';
     translateButton.className = 'mbt-lookup-translate';
-    translateButton.textContent = en ? 'Translate meanings to Vietnamese' : 'Dịch các nghĩa sang tiếng Việt';
+    translateButton.textContent = en
+      ? `Translate meanings to ${targetLabel}`
+      : `Dịch các nghĩa sang ${targetLabelVi}`;
     translateButton.addEventListener('click', async () => {
       translateButton.disabled = true;
       translateButton.textContent = en ? 'Translating…' : 'Đang dịch…';
       try {
         const meanings = await translate(reading.pinyin);
         const label = document.createElement('b');
-        label.textContent = en ? 'Vietnamese · machine translation' : 'Nghĩa tiếng Việt · dịch máy';
+        label.textContent = en
+          ? `${targetLabel} · machine translation`
+          : `Nghĩa ${targetLabelVi} · dịch máy`;
         const translated = document.createElement('ol');
-        appendSenses(translated, meanings.map((meaning) => ({ meaning })));
+        appendSenses(translated, meanings.map((meaning) => ({ meaning })), false);
         translateButton.replaceWith(label, translated);
       } catch {
         translateButton.textContent = en ? 'Try translating again' : 'Thử dịch lại';
@@ -362,13 +380,13 @@ function appendReading(
     const extra = disclosure(parent, en ? 'More meanings' : 'Xem thêm nghĩa');
     const rest = document.createElement('ol');
     rest.start = 3;
-    appendSenses(rest, reading.senses.slice(2));
+    appendSenses(rest, reading.senses.slice(2), isVietnameseTarget);
     extra.append(rest);
   }
-  if (reading.english?.length) {
+  if (!isEnglishTarget && reading.english?.length) {
     const extra = disclosure(parent, en ? 'English reference' : 'Đối chiếu nghĩa tiếng Anh');
     const english = document.createElement('ol');
-    appendSenses(english, reading.english.map((meaning) => ({ meaning })));
+    appendSenses(english, reading.english.map((meaning) => ({ meaning })), false);
     extra.append(english);
   }
 }
@@ -387,22 +405,34 @@ export function renderDictionaryEntry(
   entry: DictionaryEntry,
   context: DictionaryContext,
   en: boolean,
-  translate: (pinyin: string) => Promise<string[]>
+  translate: (pinyin: string) => Promise<string[]>,
+  targetLang?: string
 ): void {
   const document = parent.ownerDocument;
+  const uiLocale = en ? 'en' : 'vi';
+  const activeTargetLang = (targetLang ?? uiLocale).trim() || uiLocale;
+  const isEnglishTarget = activeTargetLang.startsWith('en');
+  const isVietnameseTarget = activeTargetLang.startsWith('vi');
+  const resolvedEntry = localizeEntryForDisplay(entry, activeTargetLang);
   parent.replaceChildren();
 
-  const contextual = entry.word === '行' && /(?:這樣|这样)$/.test(context.before) && /^[吗嗎]/.test(context.after);
+  const contextual = resolvedEntry.word === '行' && /(?:這樣|这样)$/.test(context.before) && /^[吗嗎]/.test(context.after);
   const preferred = contextual ? 'xíng' : context.pinyin.trim();
-  const readings = sortDictionaryReadings(entry.readings, preferred);
-  for (const reading of readings.slice(0, 2)) appendReading(parent, reading, en, translate);
+  const readings = sortDictionaryReadings(resolvedEntry.readings, preferred, {
+    preferCurated: !isEnglishTarget
+  });
+  for (const reading of readings.slice(0, 2)) {
+    appendReading(parent, reading, en, activeTargetLang, translate);
+  }
   if (readings.length > 2) {
     const extra = disclosure(parent, en ? 'More pronunciations' : 'Xem thêm cách đọc');
-    for (const reading of readings.slice(2)) appendReading(extra, reading, en, translate);
+    for (const reading of readings.slice(2)) {
+      appendReading(extra, reading, en, activeTargetLang, translate);
+    }
   }
 
-  const trad = (entry.traditional || entry.word).trim();
-  const simp = (entry.simplified || entry.word).trim();
+  const trad = (resolvedEntry.traditional || resolvedEntry.word).trim();
+  const simp = (resolvedEntry.simplified || resolvedEntry.word).trim();
   const variant = document.createElement('small');
   variant.className = 'mbt-lookup-variants mbt-lookup-example';
   if (trad !== simp) {
@@ -413,21 +443,15 @@ export function renderDictionaryEntry(
     variant.textContent = en ? `Trad / Simp: ${trad}` : `Phồn / Giản: ${trad}`;
   }
 
-
-  if (entry.hanViet?.reading) {
+  if (resolvedEntry.hanViet?.reading) {
     const hvRow = document.createElement('div');
     hvRow.className = 'mbt-lookup-hanviet';
-    const isDerived = entry.hanViet.source === 'character-derived';
     const hvLabel = document.createElement('span');
     hvLabel.className = 'mbt-lookup-tag';
-    hvLabel.textContent = isDerived
-      ? en
-        ? 'Hán Việt (character-derived)'
-        : entry.hanViet.label || 'Hán Việt (ghép theo chữ)'
-      : entry.hanViet.label || 'Hán Việt';
+    hvLabel.textContent = formatHanVietLabel(resolvedEntry.hanViet.source, uiLocale);
     const hvValue = document.createElement('span');
     hvValue.className = 'mbt-lookup-hanviet-value';
-    hvValue.textContent = entry.hanViet.reading;
+    hvValue.textContent = resolvedEntry.hanViet.reading;
     hvRow.append(hvLabel, ' ', hvValue);
     parent.append(hvRow);
   }
@@ -441,56 +465,69 @@ export function renderDictionaryEntry(
     label.textContent = en ? 'In this phrase' : 'Trong câu này';
     const example = document.createElement('div');
     const phrase = context.before.slice(-2) + '行' + context.after[0];
-    example.textContent = `${phrase}？ — xíng · được, ổn`;
+    example.textContent = en
+      ? `${phrase}？ — xíng · OK, all right`
+      : `${phrase}？ — xíng · được, ổn`;
     card.append(label, example);
     parent.append(card);
   }
 
-  const lexicalDetails = disclosure(parent, en ? 'Examples & Synonyms' : 'Ví dụ & Từ đồng nghĩa');
+  const lexicalDetails = disclosure(
+    parent,
+    isVietnameseTarget
+      ? en
+        ? 'Examples & Synonyms'
+        : 'Ví dụ & Từ đồng nghĩa'
+      : en
+        ? 'Synonyms'
+        : 'Từ đồng nghĩa'
+  );
   lexicalDetails.className = 'mbt-lookup-lexical-details';
 
-  const exHeading = document.createElement('h3');
-  exHeading.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
-  lexicalDetails.append(exHeading);
-  if (entry.examples?.length) {
-    const exList = document.createElement('ul');
-    for (const ex of entry.examples) {
-      const li = document.createElement('li');
-      const srcTag = document.createElement('span');
-      srcTag.className = 'mbt-lookup-tag';
-      srcTag.textContent = exampleSourceLabel(ex.source, en);
-      li.append(srcTag, ' ', ex.chinese);
-      if (ex.pinyin?.trim()) {
-        const py = document.createElement('small');
-        py.className = 'mbt-lookup-example-py';
-        py.textContent = ex.pinyin.trim();
-        li.append(py);
+  if (isVietnameseTarget) {
+    const exHeading = document.createElement('h3');
+    exHeading.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
+    lexicalDetails.append(exHeading);
+    if (resolvedEntry.examples?.length) {
+      const exList = document.createElement('ul');
+      for (const ex of resolvedEntry.examples) {
+        const li = document.createElement('li');
+        const srcTag = document.createElement('span');
+        srcTag.className = 'mbt-lookup-tag';
+        srcTag.textContent = exampleSourceLabel(ex.source, en);
+        li.append(srcTag, ' ', ex.chinese);
+        if (ex.pinyin?.trim()) {
+          const py = document.createElement('small');
+          py.className = 'mbt-lookup-example-py';
+          py.textContent = ex.pinyin.trim();
+          li.append(py);
+        }
+        const vi = document.createElement('small');
+        vi.className = 'mbt-lookup-example';
+        vi.textContent = ex.vietnamese;
+        li.append(vi);
+        exList.append(li);
       }
-      const vi = document.createElement('small');
-      vi.className = 'mbt-lookup-example';
-      vi.textContent = ex.vietnamese;
-      li.append(vi);
-      exList.append(li);
+      lexicalDetails.append(exList);
+    } else {
+      const exEmpty = document.createElement('div');
+      exEmpty.className = 'mbt-lookup-unavailable';
+      exEmpty.textContent = en ? 'No attested examples available.' : 'Chưa có câu ví dụ kiểm chứng.';
+      lexicalDetails.append(exEmpty);
     }
-    lexicalDetails.append(exList);
-  } else {
-    const exEmpty = document.createElement('div');
-    exEmpty.className = 'mbt-lookup-unavailable';
-    exEmpty.textContent = en ? 'No attested examples available.' : 'Chưa có câu ví dụ kiểm chứng.';
-    lexicalDetails.append(exEmpty);
   }
 
   const synHeading = document.createElement('h3');
   synHeading.textContent = en ? 'Sense-linked synonyms' : 'Từ đồng nghĩa theo nghĩa';
-  if (entry.synonyms?.length) {
+  if (resolvedEntry.synonyms?.length) {
     const cowTag = document.createElement('span');
     cowTag.className = 'mbt-lookup-tag';
     cowTag.textContent = 'Chinese Open Wordnet';
     synHeading.append(' ', cowTag);
   }
   lexicalDetails.append(synHeading);
-  if (entry.synonyms?.length) {
-    for (const group of entry.synonyms) {
+  if (resolvedEntry.synonyms?.length) {
+    for (const group of resolvedEntry.synonyms) {
       const groupRow = document.createElement('div');
       groupRow.className = 'mbt-lookup-syn-group';
       const posText = synsetPosLabel(group.pos, en);
@@ -512,24 +549,24 @@ export function renderDictionaryEntry(
 
   const sources = document.createElement('footer');
   sources.append(en ? 'Sources · ' : 'Nguồn · ');
-  appendSource(sources, 'CC-CEDICT', 'https://www.mdbg.net/chinese/dictionary?wdqb=' + encodeURIComponent(entry.word));
-  if (entry.readings.some((reading) => reading.source === 'cvdict' || reading.senses.some((s) => s.source === 'cvdict'))) {
+  appendSource(sources, 'CC-CEDICT', 'https://www.mdbg.net/chinese/dictionary?wdqb=' + encodeURIComponent(resolvedEntry.word));
+  if (resolvedEntry.readings.some((reading) => reading.source === 'cvdict' || reading.senses.some((s) => s.source === 'cvdict'))) {
     sources.append(' · ');
     appendSource(sources, 'CVDICT', 'https://github.com/ph0ngp/CVDICT');
   }
-  if (entry.readings.some((reading) => reading.source === 'wiktionary')) {
+  if (resolvedEntry.readings.some((reading) => reading.source === 'wiktionary')) {
     sources.append(' · ');
-    appendSource(sources, 'Wiktionary', 'https://vi.wiktionary.org/wiki/' + encodeURIComponent(entry.traditional));
+    appendSource(sources, 'Wiktionary', 'https://vi.wiktionary.org/wiki/' + encodeURIComponent(resolvedEntry.traditional));
   }
-  if (entry.examples?.some((ex) => ex.source === 'tatoeba')) {
+  if (isVietnameseTarget && resolvedEntry.examples?.some((ex) => ex.source === 'tatoeba')) {
     sources.append(' · ');
     appendSource(
       sources,
       'Tatoeba',
-      'https://tatoeba.org/en/sentences/search?from=cmn&to=vie&query=' + encodeURIComponent(entry.word)
+      'https://tatoeba.org/en/sentences/search?from=cmn&to=vie&query=' + encodeURIComponent(resolvedEntry.word)
     );
   }
-  if (entry.synonyms?.some((syn) => syn.source === 'cow')) {
+  if (resolvedEntry.synonyms?.some((syn) => syn.source === 'cow')) {
     sources.append(' · ');
     appendSource(sources, 'Chinese Open Wordnet', 'https://bond-lab.github.io/cow/');
   }
@@ -829,18 +866,22 @@ export class LookupPopup {
     en: boolean,
     translate: (pinyin: string) => Promise<string[]>
   ): void {
-    this.currentEntry = entry;
-    this.currentWord = entry.word;
+    const targetLang = this.getSettings().targetLang || 'vi';
+    const resolvedEntry = localizeEntryForDisplay(entry, targetLang);
+    this.currentEntry = resolvedEntry;
+    this.currentWord = resolvedEntry.word;
     const preferred = context.pinyin.trim();
-    const sorted = sortDictionaryReadings(entry.readings, preferred, { preferCurated: false });
+    const sorted = sortDictionaryReadings(resolvedEntry.readings, preferred, {
+      preferCurated: false
+    });
     const pinyins = [...new Set(sorted.map((r) => r.pinyin).filter(Boolean))];
     this.currentPinyin = pinyins[0] || preferred;
     this.pinyinEl.textContent = pinyins.length ? pinyins.join(' · ') : preferred;
     const firstMeaning = sorted[0]?.senses[0]?.meaning ?? '';
     this.currentMeaningText = firstMeaning;
 
-    renderDictionaryEntry(this.resultEl, entry, context, en, translate);
-    this.showKnownWords(entry.simplified || entry.word, en);
+    renderDictionaryEntry(this.resultEl, resolvedEntry, context, en, translate, targetLang);
+    this.showKnownWords(resolvedEntry.simplified || resolvedEntry.word, en);
     void this.syncVocabularySavedState();
     this.reposition();
   }

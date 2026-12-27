@@ -71,7 +71,8 @@ function tokensMatch(oldToken: HTMLElement, newToken: HTMLElement, prefix: Capti
     oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
     oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
     oldToken.dataset.captionPinyin !== newToken.dataset.captionPinyin ||
-    oldToken.dataset.glossKey !== newToken.dataset.glossKey
+    oldToken.dataset.glossKey !== newToken.dataset.glossKey ||
+    oldToken.dataset.glossLang !== newToken.dataset.glossLang
   ) {
     return false;
   }
@@ -85,7 +86,7 @@ function tokensMatch(oldToken: HTMLElement, newToken: HTMLElement, prefix: Capti
 
   const oldGloss = oldToken.querySelector<HTMLElement>(`.${prefix}-gloss`);
   const newGloss = newToken.querySelector<HTMLElement>(`.${prefix}-gloss`);
-  if (Boolean(oldGloss) !== Boolean(newGloss)) return false;
+  if (!readingSpansMatch(oldGloss, newGloss, true)) return false;
 
   return true;
 }
@@ -185,7 +186,9 @@ export class CaptionTokenRenderer {
       if (container.contains(binding.glossEl)) {
         const { glossEl } = binding;
         this.glossClient.request(binding.surface, binding.pinyin, binding.targetLang, (gloss) => {
-          glossEl.textContent = gloss;
+          if (container.contains(glossEl)) {
+            glossEl.textContent = gloss;
+          }
         });
       }
     }
@@ -250,6 +253,7 @@ export class CaptionTokenRenderer {
         lineHasGloss = true;
         tokenEl.classList.add('has-word-gloss');
         tokenEl.dataset.glossKey = glossItemKey(tok.surface, tok.pinyin);
+        tokenEl.dataset.glossLang = targetLang;
         const glossEl = doc.createElement('span');
         glossEl.className = `${this.prefix}-gloss`;
         const cached = this.glossClient.getCached(tok.surface, tok.pinyin, targetLang);

@@ -137,6 +137,16 @@ export function getLanguagePromptName(code: string): string {
   return found ? found.promptName : code;
 }
 
+export function getTargetLanguageLabel(code: string, uiLocale: UiLocale = 'vi'): string {
+  const found =
+    TARGET_LANGUAGES.find((l) => l.code === code) ||
+    TARGET_LANGUAGES.find((l) => code.startsWith(l.code));
+  if (!found) return code;
+  return uiLocale === 'en'
+    ? found.promptName
+    : found.labelVi.replace(/\s*\([^)]*\)$/, '');
+}
+
 /**
  * Maps an extension language code to a BCP-47 HTML `lang` attribute value
  * so browsers apply script-matched CJK font fallback (`zh-Hant` vs `zh-Hans`).
@@ -624,7 +634,12 @@ export type RuntimeMessage =
       type: 'LOOKUP_CHARACTER';
       char: string;
     }
-  | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
+  | {
+      type: 'TRANSLATE_DICTIONARY_SENSES';
+      word: string;
+      pinyin: string;
+      targetLang?: string;
+    }
   | {
       type: 'LOOKUP_WORD_GLOSSES';
       words: Array<{ word: string; pinyin?: string }>;

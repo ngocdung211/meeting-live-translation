@@ -168,6 +168,24 @@ describe('characterToDictionaryEntry', () => {
 
     expect(characterToDictionaryEntry(undefined, false)).toBeNull();
   });
+
+  it('promotes Unihan/CC-CEDICT English meanings for non-vi targets and localizes character-derived Hán Việt label', () => {
+    const enEntry = characterToDictionaryEntry(SAMPLE_CHAR, true, 'en');
+    expect(enEntry?.readings[0]).toEqual({
+      pinyin: 'xíng',
+      source: 'cedict',
+      senses: [{ meaning: 'to walk' }]
+    });
+    expect(enEntry?.hanViet?.label).toBe('Hán Việt (character-derived)');
+
+    const jaEntry = characterToDictionaryEntry(SAMPLE_CHAR, false, 'ja');
+    expect(jaEntry?.readings[0]).toEqual({
+      pinyin: 'xíng',
+      source: 'cedict',
+      senses: [{ meaning: 'to walk' }]
+    });
+    expect(jaEntry?.hanViet?.label).toBe('Hán Việt (ghép theo chữ)');
+  });
 });
 
 describe('StudyCardHost', () => {

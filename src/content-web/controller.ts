@@ -536,7 +536,7 @@ export class WebLearningController {
       if (revision !== this.readingRevision || reader !== this.readingMode) return;
       if (words) known = words;
     }
-    return reader.setMode(nextMode, prefs, known);
+    return reader.setMode(nextMode, prefs, known, settings.uiLocale || 'vi');
   }
 
   private clearHighlight(): void {
@@ -985,8 +985,9 @@ export class WebLearningController {
     popupReqId: number
   ): void {
     if (!this.popup) return;
-    const en = this.getSettings().uiLocale === 'en';
-    const entry = match.entry ?? resolveOfflineDictionaryEntry(match.characters[0], en);
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
+    const entry = match.entry ?? resolveOfflineDictionaryEntry(match.characters[0], en, settings.targetLang || 'vi');
     if (!entry) {
       this.popup.showError(en);
       return;
@@ -1037,7 +1038,8 @@ export class WebLearningController {
     if (!this.popup) return;
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
 
     this.renderAlternativeChips(allWords, word, contextSentence, surrounding);
     this.popup.setHeadword(word, '', contextSentence);
@@ -1046,7 +1048,7 @@ export class WebLearningController {
     try {
       const resolved = await this.adapter.lookupWordOffline(word);
       if (this.isStale(reqId, popupReqId)) return;
-      const entry = resolveOfflineDictionaryEntry(resolved, en);
+      const entry = resolveOfflineDictionaryEntry(resolved, en, settings.targetLang || 'vi');
       if (!entry) {
         this.popup.showError(en);
         return;

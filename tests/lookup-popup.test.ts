@@ -288,7 +288,7 @@ describe('renderDictionaryEntry upgrades', () => {
     expect(footer?.textContent).toContain('Tatoeba');
     expect(footer?.textContent).toContain('Chinese Open Wordnet');
 
-    // Missing examples/synonyms render explicit unavailable state without fabricating data
+    // When target language is non-vi (default en when en=true and no targetLang), Vietnamese-only examples are hidden
     const emptyPanel = document.createElement('div');
     renderDictionaryEntry(
       emptyPanel,
@@ -300,12 +300,165 @@ describe('renderDictionaryEntry upgrades', () => {
       },
       { before: '', after: '', pinyin: '' },
       true,
-      vi.fn(async () => [])
+      vi.fn(async () => []),
+      'en'
     );
     const emptyDetails = emptyPanel.querySelector<HTMLDetailsElement>('.mbt-lookup-lexical-details');
     expect(emptyDetails).not.toBeNull();
-    expect(emptyDetails!.textContent).toContain('No attested examples available');
+    expect(emptyDetails!.textContent).not.toContain('No attested examples available');
     expect(emptyDetails!.textContent).toContain('No sense-linked synonyms available');
+
+    // When target language is vi, explicit unavailable state is still shown
+    const emptyViPanel = document.createElement('div');
+    renderDictionaryEntry(
+      emptyViPanel,
+      {
+        word: '二線',
+        traditional: '二線',
+        simplified: '二线',
+        readings: [{ pinyin: 'èr xiàn', source: 'cedict', senses: [{ meaning: 'second line' }] }]
+      },
+      { before: '', after: '', pinyin: '' },
+      true,
+      vi.fn(async () => []),
+      'vi'
+    );
+    const emptyViDetails = emptyViPanel.querySelector<HTMLDetailsElement>('.mbt-lookup-lexical-details');
+    expect(emptyViDetails!.textContent).toContain('No attested examples available');
+    expect(emptyViDetails!.textContent).toContain('No sense-linked synonyms available');
+  });
+
+  it('promotes English senses, hides Vietnamese examples, and localizes contextual hints and Hán Việt labels', async () => {
+    const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+    const panel = document.createElement('div');
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '行',
+        traditional: '行',
+        simplified: '行',
+        readings: [
+          {
+            pinyin: 'xíng',
+            source: 'editorial',
+            senses: [
+              {
+                meaning: 'được, ổn',
+                example: ['這樣行嗎？', 'Như vậy được không?']
+              }
+            ],
+            english: ['all right; OK', 'to walk']
+          }
+        ],
+        hanViet: {
+          reading: 'hành',
+          source: 'character-derived',
+          label: 'Hán Việt (ghép theo chữ)',
+          isTranslation: false,
+          complete: true,
+          perChar: [{ character: '行', readings: ['hành'], selected: 'hành' }]
+        },
+        examples: [
+          {
+            chinese: '這樣行嗎？',
+            pinyin: 'zhè yàng xíng ma ?',
+            vietnamese: 'Như vậy được không?',
+            source: 'tatoeba'
+          }
+        ]
+      },
+      { before: '這樣', after: '嗎', pinyin: 'xíng' },
+      true,
+      vi.fn(async () => []),
+      'en'
+    );
+
+    expect(panel.textContent).toContain('all right; OK');
+    expect(panel.textContent).not.toContain('được, ổn');
+    expect(panel.textContent).not.toContain('Như vậy được không?');
+    expect(panel.querySelector('button.mbt-lookup-translate')).toBeNull();
+    expect(panel.textContent).not.toContain('English reference');
+    expect(panel.querySelector('.mbt-lookup-context')?.textContent).toContain('xíng · OK, all right');
+    expect(panel.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('Hán Việt (character-derived)');
+    expect(panel.querySelector('footer')?.textContent).not.toContain('Tatoeba');
+
+    // Switching uiLocale back to vi overrides stale English hanViet.label from background
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '行走',
+        traditional: '行走',
+        simplified: '行走',
+        readings: [{ pinyin: 'xíng zǒu', source: 'cvdict', senses: [{ meaning: 'đi bộ' }] }],
+        hanViet: {
+          reading: 'hành tẩu',
+          source: 'character-derived',
+          label: 'Hán Việt (character-derived)',
+          isTranslation: false,
+          complete: true,
+          perChar: []
+        }
+      },
+      { before: '', after: '', pinyin: 'xíng zǒu' },
+      false,
+      vi.fn(async () => []),
+      'vi'
+    );
+    expect(panel.querySelector('.mbt-lookup-hanviet')?.textContent).toContain('Hán Việt (ghép theo chữ)');
+  });
+
+  it('displays target-aware machine provenance badges and translate buttons for non-vi/non-en targets', async () => {
+    const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+    const panel = document.createElement('div');
+    const translate = vi.fn(async () => ['電話']);
+    renderDictionaryEntry(
+      panel,
+      {
+        word: '電話',
+        traditional: '電話',
+        simplified: '电话',
+        readings: [
+          {
+            pinyin: 'diàn huà',
+            source: 'cedict',
+            senses: [{ meaning: 'telephone' }]
+          }
+        ],
+        examples: [
+          { chinese: '打電話。', vietnamese: 'Gọi điện thoại.', source: 'tatoeba' }
+        ]
+      },
+      { before: '', after: '', pinyin: 'diàn huà' },
+      true,
+      translate,
+      'ja'
+    );
+
+    expect(panel.textContent).not.toContain('Gọi điện thoại.');
+    const btn = panel.querySelector<HTMLButtonElement>('button.mbt-lookup-translate')!;
+    expect(btn.textContent).toContain('Translate meanings to Japanese');
+    btn.click();
+    await flush();
+    expect(panel.textContent).toContain('Japanese · machine translation');
+
+    // Already auto-translated machine reading displays target-aware badge in both EN and VI UI
+    const machineEntry: DictionaryEntry = {
+      word: '電話',
+      traditional: '電話',
+      simplified: '电话',
+      readings: [
+        {
+          pinyin: 'diàn huà',
+          source: 'machine',
+          senses: [{ meaning: 'でんわ' }],
+          english: ['telephone']
+        }
+      ]
+    };
+    renderDictionaryEntry(panel, machineEntry, { before: '', after: '', pinyin: '' }, true, translate, 'ja');
+    expect(panel.textContent).toContain('Japanese · machine');
+    renderDictionaryEntry(panel, machineEntry, { before: '', after: '', pinyin: '' }, false, translate, 'ja');
+    expect(panel.textContent).toContain('Tiếng Nhật · dịch máy');
   });
 });
 
@@ -903,6 +1056,48 @@ describe('Shared LookupPopup controls and interactions', () => {
       }
     });
     webPopup.dispose();
+  });
+
+  it('captures primary English meaning when saving a Vocabulary Item with targetLang en', async () => {
+    const { LookupPopup } = await import('../src/shared/dictionary-popup');
+    const onSaveVocabulary = vi.fn(async () => true);
+    const popup = new LookupPopup(
+      document.body,
+      () => ({ ...DEFAULT_SETTINGS, uiLocale: 'en', targetLang: 'en' }),
+      { onSaveVocabulary }
+    );
+    popup.openShell({ left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20 });
+    popup.setHeadword('潛力', 'qián lì', '我們看重潛力。');
+    popup.showDictionaryEntry(
+      {
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        readings: [
+          {
+            pinyin: 'qián lì',
+            source: 'cvdict',
+            senses: [{ meaning: 'tiềm năng' }],
+            english: ['potential', 'capacity']
+          }
+        ]
+      },
+      { before: '', after: '', pinyin: 'qián lì' },
+      true,
+      async () => []
+    );
+    await flush();
+    popup.saveVocabButton.click();
+    await flush();
+
+    expect(onSaveVocabulary).toHaveBeenCalledWith(
+      expect.objectContaining({
+        word: '潛力',
+        pinyin: 'qián lì',
+        meaning: 'potential'
+      })
+    );
+    popup.dispose();
   });
 });
 

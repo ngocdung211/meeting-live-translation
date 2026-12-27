@@ -139,6 +139,58 @@ it('resolves offline Vietnamese short glosses, batches machine translation, and 
   expect(fallback['春風|chūn fēng']).toBe('spring…');
 });
 
+it('resolves offline English short glosses without network calls and translates non-vi/non-en targets', async () => {
+  const { lookupShortGlosses, clearShortGlossCache } = await import('../src/background/caption-dictionary');
+  clearShortGlossCache();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  const translateBatch = vi.fn(async (words: string[], lang: string) =>
+    words.map((w) => `${lang}:${w}`)
+  );
+
+  // English target resolves CC-CEDICT / Wiktionary / CVDICT English definitions offline with 0 batch calls
+  const enGlosses = await lookupShortGlosses(
+    [
+      { word: '討論', pinyin: 'tǎo lùn' },
+      { word: '呼吸', pinyin: 'hū xī' },
+      { word: '春風', pinyin: 'chūn fēng' }
+    ],
+    'en',
+    translateBatch
+  );
+  expect(enGlosses['討論|tǎo lùn']).toMatch(/discuss/i);
+  expect(enGlosses['呼吸|hū xī']).toMatch(/breathe/i);
+  expect(enGlosses['春風|chūn fēng']).toBe('spring…');
+  expect(translateBatch).not.toHaveBeenCalled();
+
+  // Non-vi/non-en target translates even words with offline Vietnamese meanings, and caches per targetLang
+  const jaGlosses = await lookupShortGlosses(
+    [
+      { word: '討論', pinyin: 'tǎo lùn' },
+      { word: '呼吸', pinyin: 'hū xī' }
+    ],
+    'ja',
+    translateBatch
+  );
+  expect(jaGlosses['討論|tǎo lùn']).toBe('ja:討論');
+  expect(jaGlosses['呼吸|hū xī']).toBe('ja:呼吸');
+  expect(translateBatch).toHaveBeenCalledTimes(1);
+  expect(translateBatch).toHaveBeenCalledWith(['討論', '呼吸'], 'ja');
+
+  // If batch translation fails for non-vi/non-en, falls back to English gloss (never Vietnamese!)
+  clearShortGlossCache();
+  const jaFallback = await lookupShortGlosses(
+    [{ word: '呼吸', pinyin: 'hū xī' }],
+    'ja',
+    async () => {
+      throw new Error('offline');
+    }
+  );
+  expect(jaFallback['呼吸|hū xī']).toMatch(/breathe/i);
+  expect(jaFallback['呼吸|hū xī']).not.toMatch(/thở/i);
+});
+
 it('auto-localizes CC-CEDICT dictionary entries to Vietnamese with caching and offline fallback', async () => {
   const {
     lookupCaptionDictionary,
@@ -201,6 +253,94 @@ it('auto-localizes CC-CEDICT dictionary entries to Vietnamese with caching and o
   const offline = await localizeDictionaryEntry(secondLine, 'vi', async () => { throw new Error('offline'); });
   expect(offline.readings[0].source).toBe('cedict');
   expect(offline.readings[0].senses[0].meaning).toBe('second line of defense');
+});
+
+it('promotes offline CC-CEDICT English definitions as primary senses when targetLang starts with en', async () => {
+  const { lookupCaptionDictionary, localizeDictionaryEntry } = await import(
+    '../src/background/caption-dictionary'
+  );
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  const translate = vi.fn(async () => 'should not be called');
+  const bank = (await lookupCaptionDictionary('銀行'))!;
+  const discuss = (await lookupCaptionDictionary('討論'))!;
+  const phone = (await lookupCaptionDictionary('電話'))!;
+
+  const bankEn = await localizeDictionaryEntry(bank, 'en', translate);
+  expect(bankEn.readings[0].source).toBe('cedict');
+  expect(bankEn.readings[0].senses.map((s) => s.meaning)).toContain('bank');
+  expect(bankEn.readings[0].senses.map((s) => s.meaning)).not.toContain('ngân hàng');
+  expect(bankEn.readings[0].english).toBeUndefined();
+  // Original entry stays intact for Vietnamese target lookups
+  expect(bank.readings[0].source).toBe('editorial');
+  expect(bank.readings[0].senses[0].meaning).toBe('ngân hàng');
+
+  const discussEn = await localizeDictionaryEntry(discuss, 'en-US', translate);
+  expect(discussEn.readings[0].source).toBe('cedict');
+  expect(discussEn.readings[0].senses.some((s) => /discuss|talk over/i.test(s.meaning))).toBe(true);
+  expect(discussEn.readings[0].senses.some((s) => s.meaning.startsWith('CL:'))).toBe(false);
+
+  const phoneEn = await localizeDictionaryEntry(phone, 'en', translate);
+  expect(phoneEn.readings[0].source).toBe('cedict');
+  expect(phoneEn.readings[0].senses.some((s) => /telephone/i.test(s.meaning))).toBe(true);
+  expect(phoneEn.readings[0].senses.some((s) => /điện thoại/i.test(s.meaning))).toBe(false);
+
+  expect(translate).not.toHaveBeenCalled();
+});
+
+it('machine-translates English senses for non-vi/non-en targets, falls back to English offline, and localizes Hán Việt labels by uiLocale', async () => {
+  const {
+    lookupCaptionDictionary,
+    lookupDictionarySpan,
+    lookupDictionaryDetails,
+    localizeDictionaryEntry,
+    translateDictionarySenses,
+    clearTranslatedSensesCache
+  } = await import('../src/background/caption-dictionary');
+  clearTranslatedSensesCache();
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  // Non-vi/non-en target translates even cvdict/editorial/wiktionary readings from English
+  const phone = (await lookupCaptionDictionary('電話', [], 'en'))!;
+  expect(phone.hanViet?.label).toBe('Hán Việt (character-derived)');
+  const phoneVi = (await lookupCaptionDictionary('電話', [], 'vi'))!;
+  expect(phoneVi.hanViet?.label).toBe('Hán Việt (ghép theo chữ)');
+
+  const spanEn = await lookupDictionarySpan('每天行走', 2, 'en');
+  expect(spanEn?.entry?.hanViet?.label).toBe('Hán Việt (character-derived)');
+  const detailsEn = await lookupDictionaryDetails('潛力', 'en');
+  expect(detailsEn.entry?.hanViet?.label).toBe('Hán Việt (character-derived)');
+
+  const translate = vi.fn(async (text: string, sourceLang: 'en' | 'zh-TW') => {
+    expect(sourceLang).toBe('en');
+    return text.split('\n').map((line) => `ja:${line}`).join('\n');
+  });
+
+  const phoneJa = await localizeDictionaryEntry(phone, 'ja', translate);
+  expect(translate).toHaveBeenCalledTimes(1);
+  expect(phoneJa.readings[0].source).toBe('machine');
+  expect(phoneJa.readings[0].senses[0].meaning).toMatch(/^ja:/);
+  expect(phoneJa.readings[0].senses[0].meaning).not.toContain('điện thoại');
+  expect(phoneJa.readings[0].english?.some((d) => /telephone/i.test(d))).toBe(true);
+
+  // Offline fallback for non-vi/non-en keeps English (never Vietnamese!)
+  clearTranslatedSensesCache();
+  const phoneJaOffline = await localizeDictionaryEntry(phone, 'ja', async () => {
+    throw new Error('offline');
+  });
+  expect(phoneJaOffline.readings[0].source).toBe('cedict');
+  expect(phoneJaOffline.readings[0].senses.some((s) => /telephone/i.test(s.meaning))).toBe(true);
+  expect(phoneJaOffline.readings[0].senses.some((s) => /điện thoại/i.test(s.meaning))).toBe(false);
+
+  // On-demand translateDictionarySenses also works for readings whose raw source is cvdict/wiktionary/editorial
+  const onDemand = vi.fn(async (text: string) =>
+    text.split('\n').map((line) => `ja:${line}`).join('\n')
+  );
+  const translatedPhone = await translateDictionarySenses('電話', 'diàn huà', onDemand);
+  expect(onDemand).toHaveBeenCalledTimes(1);
+  expect(translatedPhone[0]).toMatch(/^ja:/);
 });
 
 it('resolves longest anchor-spanning match, mixed-script boundaries, homographs, and single-char fallback', async () => {

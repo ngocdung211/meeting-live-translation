@@ -432,4 +432,97 @@ describe('createBackgroundMessageHandler', () => {
     const failed = await h.send({ type: 'GET_SESSION_ARCHIVE' });
     expect(failed.response).toEqual({ ok: false, error: 'boom' });
   });
+
+  it('uses active targetLang and uiLocale across dictionary lookup and sense translation routes', async () => {
+    const h = createRouterHarness();
+    await h.deps.storage.saveSettings({ targetLang: 'ja', uiLocale: 'en' });
+
+    vi.mocked(h.deps.dictionary.translateDictionarySenses).mockImplementationOnce(
+      async (_word, _pinyin, translate) => [await translate('telephone')]
+    );
+    const senseRes = await h.send({
+      type: 'TRANSLATE_DICTIONARY_SENSES',
+      word: '電話',
+      pinyin: 'diàn huà'
+    });
+    expect(senseRes.response).toEqual({ ok: true, senses: ['vi:telephone'] });
+    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith(
+      'telephone',
+      'ja',
+      false,
+      'en'
+    );
+
+    vi.mocked(h.deps.dictionary.translateGoogleFast).mockClear();
+    vi.mocked(h.deps.dictionary.translateDictionarySenses).mockImplementationOnce(
+      async (_word, _pinyin, translate) => [await translate('bank')]
+    );
+    await h.send({
+      type: 'TRANSLATE_DICTIONARY_SENSES',
+      word: '銀行',
+      pinyin: 'yín háng',
+      targetLang: 'fr'
+    });
+    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith(
+      'bank',
+      'fr',
+      false,
+      'en'
+    );
+
+    // LOOKUP_DICTIONARY_DETAILS promotes offline English when targetLang starts with en without network calls
+    await h.deps.storage.saveSettings({ targetLang: 'en', uiLocale: 'en' });
+    const sampleEntry = {
+      word: '銀行',
+      traditional: '銀行',
+      simplified: '银行',
+      readings: [{ pinyin: 'yín háng', source: 'editorial' as const, senses: [{ meaning: 'ngân hàng' }], english: ['bank'] }]
+    };
+    vi.mocked(h.deps.dictionary.lookupDictionaryDetails).mockResolvedValueOnce({
+      query: '銀行',
+      entry: sampleEntry,
+      characters: [],
+      suggestions: []
+    });
+    vi.mocked(h.deps.dictionary.localizeDictionaryEntry).mockResolvedValueOnce({
+      ...sampleEntry,
+      readings: [{ pinyin: 'yín háng', source: 'cedict', senses: [{ meaning: 'bank' }] }]
+    });
+    vi.mocked(h.deps.dictionary.translateGoogleFast).mockClear();
+
+    const detailsRes = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
+    expect(h.deps.dictionary.lookupDictionaryDetails).toHaveBeenCalledWith('銀行', 'en');
+    expect(h.deps.dictionary.localizeDictionaryEntry).toHaveBeenCalledWith(
+      sampleEntry,
+      'en',
+      expect.any(Function)
+    );
+    expect(h.deps.dictionary.translateGoogleFast).not.toHaveBeenCalled();
+    expect(detailsRes.response).toMatchObject({
+      ok: true,
+      entry: { readings: [{ source: 'cedict', senses: [{ meaning: 'bank' }] }] }
+    });
+
+    // LOOKUP_WORD offlineOnly promotes offline English when targetLang starts with en
+    vi.mocked(h.deps.dictionary.lookupCaptionDictionary).mockResolvedValueOnce(sampleEntry);
+    vi.mocked(h.deps.dictionary.localizeDictionaryEntry).mockClear();
+    vi.mocked(h.deps.dictionary.localizeDictionaryEntry).mockResolvedValueOnce({
+      ...sampleEntry,
+      readings: [{ pinyin: 'yín háng', source: 'cedict', senses: [{ meaning: 'bank' }] }]
+    });
+    const offlineWord = await h.send({ type: 'LOOKUP_WORD', word: '銀行', offlineOnly: true });
+    expect(h.deps.dictionary.lookupCaptionDictionary).toHaveBeenCalledWith('銀行', undefined, 'en');
+    expect(h.deps.dictionary.localizeDictionaryEntry).toHaveBeenCalledWith(
+      sampleEntry,
+      'en',
+      expect.any(Function)
+    );
+    expect(offlineWord.response).toMatchObject({
+      ok: true,
+      readings: [{ source: 'cedict', senses: [{ meaning: 'bank' }] }]
+    });
+
+    await h.send({ type: 'LOOKUP_SPAN', text: '銀行', anchorOffset: 0 });
+    expect(h.deps.dictionary.lookupDictionarySpan).toHaveBeenCalledWith('銀行', 0, 'en');
+  });
 });

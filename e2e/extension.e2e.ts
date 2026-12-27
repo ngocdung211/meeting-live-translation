@@ -50,6 +50,26 @@ const NEXT_PAGE_HTML = `<!doctype html>
   <body><p id="arrived">已到達下一頁</p></body>
 </html>`;
 
+const ENGLISH_FIXTURE_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>English Reading E2E Fixture</title>
+    <style>
+      body { font-family: system-ui, sans-serif; padding: 32px; line-height: 1.6; font-size: 18px; }
+      p { margin: 14px 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p id="en-passage">Semiconductor research drives global innovation.</p>
+      <p id="en-url">https://example.com/docs</p>
+      <p id="en-number">123456</p>
+      <p id="en-single">A</p>
+    </main>
+  </body>
+</html>`;
+
 test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   let server: FixtureServer;
   let ext: ExtensionTestContext;
@@ -58,7 +78,10 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   let remoteRequests: string[];
 
   test.beforeAll(async () => {
-    server = await startFixtureServer(FIXTURE_HTML, { '/next-page': NEXT_PAGE_HTML });
+    server = await startFixtureServer(FIXTURE_HTML, {
+      '/next-page': NEXT_PAGE_HTML,
+      '/en-fixture.html': ENGLISH_FIXTURE_HTML
+    });
     ext = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
     context = ext.context;
     extensionId = ext.extensionId;
@@ -378,45 +401,63 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test('card wraps offline readings with words and retains contextual pronunciation', async () => {
+    const worker = context.serviceWorkers()[0];
     const page = await context.newPage();
-    await page.setViewportSize({width: 290, height: 600});
-    await page.goto(`${server.baseUrl}/fixture.html`);
-    await page.locator('#mbt-web-learning-host').waitFor({state: 'attached'});
-    await page.locator('#passage-text').evaluate(el => {
-      el.textContent = '銀行，銀行，銀行，銀行，銀行，銀行。';
-      window.getSelection()!.selectAllChildren(el);
-    });
-    await page.locator('.mbt-selection-trigger').click();
-    const card = page.locator('.mbt-tr-card');
-    const words = card.locator('[data-pinyin="yín háng"][data-han-viet="ngân hàng"]');
-    await expect(words).toHaveCount(6);
-    expect(await words.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().top)).size)).toBeGreaterThan(1);
-    expect(await words.evaluateAll(nodes => nodes.every(n =>
-      n.getClientRects().length === 1 && getComputedStyle(n, '::before').content.includes('yín háng')
-      && getComputedStyle(n, '::after').content.includes('ngân hàng')))).toBe(true);
-    await card.getByText('Pinyin', {exact: true}).click();
-    await expect(card.locator('[data-pinyin]')).toHaveCount(0);
-    await expect(card.locator('[data-han-viet]')).toHaveCount(6);
-    await card.getByText('Pinyin', {exact: true}).click();
-    await card.locator('.mbt-tr-characters').click();
-    await expect(card.locator('[data-pinyin="háng"]')).toHaveCount(6);
-    await card.locator('.mbt-tr-characters').click();
-    await expect(words).toHaveCount(6);
-    const lookup = page.locator('.mbt-lookup');
-    await words.first().dblclick();
-    await card.getByText('Hán Việt', {exact: true}).click();
-    await expect(card.locator('[data-han-viet]')).toHaveCount(0);
-    await expect(card.locator('[data-pinyin]')).toHaveCount(6);
-    await expect(lookup).toBeHidden();
-    await card.getByText('Hán Việt', {exact: true}).click();
-    await words.first().click();
-    await expect(lookup).toBeVisible();
-    await lookup.locator('.mbt-lookup-save-vocab').click();
-    await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
-    await lookup.locator('.mbt-lookup-close').click();
-    await expect(card).toBeVisible();
-    expect(remoteRequests).toEqual([]);
-    await page.close();
+    let previous: Record<string, unknown> | undefined;
+    try {
+      await page.setViewportSize({width: 290, height: 600});
+      await page.goto(`${server.baseUrl}/fixture.html`);
+      await page.locator('#mbt-web-learning-host').waitFor({state: 'attached'});
+      previous = await worker.evaluate(async () => {
+        const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({
+          mbt_settings_v1: { ...settings, cardHanViet: true }
+        });
+        return settings;
+      });
+      await page.reload();
+      await page.locator('#mbt-web-learning-host').waitFor({state: 'attached'});
+      await page.locator('#passage-text').evaluate(el => {
+        el.textContent = '銀行，銀行，銀行，銀行，銀行，銀行。';
+        window.getSelection()!.selectAllChildren(el);
+      });
+      await page.locator('.mbt-selection-trigger').click();
+      const card = page.locator('.mbt-tr-card');
+      const words = card.locator('[data-pinyin="yín háng"][data-han-viet="ngân hàng"]');
+      await expect(words).toHaveCount(6);
+      expect(await words.evaluateAll(nodes => new Set(nodes.map(n => n.getBoundingClientRect().top)).size)).toBeGreaterThan(1);
+      expect(await words.evaluateAll(nodes => nodes.every(n =>
+        n.getClientRects().length === 1 && getComputedStyle(n, '::before').content.includes('yín háng')
+        && getComputedStyle(n, '::after').content.includes('ngân hàng')))).toBe(true);
+      await card.getByText('Pinyin', {exact: true}).click();
+      await expect(card.locator('[data-pinyin]')).toHaveCount(0);
+      await expect(card.locator('[data-han-viet]')).toHaveCount(6);
+      await card.getByText('Pinyin', {exact: true}).click();
+      await card.locator('.mbt-tr-characters').click();
+      await expect(card.locator('[data-pinyin="háng"]')).toHaveCount(6);
+      await card.locator('.mbt-tr-characters').click();
+      await expect(words).toHaveCount(6);
+      const lookup = page.locator('.mbt-lookup');
+      await words.first().dblclick();
+      await card.getByText('Hán Việt', {exact: true}).click();
+      await expect(card.locator('[data-han-viet]')).toHaveCount(0);
+      await expect(card.locator('[data-pinyin]')).toHaveCount(6);
+      await expect(lookup).toBeHidden();
+      await card.getByText('Hán Việt', {exact: true}).click();
+      await words.first().click();
+      await expect(lookup).toBeVisible();
+      await lookup.locator('.mbt-lookup-save-vocab').click();
+      await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
+      await lookup.locator('.mbt-lookup-close').click();
+      await expect(card).toBeVisible();
+      expect(remoteRequests).toEqual([]);
+    } finally {
+      await page.close();
+      await worker.evaluate(async settings => {
+        if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
+        else await chrome.storage.local.remove('mbt_settings_v1');
+      }, previous);
+    }
   });
 
   test('card appearance persists and respects narrow screens and keyboard focus', async () => {
@@ -749,7 +790,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(panel.locator('#sel-live-model')).toBeHidden();
     await expect(panel.locator('#site-reading-mode-group')).toBeHidden();
     await expect(panel.locator('#top-panel-vocabulary #known-settings')).toHaveCount(1);
-    for (const locale of ['vi', 'en']) {
+    for (const locale of ['en', 'vi']) {
       await expect(panel.locator('#settings-search')).toHaveAccessibleName(
         locale === 'vi' ? 'Tìm cài đặt' : 'Search settings');
       for (const colorScheme of ['light', 'dark'] as const) {
@@ -776,7 +817,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       }
       await panel.locator('#btn-ui-lang').click();
     }
-    await expect(panel.locator('#settings-search')).toHaveAccessibleName('Tìm cài đặt');
+    await expect(panel.locator('#settings-search')).toHaveAccessibleName('Search settings');
     await panel.locator('#ai-settings summary').click();
     await expect(panel.locator('#inp-api-key')).toBeVisible();
     await expect(panel.locator('#sel-live-model')).toBeVisible();
@@ -784,44 +825,58 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test('settings search, keyboard, preview, scoped reset and study data', async () => {
+    const worker = context.serviceWorkers()[0];
+    const previous = await worker.evaluate(async () => {
+      const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+      return settings;
+    });
     const panel = await context.newPage();
     panel.setDefaultTimeout(3500);
-    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
-    await panel.locator('#top-tab-settings').click();
-    const search = panel.locator('#settings-search');
-    await expect(search).toHaveAccessibleName('Tìm cài đặt');
-    await search.fill('vi tri tu day');
-    await expect(panel.locator('[data-yt="bottom"]')).toBeVisible();
-    await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
-    await search.clear();
-    await expect(panel.locator('#font-levels-cardChineseSize')).toBeVisible();
-    await expect(panel.locator('#advanced-settings')).toHaveJSProperty('open', false);
-    await search.fill('giao dien');
-    const appearance = panel.locator('#tab-settings > details:visible > summary');
-    await appearance.press('Enter');
-    await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
-    await appearance.press('Space');
-    await panel.locator('#font-levels-cardChineseSize button').last().click();
-    await expect(panel.locator('#appearance-preview strong')).toHaveCSS('font-size', '36px');
-    await panel.locator('#reset-card').click();
-    await expect(panel.locator('#font-levels-cardChineseSize button').nth(2)).toHaveAttribute('aria-pressed', 'true');
-    await search.clear();
-    await panel.locator('#btn-ui-lang').click();
-    await expect(search).toHaveAccessibleName('Search settings');
-    await panel.evaluate(() => chrome.runtime.sendMessage({type:'KNOWN_WORD_SET', word:'中国', known:true}));
-    await panel.locator('#top-tab-vocabulary').click();
-    await panel.locator('#known-settings summary').click();
-    await expect(panel.locator('#known-settings-list')).toContainText('中国');
-    await panel.locator('#known-settings-list button').filter({hasText:'中国'}).click();
-    await expect(panel.locator('#known-settings-list')).not.toContainText('中国');
-    await panel.locator('#top-tab-settings').click();
-    await search.fill('privacy');
-    await panel.locator('#manage-history').click();
-    await expect(panel.locator('#history-enabled')).toBeVisible();
-    await panel.locator('#btn-ui-lang').click();
-    await expect(search).toHaveAttribute('aria-label', 'Tìm cài đặt');
-    expect(remoteRequests).toEqual([]);
-    await panel.close();
+    try {
+      await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+      await panel.locator('#top-tab-settings').click();
+      const search = panel.locator('#settings-search');
+      await expect(search).toHaveAccessibleName('Search settings');
+      await panel.locator('#btn-ui-lang').click();
+      await expect(search).toHaveAccessibleName('Tìm cài đặt');
+      await search.fill('vi tri tu day');
+      await expect(panel.locator('[data-yt="bottom"]')).toBeVisible();
+      await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
+      await search.clear();
+      await expect(panel.locator('#font-levels-cardChineseSize')).toBeVisible();
+      await expect(panel.locator('#advanced-settings')).toHaveJSProperty('open', false);
+      await search.fill('giao dien');
+      const appearance = panel.locator('#tab-settings > details:visible > summary');
+      await appearance.press('Enter');
+      await expect(panel.locator('#font-levels-cardChineseSize')).toBeHidden();
+      await appearance.press('Space');
+      await panel.locator('#font-levels-cardChineseSize button').last().click();
+      await expect(panel.locator('#appearance-preview strong')).toHaveCSS('font-size', '36px');
+      await panel.locator('#reset-card').click();
+      await expect(panel.locator('#font-levels-cardChineseSize button').nth(2)).toHaveAttribute('aria-pressed', 'true');
+      await search.clear();
+      await panel.locator('#btn-ui-lang').click();
+      await expect(search).toHaveAccessibleName('Search settings');
+      await panel.evaluate(() => chrome.runtime.sendMessage({type:'KNOWN_WORD_SET', word:'中国', known:true}));
+      await panel.locator('#top-tab-vocabulary').click();
+      await panel.locator('#known-settings summary').click();
+      await expect(panel.locator('#known-settings-list')).toContainText('中国');
+      await panel.locator('#known-settings-list button').filter({hasText:'中国'}).click();
+      await expect(panel.locator('#known-settings-list')).not.toContainText('中国');
+      await panel.locator('#top-tab-settings').click();
+      await search.fill('privacy');
+      await panel.locator('#manage-history').click();
+      await expect(panel.locator('#history-enabled')).toBeVisible();
+      await panel.locator('#btn-ui-lang').click();
+      await expect(search).toHaveAttribute('aria-label', 'Tìm cài đặt');
+      expect(remoteRequests).toEqual([]);
+    } finally {
+      await panel.close();
+      await worker.evaluate(async settings => {
+        if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
+        else await chrome.storage.local.remove('mbt_settings_v1');
+      }, previous);
+    }
   });
 
   test('captures Microsoft Teams Web live captions into FloatingSubtitleOverlay with teams- prefix', async () => {
@@ -1203,6 +1258,340 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await page.close();
       await worker.evaluate(async (settings) => {
         (globalThis as typeof globalThis & { restoreTrCardE2E?: () => void }).restoreTrCardE2E?.();
+        if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
+        else await chrome.storage.local.remove('mbt_settings_v1');
+      }, previous);
+    }
+  });
+
+  test('fresh install on English Chromium defaults to English UI, Hán Việt off, and zero Vietnamese UI leaks', async () => {
+    const cleanExt = await launchExtensionContext({ prefix: 'mbt-ext-en-defaults-' });
+    try {
+      const panel = await cleanExt.context.newPage();
+      await panel.goto(`chrome-extension://${cleanExt.extensionId}/sidepanel.html`, {
+        waitUntil: 'domcontentloaded'
+      });
+      await expect(panel.locator('#settings-search')).toHaveAttribute('aria-label', 'Search settings');
+
+      const stored = await panel.evaluate(async () => {
+        const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+        return settings;
+      });
+      expect(stored?.uiLocale).toBe('en');
+      expect(stored?.sourceLang).toBe('zh-TW');
+      expect(stored?.targetLang).toBe('en');
+      expect(stored?.cardHanViet).toBe(false);
+      expect(stored?.readingAppearance?.translateHanViet).toBe(false);
+      expect(stored?.readingAppearance?.captionHanViet).toBe(false);
+      expect(stored?.youtube?.hanViet).toBe(false);
+
+      const collectVietnameseLeaks = async (scopeLabel: string) =>
+        panel.evaluate((label) => {
+          // Strip intentional domain term "Hán Việt" and the "VI" switch button before scanning for VI diacritics.
+          const viDiacriticRe =
+            /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+          const isVisible = (el: Element): boolean => {
+            if (el.closest('[hidden]')) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          };
+          const clean = (raw: string) => raw.replace(/hán\s+việt/gi, '').trim();
+          const isPinyinPreviewSample = (el: Element): boolean =>
+            el.matches('#appearance-preview > span:first-child') ||
+            Boolean(el.closest('#appearance-preview > span:first-child'));
+          const leaks: string[] = [];
+
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+          let node: Node | null;
+          while ((node = walker.nextNode())) {
+            const parent = node.parentElement;
+            if (!parent || ['SCRIPT', 'STYLE', 'OPTION'].includes(parent.tagName)) continue;
+            if (!isVisible(parent) || isPinyinPreviewSample(parent)) continue;
+            const text = clean(node.nodeValue || '');
+            if (text && viDiacriticRe.test(text)) {
+              leaks.push(`[${label} text] ${text}`);
+            }
+          }
+
+          for (const el of document.querySelectorAll<HTMLElement>('[aria-label], [title], [placeholder]')) {
+            if (!isVisible(el)) continue;
+            for (const attr of ['aria-label', 'title', 'placeholder'] as const) {
+              const value = clean(el.getAttribute(attr) || '');
+              if (value && viDiacriticRe.test(value)) {
+                leaks.push(`[${label} ${attr}] ${value}`);
+              }
+            }
+          }
+
+          for (const opt of document.querySelectorAll<HTMLOptionElement>('select option')) {
+            const select = opt.closest('select');
+            if (!select || !isVisible(select)) continue;
+            const text = clean(opt.textContent || '');
+            if (text && viDiacriticRe.test(text)) {
+              leaks.push(`[${label} option] ${text}`);
+            }
+          }
+
+          return [...new Set(leaks)];
+        }, scopeLabel);
+
+      const allLeaks: string[] = [];
+      for (const tab of ['live', 'dictionary', 'translate', 'vocabulary'] as const) {
+        await panel.locator(`#top-tab-${tab}`).click();
+        allLeaks.push(...(await collectVietnameseLeaks(`tab:${tab}`)));
+      }
+
+      // Open Translate History section and check for English chrome / zero VI leaks.
+      await panel.locator('#top-tab-translate').click();
+      const historyDetails = panel.locator('#history-panel');
+      if ((await historyDetails.count()) > 0 && (await historyDetails.isVisible())) {
+        allLeaks.push(...(await collectVietnameseLeaks('translate:history')));
+      }
+
+      // Expand every Settings group (Appearance preview, Advanced, AI / API Key Pool, etc.).
+      await panel.locator('#top-tab-settings').click();
+      await panel.evaluate(() => {
+        for (const d of document.querySelectorAll<HTMLDetailsElement>('#top-panel-settings details')) {
+          d.open = true;
+        }
+      });
+      await expect(panel.locator('#appearance-preview')).toBeVisible();
+      await expect(panel.locator('#ai-settings')).toBeVisible();
+      allLeaks.push(...(await collectVietnameseLeaks('tab:settings-expanded')));
+
+      // Also check History management panel opened via #manage-history.
+      const manageHistory = panel.locator('#manage-history');
+      if (await manageHistory.isVisible()) {
+        await manageHistory.click();
+        await expect(panel.locator('#history-enabled')).toBeVisible();
+        allLeaks.push(...(await collectVietnameseLeaks('settings:history')));
+      }
+
+      expect(allLeaks).toEqual([]);
+      expect(cleanExt.remoteRequests).toEqual([]);
+      await panel.close();
+    } finally {
+      await cleanExt.close();
+    }
+  });
+
+  test('offline English LookupPopup shows CC-CEDICT English meanings with zero remote calls and no Vietnamese examples', async () => {
+    const page = await context.newPage();
+    try {
+      await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+
+      const lookupPopup = page.locator('#mbt-web-learning-host .mbt-lookup');
+
+      // 1. Alt+Hover on 潛力 -> English CC-CEDICT primary sense, no Vietnamese meanings/examples.
+      const hoverTargetBox = await page.evaluate(() => {
+        const p = document.getElementById('hover-target')!;
+        const range = document.createRange();
+        range.setStart(p.firstChild!, 0);
+        range.setEnd(p.firstChild!, 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await page.keyboard.down('Alt');
+      await page.mouse.move(hoverTargetBox.x + 1, hoverTargetBox.y);
+      await page.mouse.move(hoverTargetBox.x, hoverTargetBox.y);
+      await expect(lookupPopup).toBeVisible({ timeout: 10_000 });
+      await expect(lookupPopup).toContainText('潛力');
+      await expect(lookupPopup).toContainText('qián lì');
+      await expect(lookupPopup.locator('h4 .mbt-lookup-tag').first()).toHaveText('English definitions');
+
+      const sensesText = await lookupPopup.locator('.mbt-lookup-result > ol').allTextContents();
+      expect(sensesText.join(' ')).toMatch(/potential|capacity/i);
+      expect(sensesText.join(' ')).not.toMatch(/tiềm lực/i);
+
+      const lexicalSummary = lookupPopup.locator('.mbt-lookup-lexical-details > summary');
+      await expect(lexicalSummary).toHaveText('Synonyms');
+      await lexicalSummary.click();
+      const lexicalText = await lookupPopup.locator('.mbt-lookup-lexical-details').innerText();
+      expect(lexicalText).not.toMatch(/Attested examples|Ví dụ kiểm chứng|Tatoeba|Examples & Synonyms/i);
+      expect(lexicalText).not.toMatch(
+        /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i
+      );
+
+      await page.keyboard.up('Alt');
+      await page.keyboard.press('Escape');
+      await expect(lookupPopup).toBeHidden();
+
+      // 2. Verify a second common word (銀行) also renders English CC-CEDICT primary sense without VI examples.
+      const bankBox = await page.evaluate(() => {
+        const p = document.getElementById('short-word')!;
+        const range = document.createRange();
+        range.setStart(p.firstChild!, 0);
+        range.setEnd(p.firstChild!, 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await page.keyboard.down('Alt');
+      await page.mouse.move(bankBox.x + 1, bankBox.y);
+      await page.mouse.move(bankBox.x, bankBox.y);
+      await expect(lookupPopup).toBeVisible({ timeout: 10_000 });
+      await expect(lookupPopup.locator('h4 .mbt-lookup-tag').first()).toHaveText('English definitions');
+      const bankSenses = await lookupPopup.locator('.mbt-lookup-result > ol').allTextContents();
+      expect(bankSenses.join(' ')).toMatch(/\bbank\b/i);
+      expect(bankSenses.join(' ')).not.toMatch(/ngân hàng/i);
+      await expect(lookupPopup.locator('.mbt-lookup-lexical-details > summary')).toHaveText('Synonyms');
+      await page.keyboard.up('Alt');
+
+      expect(remoteRequests).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('switches Translation Pair (zh-TW ↔ en / zh-CN) across Translate quick switcher, Settings, and non-Chinese Selection Lookup', async () => {
+    const worker = context.serviceWorkers()[0];
+    const previous = await worker.evaluate(async () => {
+      const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+      const originalFetch = globalThis.fetch;
+      Object.assign(globalThis, {
+        restorePairE2E: () => {
+          globalThis.fetch = originalFetch;
+        }
+      });
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.includes('translate.googleapis.com')) {
+          const parsed = new URL(url);
+          const tl = (parsed.searchParams.get('tl') || '').toLowerCase();
+          if (tl === 'zh-cn') {
+            return Response.json([[['半导体研究推动全球创新。']]]);
+          }
+          if (tl === 'zh-tw') {
+            return Response.json([[['半導體研究推動全球創新。']]]);
+          }
+          return Response.json([[['Translated English output.']]]);
+        }
+        return originalFetch(input, init);
+      };
+      await chrome.storage.local.set({
+        mbt_settings_v1: {
+          ...settings,
+          sourceLang: 'zh-TW',
+          targetLang: 'en',
+          pageOnlineConsent: true,
+          pageTranslationMode: 'google_first',
+          pageTranslationCacheEnabled: false
+        }
+      });
+      return settings;
+    });
+
+    const panel = await context.newPage();
+    const page = await context.newPage();
+    try {
+      // 1. Verify Side Panel Translate quick switcher, swap button, auto-swap, and Settings sync.
+      await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`, { waitUntil: 'domcontentloaded' });
+      await panel.locator('#top-tab-translate').click();
+
+      const quickSrc = panel.locator('#sel-translate-source-lang');
+      const quickTgt = panel.locator('#sel-translate-target-lang');
+      const swapBtn = panel.locator('#btn-translate-swap-langs');
+      const settingsSrc = panel.locator('#sel-source-lang');
+      const settingsTgt = panel.locator('#sel-target-lang');
+
+      await expect(quickSrc).toHaveValue('zh-TW');
+      await expect(quickTgt).toHaveValue('en');
+
+      // Swap zh-TW -> en to en -> zh-TW
+      await swapBtn.click();
+      await expect(quickSrc).toHaveValue('en');
+      await expect(quickTgt).toHaveValue('zh-TW');
+      await expect(settingsSrc).toHaveValue('en');
+      await expect(settingsTgt).toHaveValue('zh-TW');
+
+      // Duplicate non-auto selection triggers auto-swap (target -> 'en' swaps source back to 'zh-TW')
+      await quickTgt.selectOption('en');
+      await expect(quickSrc).toHaveValue('zh-TW');
+      await expect(quickTgt).toHaveValue('en');
+      await expect(settingsSrc).toHaveValue('zh-TW');
+      await expect(settingsTgt).toHaveValue('en');
+
+      // 2. Non-Chinese webpage selection is suppressed when sourceLang is zh-TW.
+      await page.goto(`${server.baseUrl}/en-fixture.html`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+      const trigger = page.locator('#mbt-web-learning-host .mbt-selection-trigger');
+      const lookupPopup = page.locator('#mbt-web-learning-host .mbt-lookup');
+      const card = page.locator('#mbt-web-learning-host .mbt-tr-card');
+
+      const selectElement = async (selector: string) => {
+        await page.locator(selector).evaluate((el) => {
+          const sel = window.getSelection()!;
+          sel.removeAllRanges();
+          sel.selectAllChildren(el);
+          const rect = el.getBoundingClientRect();
+          document.dispatchEvent(
+            new MouseEvent('mouseup', {
+              bubbles: true,
+              clientX: rect.left + Math.min(rect.width, 80),
+              clientY: rect.top + rect.height / 2
+            })
+          );
+        });
+      };
+
+      await selectElement('#en-passage');
+      await page.waitForTimeout(200);
+      await expect(trigger).toBeHidden();
+
+      // 3. Switch to en -> zh-TW via Translate quick switcher: English selection works, noise suppressed, Alt+Hover still Chinese-only.
+      await swapBtn.click();
+      await expect(quickSrc).toHaveValue('en');
+      await expect(quickTgt).toHaveValue('zh-TW');
+
+      for (const noisy of ['#en-url', '#en-number', '#en-single']) {
+        await selectElement(noisy);
+        await page.waitForTimeout(150);
+        await expect(trigger, `noisy selection ${noisy}`).toBeHidden();
+      }
+
+      // Alt+Hover over English text must NOT open LookupPopup.
+      const enBox = await page.locator('#en-passage').boundingBox();
+      await page.keyboard.down('Alt');
+      await page.mouse.move(enBox!.x + 20, enBox!.y + enBox!.height / 2);
+      await page.waitForTimeout(200);
+      await expect(lookupPopup).toBeHidden();
+      await page.keyboard.up('Alt');
+
+      // Valid English passage opens TranslationCard with lang="zh-Hant", no Chinese annotations or Sentence Analysis.
+      await selectElement('#en-passage');
+      await expect(trigger).toBeVisible({ timeout: 5_000 });
+      await trigger.click();
+      await expect(card).toBeVisible({ timeout: 5_000 });
+      await expect(card.locator('.mbt-tr-source')).toContainText('Semiconductor research drives global innovation.');
+      await expect(card.locator('.mbt-tr-source [data-pinyin]')).toHaveCount(0);
+      await expect(card.locator('.mbt-tr-source [data-han-viet]')).toHaveCount(0);
+      await expect(card.locator('.mbt-tr-output')).toHaveAttribute('lang', 'zh-Hant');
+      await expect(card.locator('.mbt-tr-output')).toContainText('半導體研究推動全球創新。');
+      await expect(card.locator('.mbt-tr-analysis li')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(card).toBeHidden();
+
+      // 4. Switch target to zh-CN -> Settings syncs, TranslationCard outputs Simplified Chinese with lang="zh-Hans".
+      await quickTgt.selectOption('zh-CN');
+      await expect(settingsSrc).toHaveValue('en');
+      await expect(settingsTgt).toHaveValue('zh-CN');
+
+      await selectElement('#en-passage');
+      await expect(trigger).toBeVisible({ timeout: 5_000 });
+      await trigger.click();
+      await expect(card).toBeVisible({ timeout: 5_000 });
+      await expect(card.locator('.mbt-tr-output')).toHaveAttribute('lang', 'zh-Hans');
+      await expect(card.locator('.mbt-tr-output')).toContainText('半导体研究推动全球创新。');
+      await page.keyboard.press('Escape');
+
+      expect(remoteRequests).toEqual([]);
+    } finally {
+      await page.close();
+      await panel.close();
+      await worker.evaluate(async (settings) => {
+        (globalThis as typeof globalThis & { restorePairE2E?: () => void }).restorePairE2E?.();
         if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
         else await chrome.storage.local.remove('mbt_settings_v1');
       }, previous);

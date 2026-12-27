@@ -561,9 +561,16 @@ function createPageTranslationDispatcher(deps: BackgroundMessageRouterDeps): Dom
         return Promise.resolve({ ok: true });
 
       case 'CHECK_LOCAL_TRANSLATOR':
-        return deps.pageTranslation
-          .checkLocalAvailability(message.sourceLanguage, message.targetLanguage || 'vi')
-          .then((probe) => ({ ok: true, ...probe }));
+        return (async () => {
+          const settings = await deps.storage.getSettings();
+          const sourceLanguage = message.sourceLanguage || settings.sourceLang;
+          const targetLanguage = message.targetLanguage || settings.targetLang;
+          const probe = await deps.pageTranslation.checkLocalAvailability(
+            sourceLanguage,
+            targetLanguage
+          );
+          return { ok: true, ...probe };
+        })();
 
       case 'OPEN_TRANSLATE_IN_SIDEPANEL':
         return deps.pageTranslation

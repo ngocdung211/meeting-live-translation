@@ -142,17 +142,73 @@ export function getChromeTranslatorApi(scope: unknown = globalThis): ChromeTrans
   return undefined;
 }
 
-export function detectChineseSourceCandidates(
-  _text: string,
+const SIMPLIFIED_ONLY_RE = /[这为发国体学经现来过对还进说时个会着没点开电长门车马东见关实业产测译简]/;
+const TRADITIONAL_ONLY_RE = /[這為發國體學經現來過對還進說時個會著沒點開電長門車馬東見關實業產測譯繁簡]/;
+const VIETNAMESE_DIACRITIC_RE = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+
+function expandBcp47Subtag(code: string): string[] {
+  const base = code.split('-')[0];
+  return base && base !== code ? [code, base] : [code];
+}
+
+/**
+ * Resolves candidate BCP-47 source tags for Chrome's on-device Translator API
+ * from an explicit language setting or script-based `auto` detection.
+ */
+export function resolveLocalSourceCandidates(
+  text: string,
   preferredSourceLanguage?: string
 ): string[] {
-  if (preferredSourceLanguage === 'zh-CN' || preferredSourceLanguage === 'zh-Hans') {
+  const pref = (preferredSourceLanguage || '').trim();
+  if (!pref || pref === 'auto') {
+    if (/[\u3040-\u30ff]/.test(text)) return ['ja'];
+    if (/[\uac00-\ud7af\u1100-\u11ff]/.test(text)) return ['ko'];
+    if (/[\u0e00-\u0e7f]/.test(text)) return ['th'];
+    if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(text)) {
+      if (SIMPLIFIED_ONLY_RE.test(text) && !TRADITIONAL_ONLY_RE.test(text)) {
+        return ['zh', 'zh-Hans'];
+      }
+      return ['zh-Hant', 'zh'];
+    }
+    if (VIETNAMESE_DIACRITIC_RE.test(text)) return ['vi'];
+    if (/[A-Za-z]/.test(text)) return ['en'];
+    return ['zh-Hant', 'zh'];
+  }
+  if (pref === 'zh-CN' || pref === 'zh-Hans') {
+    return ['zh', 'zh-Hans'];
+  }
+  if (pref === 'zh-TW' || pref === 'zh-Hant') {
+    return ['zh-Hant', 'zh'];
+  }
+  if (pref === 'zh') {
     return ['zh', 'zh-Hant'];
   }
-  if (preferredSourceLanguage === 'zh') {
+  return expandBcp47Subtag(pref);
+}
+
+/**
+ * Resolves candidate BCP-47 target tags for Chrome's on-device Translator API.
+ */
+export function resolveLocalTargetCandidates(targetLanguage?: string): string[] {
+  const target = (targetLanguage || '').trim();
+  if (!target) return ['en'];
+  if (target === 'zh-TW' || target === 'zh-Hant') {
+    return ['zh-Hant', 'zh'];
+  }
+  if (target === 'zh-CN' || target === 'zh-Hans') {
+    return ['zh-Hans', 'zh'];
+  }
+  if (target === 'zh') {
     return ['zh', 'zh-Hant'];
   }
-  return ['zh-Hant', 'zh'];
+  return expandBcp47Subtag(target);
+}
+
+export function detectChineseSourceCandidates(
+  text: string,
+  preferredSourceLanguage?: string
+): string[] {
+  return resolveLocalSourceCandidates(text, preferredSourceLanguage);
 }
 
 function normalizeAvailabilityStatus(raw: unknown): LocalTranslatorAvailability {
@@ -184,36 +240,47 @@ const AVAILABILITY_PRIORITY: Record<LocalTranslatorAvailability, number> = {
 export async function probeLocalTranslatorAvailability(
   api: ChromeTranslatorApi | undefined,
   sourceCandidates: string[] = ['zh-Hant', 'zh'],
-  targetLanguage = 'vi'
+  targetLanguage: string | string[] = 'vi'
 ): Promise<LocalAvailabilityProbe> {
-  const uniqueCandidates = Array.from(new Set(sourceCandidates.filter(Boolean)));
-  const fallbackSource = uniqueCandidates[0] || 'zh-Hant';
+  const uniqueSources = Array.from(new Set(sourceCandidates.filter(Boolean)));
+  const uniqueTargets = Array.from(
+    new Set(
+      (Array.isArray(targetLanguage)
+        ? targetLanguage
+        : resolveLocalTargetCandidates(targetLanguage)
+      ).filter(Boolean)
+    )
+  );
+  const fallbackSource = uniqueSources[0] || 'zh-Hant';
+  const fallbackTarget = uniqueTargets[0] || 'en';
   if (!api || typeof api.availability !== 'function' || typeof api.create !== 'function') {
     return {
       availability: 'unsupported',
       sourceLanguage: fallbackSource,
-      targetLanguage
+      targetLanguage: fallbackTarget
     };
   }
 
   let best: LocalAvailabilityProbe = {
     availability: 'unavailable',
     sourceLanguage: fallbackSource,
-    targetLanguage
+    targetLanguage: fallbackTarget
   };
 
-  for (const sourceLanguage of uniqueCandidates) {
-    try {
-      const raw = await api.availability({ sourceLanguage, targetLanguage });
-      const status = normalizeAvailabilityStatus(raw);
-      if (AVAILABILITY_PRIORITY[status] > AVAILABILITY_PRIORITY[best.availability]) {
-        best = { availability: status, sourceLanguage, targetLanguage };
+  for (const resolvedTarget of uniqueTargets) {
+    for (const sourceLanguage of uniqueSources) {
+      try {
+        const raw = await api.availability({ sourceLanguage, targetLanguage: resolvedTarget });
+        const status = normalizeAvailabilityStatus(raw);
+        if (AVAILABILITY_PRIORITY[status] > AVAILABILITY_PRIORITY[best.availability]) {
+          best = { availability: status, sourceLanguage, targetLanguage: resolvedTarget };
+        }
+        if (status === 'available') {
+          return best;
+        }
+      } catch {
+        // Ignore individual BCP-47 variant errors and keep checking remaining candidates.
       }
-      if (status === 'available') {
-        return best;
-      }
-    } catch {
-      // Ignore individual BCP-47 variant errors and keep checking remaining candidates.
     }
   }
 
@@ -242,7 +309,7 @@ export function formatPageTranslationError(
   const en = locale === 'en';
   switch (code) {
     case 'EMPTY_TEXT':
-      return en ? 'Enter or select Chinese text to translate.' : 'Hãy nhập hoặc chọn đoạn tiếng Trung cần dịch.';
+      return en ? 'Enter or select text to translate.' : 'Hãy nhập hoặc chọn đoạn văn cần dịch.';
     case 'TEXT_TOO_LONG': {
       const count = meta?.charCount ?? 0;
       const max = meta?.maxChars ?? PAGE_TRANSLATION_MAX_CHARS;
@@ -252,8 +319,8 @@ export function formatPageTranslationError(
     }
     case 'LOCAL_DOWNLOADABLE':
       return en
-        ? 'The on-device Chinese–Vietnamese language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Remote Fallback.'
-        : 'Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn dịch từ xa qua Gemini.';
+        ? 'The on-device language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Remote Fallback.'
+        : 'Gói ngôn ngữ trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn dịch từ xa qua Gemini.';
     case 'LOCAL_DOWNLOADING':
       return en
         ? 'The on-device language pack is currently downloading. Please wait a moment and retry.'
@@ -343,9 +410,10 @@ export async function translateWithLocalTranslator(
     };
   }
 
-  const targetLanguage = opts.targetLanguage || 'vi';
-  const candidates = opts.sourceCandidates ?? detectChineseSourceCandidates(validation.text);
-  const probe = await probeLocalTranslatorAvailability(api, candidates, targetLanguage);
+  const requestedTarget = opts.targetLanguage || 'vi';
+  const candidates = opts.sourceCandidates ?? resolveLocalSourceCandidates(validation.text);
+  const probe = await probeLocalTranslatorAvailability(api, candidates, requestedTarget);
+  const targetLanguage = probe.targetLanguage;
 
   if (opts.signal?.aborted) {
     return {
@@ -548,6 +616,7 @@ const SECTION_MARKER_RE = /^[ \t]*(?:[-*•][ \t]+|\d+[.)][ \t]+)?\[(TRANSLATION
 const EMPTY_STUDY_VALUE_RE = /^(?:none|n\/a|không có|khong co|không|null|-|—|\(none\)|\(không có\))\.?$/i;
 const VOCAB_PAREN_RE = /^(.+?)\s*[（(]([^()（）]+)[)）]\s*[:：]\s*(.+)$/;
 const VOCAB_DASH_RE = /^(.+?)\s+[-–—]\s+(.+?)\s+[-–—]\s+(.+)$/;
+const VOCAB_PLAIN_RE = /^([^:：]+?)\s*[:：]\s*(.+)$/;
 
 /**
  * Strips a trailing incomplete section marker (e.g. `[VOC` or `[NUAN`) while SSE chunks stream in.
@@ -573,14 +642,23 @@ function parseVocabLines(sectionText: string): PageTranslationVocabItem[] {
       .trim();
     if (!cleaned || EMPTY_STUDY_VALUE_RE.test(cleaned)) continue;
 
-    const match = cleaned.match(VOCAB_PAREN_RE) || cleaned.match(VOCAB_DASH_RE);
-    if (!match) continue;
+    const withReading = cleaned.match(VOCAB_PAREN_RE) || cleaned.match(VOCAB_DASH_RE);
+    if (withReading) {
+      const word = withReading[1].trim();
+      const pinyin = withReading[2].trim();
+      const meaning = withReading[3].trim();
+      if (word && pinyin && meaning) {
+        items.push({ word, pinyin, meaning });
+      }
+      continue;
+    }
 
-    const word = match[1].trim();
-    const pinyin = match[2].trim();
-    const meaning = match[3].trim();
-    if (word && pinyin && meaning) {
-      items.push({ word, pinyin, meaning });
+    const plain = cleaned.match(VOCAB_PLAIN_RE);
+    if (!plain) continue;
+    const word = plain[1].trim();
+    const meaning = plain[2].trim();
+    if (word && meaning) {
+      items.push({ word, pinyin: '', meaning });
     }
   }
   return items;

@@ -408,6 +408,10 @@ describe('createBackgroundMessageHandler', () => {
       false,
       expect.any(Function)
     );
+
+    const hEnZh = createRouterHarness({ sourceLang: 'en', targetLang: 'zh-TW' });
+    await hEnZh.send({ type: 'CHECK_LOCAL_TRANSLATOR' });
+    expect(hEnZh.deps.pageTranslation.checkLocalAvailability).toHaveBeenCalledWith('en', 'zh-TW');
   });
 
   it('catches handler errors, rejects unknown messages, and prepares NotebookLM payloads', async () => {

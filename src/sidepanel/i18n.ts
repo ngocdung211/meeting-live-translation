@@ -252,7 +252,8 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblTranslateOriginal: 'Văn bản gốc',
     lblTranslateOutput: 'Bản dịch tiếng Việt',
     lblTranslateVocab: 'Từ vựng nổi bật',
-    lblTranslateNuance: 'Hàm ý'
+    lblTranslateNuance: 'Hàm ý',
+    btnSwapLanguages: 'Hoán đổi ngôn ngữ'
   },
   en: {
     siteLabel: 'Site:',
@@ -503,7 +504,8 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblTranslateOriginal: 'Original text',
     lblTranslateOutput: 'Vietnamese translation',
     lblTranslateVocab: 'Key Vocabulary',
-    lblTranslateNuance: 'Implied Meaning'
+    lblTranslateNuance: 'Implied Meaning',
+    btnSwapLanguages: 'Swap languages'
   }
 };
 

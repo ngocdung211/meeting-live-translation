@@ -173,4 +173,56 @@ describe('LocalTranslatorHost', () => {
       canOfferRemoteFallback: true
     });
   });
+
+  it('probes and translates en -> zh-TW/zh-CN and formats errors in the requested locale', async () => {
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async ({ sourceLanguage, targetLanguage }) =>
+        sourceLanguage === 'en' && targetLanguage === 'zh-Hant' ? 'available' : 'unavailable'
+      ),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => '你好世界')
+      }))
+    };
+
+    const host = createLocalTranslatorHost({ getApi: () => api });
+    await expect(host.probe('en', 'zh-TW')).resolves.toEqual({
+      availability: 'available',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-Hant'
+    });
+
+    await expect(
+      host.translate({
+        requestId: 'en-auto',
+        text: 'Hello world',
+        sourceLanguage: 'auto',
+        targetLanguage: 'zh-TW',
+        locale: 'en'
+      })
+    ).resolves.toMatchObject({
+      ok: true,
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-Hant',
+      translatedText: '你好世界',
+      providerLabel: 'Local Translator (On-device)'
+    });
+
+    const missing = createLocalTranslatorHost({ getApi: () => undefined });
+    const errEn = await missing.translate({
+      requestId: 'err-en',
+      text: 'Hello',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-CN',
+      locale: 'en'
+    });
+    expect(errEn).toMatchObject({
+      ok: false,
+      code: 'LOCAL_UNAVAILABLE',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-Hans'
+    });
+    if (!errEn.ok) {
+      expect(errEn.error).toContain('unavailable');
+    }
+  });
 });

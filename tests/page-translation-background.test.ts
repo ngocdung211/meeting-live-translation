@@ -794,3 +794,121 @@ it('handles OPEN_SETTINGS_IN_SIDEPANEL with section validation, pending focus pe
   expect(await consumePendingSettingsFocus()).toBe('page_translation');
   expect(await consumePendingSettingsFocus()).toBeNull();
 });
+
+it('honors active Translation Pair across Google, Local offscreen, Gemini, cache keys, locale errors, and Translation History', async () => {
+  const googleUrls: string[] = [];
+  const offscreenAvailability = vi.fn(async ({ sourceLanguage, targetLanguage }: { sourceLanguage: string; targetLanguage: string }) =>
+    sourceLanguage === 'en' && targetLanguage === 'zh-Hans' ? 'available' : 'unavailable'
+  );
+  const harness = await createBackgroundHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'en',
+      targetLang: 'zh-TW',
+      pageTranslationMode: 'google_first',
+      pageOnlineConsent: true,
+      pageTranslationCacheEnabled: true,
+      geminiApiKey: 'fake',
+      liveModel: 'gemini-3.1-flash-lite'
+    },
+    sidePanelOpen: false,
+    offscreenTranslator: {
+      availability: offscreenAvailability,
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => '软件质量')
+      }))
+    },
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes('translate.googleapis.com')) {
+        googleUrls.push(url);
+        const parsed = new URL(url);
+        return Response.json([[[`translated:${parsed.searchParams.get('tl')}`]]]);
+      }
+      return Response.json({
+        candidates: [{ content: { parts: [{ text: 'Hello from Gemini' }] } }]
+      });
+    }
+  });
+  harness.store.translationHistoryEnabled = true;
+
+  // 1. Google Translate uses active en -> zh-TW (no hardcoded sl=zh-TW or tl=vi)
+  const twRes = await harness.sendToBg<{ ok: boolean; translatedText?: string; sourceLanguage?: string; targetLanguage?: string }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'mp-google-tw',
+    text: 'Software quality'
+  });
+  expect(twRes).toMatchObject({
+    ok: true,
+    translatedText: 'translated:zh-TW',
+    sourceLanguage: 'en',
+    targetLanguage: 'zh-TW'
+  });
+  expect(googleUrls[0]).toContain('sl=en');
+  expect(googleUrls[0]).toContain('tl=zh-TW');
+
+  // 2. Switching target to zh-CN misses the zh-TW cache
+  Object.assign(harness.store.mbt_settings_v1 as object, { targetLang: 'zh-CN' });
+  const cnRes = await harness.sendToBg<{ ok: boolean; translatedText?: string; fromCache?: boolean }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'mp-google-cn',
+    text: 'Software quality'
+  });
+  expect(cnRes).toMatchObject({
+    ok: true,
+    translatedText: 'translated:zh-CN'
+  });
+  expect(cnRes.fromCache).toBeFalsy();
+  expect(googleUrls[1]).toContain('sl=en');
+  expect(googleUrls[1]).toContain('tl=zh-CN');
+
+  // 3. Local offscreen translates en -> zh-CN and caches by requested zh-CN
+  Object.assign(harness.store.mbt_settings_v1 as object, { pageTranslationMode: 'local_only' });
+  const localCn = await harness.sendToBg<{ ok: boolean; provider?: string; translatedText?: string }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'mp-local-cn',
+    text: 'Code quality'
+  });
+  expect(localCn).toMatchObject({
+    ok: true,
+    provider: 'local_translator',
+    translatedText: '软件质量'
+  });
+  expect(offscreenAvailability).toHaveBeenCalledWith({ sourceLanguage: 'en', targetLanguage: 'zh-Hans' });
+  expect(harness.sendRuntimeMessage).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'OFFSCREEN_TRANSLATE_PAGE',
+    sourceLanguage: 'en',
+    targetLanguage: 'zh-CN',
+    locale: 'en'
+  }));
+  const localCnHit = await harness.sendToBg<{ ok: boolean; fromCache?: boolean }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'mp-local-cn-hit',
+    text: 'Code quality'
+  });
+  expect(localCnHit).toMatchObject({ ok: true, fromCache: true });
+
+  // 4. Local offscreen failure formats error in active uiLocale ('en')
+  Object.assign(harness.store.mbt_settings_v1 as object, { sourceLang: 'en', targetLang: 'zh-TW' });
+  const localErr = await harness.sendToBg<{ ok: boolean; error?: string }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'mp-local-err-en',
+    text: 'Unavailable pair'
+  });
+  expect(localErr.ok).toBe(false);
+  expect(localErr.error).toContain('unavailable');
+
+  // 5. History stores optional sourceLanguage & targetLanguage
+  const { readHistory } = await import('../src/shared/translation-history');
+  const entries = await readHistory();
+  expect(entries[0]).toMatchObject({
+    source: 'Code quality',
+    result: '软件质量',
+    sourceLanguage: 'en',
+    targetLanguage: 'zh-CN'
+  });
+  expect(entries.find((e) => e.result === 'translated:zh-TW')).toMatchObject({
+    sourceLanguage: 'en',
+    targetLanguage: 'zh-TW'
+  });
+});

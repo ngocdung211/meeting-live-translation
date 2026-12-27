@@ -1632,6 +1632,23 @@ input.box-height-field {
   gap: 6px;
 }
 
+.translate-pair-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.translate-pair-select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.translate-swap-btn {
+  flex: 0 0 auto;
+  min-width: 30px;
+  padding-inline: 6px;
+}
+
 /* Vocabulary Tab */
 #top-panel-vocabulary.active {
   padding: 10px 12px 22px;

@@ -97,7 +97,8 @@ function createTranslateTabAdapter(controller: TranslateTabController): SidePane
             msg.requestId,
             msg.text,
             msg.sourceLanguage,
-            msg.targetLanguage
+            msg.targetLanguage,
+            msg.locale
           )
           .then(sendResponse)
           .catch(() => sendResponse(undefined));
@@ -196,6 +197,7 @@ export async function bootstrapSidePanel(): Promise<void> {
   });
   const translateController = new TranslateTabController({
     getSettings: () => store.getSettings(),
+    saveSettings,
     copyText: safeCopyText,
     onActivateTranslateTab: () => store.setActiveTab('translate'),
     onOpenSettings: () => {
@@ -261,6 +263,35 @@ export async function bootstrapSidePanel(): Promise<void> {
   liveTab.setup();
   settingsView.setup();
 
+  // Global settings sync (registered before async boot awaits so early user actions never miss fan-out)
+  onSettingsChanged((next) => {
+    const prev = store.getSettings();
+    const localeChanged = next.uiLocale !== prev.uiLocale;
+    store.setSettings(next);
+
+    const currentSite = store.getActiveSiteState();
+    if (currentSite.supported && currentSite.hostname) {
+      store.setActiveSiteState({
+        ...currentSite,
+        readingMode: getReadingModeForHost(next, currentSite.hostname),
+        blacklisted: isHostBlacklisted(next, currentSite.hostname)
+      });
+    }
+
+    if (localeChanged) {
+      const nextLocale = next.uiLocale || 'vi';
+      applyUiLocaleDom(nextLocale);
+      populateLanguageDropdowns(next);
+      for (const tab of tabs) {
+        tab.onLocaleChanged?.(nextLocale);
+      }
+    }
+
+    for (const tab of tabs) {
+      tab.onSettingsChanged?.(next, prev);
+    }
+  });
+
   // Consume any pending handoffs from content scripts / popups
   const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
   if (pendingDetails?.word) {
@@ -289,34 +320,7 @@ export async function bootstrapSidePanel(): Promise<void> {
   await liveTab.loadSessionState();
   liveTab.refreshMeetStatus().catch(() => {});
 
-  // Global settings & runtime message fan-out
-  onSettingsChanged((next) => {
-    const prev = store.getSettings();
-    const localeChanged = next.uiLocale !== prev.uiLocale;
-    store.setSettings(next);
-
-    const currentSite = store.getActiveSiteState();
-    if (currentSite.supported && currentSite.hostname) {
-      store.setActiveSiteState({
-        ...currentSite,
-        readingMode: getReadingModeForHost(next, currentSite.hostname),
-        blacklisted: isHostBlacklisted(next, currentSite.hostname)
-      });
-    }
-
-    if (localeChanged) {
-      const nextLocale = next.uiLocale || 'vi';
-      applyUiLocaleDom(nextLocale);
-      populateLanguageDropdowns(next);
-      for (const tab of tabs) {
-        tab.onLocaleChanged?.(nextLocale);
-      }
-    }
-
-    for (const tab of tabs) {
-      tab.onSettingsChanged?.(next, prev);
-    }
-  });
+  // Runtime message fan-out
 
   chrome.runtime.onMessage.addListener((msg: RuntimeMessage, _sender, sendResponse) => {
     currentSiteBar.onMessage(msg);

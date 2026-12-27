@@ -1,8 +1,9 @@
 import {
-  detectChineseSourceCandidates,
   formatPageTranslationError,
   getChromeTranslatorApi,
   probeLocalTranslatorAvailability,
+  resolveLocalSourceCandidates,
+  resolveLocalTargetCandidates,
   translateWithLocalTranslator,
   type ChromeTranslatorApi,
   type LocalAvailabilityProbe,
@@ -28,7 +29,7 @@ export interface LocalHostTranslateParams {
 }
 
 export interface LocalTranslatorHost {
-  probe(sourceLanguage?: string, targetLanguage?: string): Promise<LocalAvailabilityProbe>;
+  probe(sourceLanguage?: string, targetLanguage?: string, text?: string): Promise<LocalAvailabilityProbe>;
   translate(params: LocalHostTranslateParams): Promise<PageTranslationResult>;
   cancel(requestId: string): void;
   isCancelled(requestId: string): boolean;
@@ -73,23 +74,26 @@ export function createLocalTranslatorHost(
 
   const probe = async (
     sourceLanguage?: string,
-    targetLanguage = 'vi'
+    targetLanguage?: string,
+    text = ''
   ): Promise<LocalAvailabilityProbe> => {
-    const candidates = detectChineseSourceCandidates('', sourceLanguage);
+    const candidates = resolveLocalSourceCandidates(text, sourceLanguage);
+    const resolvedTarget = (targetLanguage || '').trim() || 'en';
+    const targetCandidates = resolveLocalTargetCandidates(resolvedTarget);
     try {
-      return await probeLocalTranslatorAvailability(safeGetApi(), candidates, targetLanguage);
+      return await probeLocalTranslatorAvailability(safeGetApi(), candidates, targetCandidates);
     } catch {
       return {
         availability: 'unsupported',
-        sourceLanguage: candidates[0] || 'zh-Hant',
-        targetLanguage
+        sourceLanguage: candidates[0] || sourceLanguage || 'auto',
+        targetLanguage: targetCandidates[0] || resolvedTarget
       };
     }
   };
 
   const translate = async (params: LocalHostTranslateParams): Promise<PageTranslationResult> => {
-    const locale = params.locale ?? 'vi';
-    const targetLanguage = params.targetLanguage || 'vi';
+    const locale = params.locale ?? 'en';
+    const targetLanguage = (params.targetLanguage || '').trim() || 'en';
     if (isCancelled(params.requestId)) {
       return {
         ok: false,
@@ -101,7 +105,7 @@ export function createLocalTranslatorHost(
 
     const controller = new AbortController();
     activeRequests.set(params.requestId, controller);
-    const candidates = detectChineseSourceCandidates(params.text, params.sourceLanguage);
+    const candidates = resolveLocalSourceCandidates(params.text, params.sourceLanguage);
 
     try {
       return await translateWithLocalTranslator(safeGetApi(), {

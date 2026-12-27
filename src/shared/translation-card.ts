@@ -1,32 +1,36 @@
-import { isHostnameBlacklisted } from '../shared/site-blacklist';
-import { highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
-import { saveSettings } from '../shared/content-settings';
-import type { AnnotateReadingFn } from './reading-mode';
-import { speakChineseText } from '../shared/speech';
+import { isHostnameBlacklisted } from './site-blacklist';
+import { highlightReading, knownReadings, readingVisibility } from './learning-readings';
+import { saveSettings } from './content-settings';
+import {
+  defaultLearningRuntimeClient,
+  type AnnotateReadingFn,
+  type VocabularySaveResponse
+} from './learning-runtime-client';
+import { speakChineseText } from './speech';
 import {
   clampPopupPosition,
   getViewportBounds,
   snapshotRect,
   type RectSnapshot
-} from '../shared/dictionary-popup';
+} from './dictionary-popup';
 import {
   watchTranslationProgress,
   watchTranslationStream,
   formatPageTranslationError,
   validatePageTranslationText,
   type PageTranslationResult
-} from '../shared/page-translation';
+} from './page-translation';
 import {
   createTranslationStudyView,
   type TranslationStudyView
-} from '../shared/translation-study-view';
-import type { DictionaryEntry } from '../shared/dictionary-types';
+} from './translation-study-view';
+import type { DictionaryEntry } from './dictionary-types';
 import type {
   PendingSettingsFocusSection,
   SaveVocabularyInput,
   PageTranslationRequestMode,
   WebLearningPublicSettings
-} from '../shared/types';
+} from './types';
 
 export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card {
@@ -322,10 +326,12 @@ export interface TranslationCardHooks {
   annotate?: AnnotateReadingFn;
   onWordLookup?: (word: string, sentence: string, rect: RectSnapshot) => void;
   isEventInsideTarget?: (event: Event) => boolean;
+  shouldIgnoreEscape?: () => boolean;
   getAnchorRect?: () => RectSnapshot | null;
   getSourceHostname?: () => string;
   onClosed?: () => void;
   onSwitchToLookup?: (sourceText: string, rect: RectSnapshot) => void;
+  saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
   translatePageText: (req: {
     requestId: string;
     text: string;
@@ -830,11 +836,10 @@ export class TranslationCard {
     const en = this.getSettings().uiLocale === 'en';
     button.disabled = true;
     try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'VOCABULARY_SAVE',
-        item
-      });
-      if (!response?.ok) throw new Error('Save failed');
+      const save =
+        this.hooks.saveVocabulary ??
+        ((payload: SaveVocabularyInput) => defaultLearningRuntimeClient.saveVocabulary(payload));
+      await save(item);
       if (this.currentSourceText === source) {
         this.savedVocabWords.add(item.word);
         button.textContent = en ? 'Saved' : 'Đã lưu';
@@ -1113,6 +1118,7 @@ export class TranslationCard {
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (!event.cancelBubble && event.key === 'Escape' && this.openState && !this.pinnedState) {
+      if (this.hooks.shouldIgnoreEscape?.()) return;
       event.stopPropagation();
       this.close();
     }

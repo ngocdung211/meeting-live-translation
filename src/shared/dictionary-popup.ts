@@ -532,7 +532,13 @@ export function renderDictionaryEntry(
   lexicalDetails.append(sources);
 }
 
+import {
+  defaultLearningRuntimeClient,
+  type LearningRuntimeClient
+} from './learning-runtime-client';
+
 export interface LookupPopupHooks {
+  client?: LearningRuntimeClient;
   isEventInsideTarget?: (event: Event) => boolean;
   getAnchorRect?: () => RectSnapshot | null;
   onClosed?: (restoreFocus: boolean) => void;
@@ -555,6 +561,7 @@ export class LookupPopup {
   private readonly noticeEl: HTMLElement;
   private readonly resultEl: HTMLElement;
   private readonly resizeObserver: ResizeObserver;
+  private readonly client: LearningRuntimeClient;
   private readonly win: Window;
   private readonly doc: Document;
   private readonly listeners = new AbortController();
@@ -580,6 +587,7 @@ export class LookupPopup {
   ) {
     this.doc = mount.ownerDocument;
     this.win = this.doc.defaultView!;
+    this.client = this.hooks.client ?? defaultLearningRuntimeClient;
     this.style = this.doc.createElement('style');
     this.style.textContent = POPUP_STYLES;
 
@@ -875,7 +883,7 @@ export class LookupPopup {
   }
 
   private showKnownWords(key: string, en: boolean): void {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    if (!this.client.isAvailable()) return;
     // Bind asynchronous updates to this entry's container, even if the pointer moves.
     const controls = this.doc.createElement('div');
     const list = this.doc.createElement('details');
@@ -896,11 +904,9 @@ export class LookupPopup {
       list.ontoggle = null;
       list.replaceChildren(summary);
       try {
-        const response = await chrome.runtime.sendMessage(word
-          ? { type: 'KNOWN_WORD_SET', word, known }
-          : { type: 'KNOWN_WORDS_LIST' });
-        if (!response?.ok || !Array.isArray(response.words)) throw new Error();
-        const words: string[] = response.words;
+        const words = word
+          ? await this.client.setKnownWord(word, known)
+          : await this.client.listKnownWords();
         const marked = words.includes(key);
         const mark = en ? 'Mark as known' : 'Đánh dấu đã biết';
         const unmark = en ? 'Unmark known' : 'Bỏ đánh dấu đã biết';
@@ -939,10 +945,9 @@ export class LookupPopup {
         }
         return;
       }
-      if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
-        const res = await chrome.runtime
-          .sendMessage({
-            type: 'VOCABULARY_CHECK',
+      if (this.client.isAvailable()) {
+        const res = await this.client
+          .checkVocabulary({
             word: wordSnapshot,
             ...(this.currentEntry?.traditional ? { traditional: this.currentEntry.traditional } : {}),
             ...(this.currentEntry?.simplified ? { simplified: this.currentEntry.simplified } : {}),
@@ -950,10 +955,9 @@ export class LookupPopup {
             meaning: meaningSnapshot
           })
           .catch(() => null);
-        if (this.openState && this.currentWord === wordSnapshot && res?.ok) {
-          const item = res.item as { id?: string } | undefined;
-          this.savedItemId = res.saved ? item?.id : undefined;
-          this.setVocabularySavedState(Boolean(res.saved));
+        if (this.openState && this.currentWord === wordSnapshot && res) {
+          this.savedItemId = res.saved ? res.item?.id : undefined;
+          this.setVocabularySavedState(res.saved);
         }
       }
     } catch {
@@ -1038,12 +1042,11 @@ export class LookupPopup {
       return;
     }
 
-    if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+    if (this.client.isAvailable()) {
       const currentlySaved = this.saveVocabButton.getAttribute('aria-pressed') === 'true';
       try {
         if (currentlySaved) {
-          const res = await chrome.runtime.sendMessage({
-            type: 'VOCABULARY_REMOVE',
+          await this.client.removeVocabulary({
             ...(this.savedItemId ? { id: this.savedItemId } : {}),
             word: payload.word,
             ...(payload.traditional ? { traditional: payload.traditional } : {}),
@@ -1051,27 +1054,21 @@ export class LookupPopup {
             pinyin: payload.pinyin,
             meaning: payload.meaning
           });
-          if (!res?.ok) throw new Error('Remove failed');
           this.savedItemId = undefined;
           this.setVocabularySavedState(false);
           this.clearNotice();
         } else {
-          const res = await chrome.runtime.sendMessage({
-            type: 'VOCABULARY_SAVE',
-            item: {
-              word: payload.word,
-              ...(payload.traditional ? { traditional: payload.traditional } : {}),
-              ...(payload.simplified ? { simplified: payload.simplified } : {}),
-              pinyin: payload.pinyin,
-              ...(payload.hanViet ? { hanViet: payload.hanViet } : {}),
-              meaning: payload.meaning,
-              ...(payload.contextSentence ? { contextSentence: payload.contextSentence } : {}),
-              ...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {})
-            }
+          const res = await this.client.saveVocabulary({
+            word: payload.word,
+            ...(payload.traditional ? { traditional: payload.traditional } : {}),
+            ...(payload.simplified ? { simplified: payload.simplified } : {}),
+            pinyin: payload.pinyin,
+            ...(payload.hanViet ? { hanViet: payload.hanViet } : {}),
+            meaning: payload.meaning,
+            ...(payload.contextSentence ? { contextSentence: payload.contextSentence } : {}),
+            ...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {})
           });
-          if (!res?.ok) throw new Error('Save failed');
-          const savedItem = res.item as { id?: string } | undefined;
-          this.savedItemId = savedItem?.id;
+          this.savedItemId = res.item?.id;
           this.setVocabularySavedState(true);
           this.clearNotice();
         }
@@ -1113,15 +1110,12 @@ export class LookupPopup {
       })
     );
 
-    if (typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
-      await chrome.runtime
-        .sendMessage({
-          type: 'OPEN_DICTIONARY_DETAILS',
-          word: details.word,
-          ...(details.pinyin ? { pinyin: details.pinyin } : {}),
-          ...(details.contextSentence ? { contextSentence: details.contextSentence } : {})
-        })
-        .catch(() => {});
+    if (this.client.isAvailable()) {
+      await this.client.openDictionaryDetails({
+        word: details.word,
+        ...(details.pinyin ? { pinyin: details.pinyin } : {}),
+        ...(details.contextSentence ? { contextSentence: details.contextSentence } : {})
+      });
     }
   }
 

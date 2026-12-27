@@ -1,16 +1,8 @@
-import * as OpenCCT2CN from 'opencc-js/t2cn';
+import { toSimplifiedFromTaiwan } from './chinese-script';
 import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import type { SaveVocabularyInput, VocabularyItem } from './types';
 
 export { sanitizeVocabularySourceUrl };
-
-let toSimplifiedFn: ((text: string) => string) | null = null;
-function toSimplified(text: string): string {
-  if (!toSimplifiedFn) {
-    toSimplifiedFn = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
-  }
-  return toSimplifiedFn(text);
-}
 
 export function normalizeVocabularyText(text: string): string {
   return (text || '').normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -19,7 +11,7 @@ export function normalizeVocabularyText(text: string): string {
 export function normalizeVocabularyWord(word: string, simplified?: string): string {
   const base = (simplified || word || '').normalize('NFC').trim();
   if (!base) return '';
-  return toSimplified(base).normalize('NFC').trim().toLowerCase().replace(/\s+/g, '');
+  return toSimplifiedFromTaiwan(base).normalize('NFC').trim().toLowerCase().replace(/\s+/g, '');
 }
 
 export function resolveVocabularyVariants(
@@ -31,7 +23,7 @@ export function resolveVocabularyVariants(
   const cleanTrad = (traditional || '').normalize('NFC').trim() || cleanWord;
   const cleanSimp =
     (simplified || '').normalize('NFC').trim() ||
-    (cleanWord ? toSimplified(cleanWord).normalize('NFC') : '');
+    (cleanWord ? toSimplifiedFromTaiwan(cleanWord).normalize('NFC') : '');
   return {
     word: cleanWord,
     traditional: cleanTrad,

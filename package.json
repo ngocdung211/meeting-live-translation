@@ -5,11 +5,14 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "npm run typecheck && npm test && npm run build && npm run build:mobile:check",
+    "check": "npm run typecheck && npm run check:guardrails && npm test && npm run build && npm run build:mobile:check && npm run build:userscript:check",
     "check:full": "npm run check && npm run test:e2e",
+    "check:guardrails": "node scripts/check-guardrails.mjs",
     "build": "node scripts/build.mjs",
     "build:mobile": "node scripts/build-mobile.mjs",
     "build:mobile:check": "node scripts/build-mobile.mjs --check",
+    "build:userscript": "node scripts/build-userscript.mjs",
+    "build:userscript:check": "node scripts/build-userscript.mjs --check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"

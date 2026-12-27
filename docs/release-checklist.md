@@ -15,6 +15,7 @@ Chạy `npm run check:full` trên commit dự kiến phát hành. Nạp lại `d
 | Microsoft Teams Web (`teams.microsoft.com` / `teams.live.com`) bật Live Captions thật: nhận đúng người nói, ẩn/hiện CC gốc an toàn, phiên lưu tiền tố `teams-` tách biệt và xuất NotebookLM không lẫn Meet/Zoom | ⬜ | ⬜ | |
 | Zoom Web Client (`*.zoom.us/wc/*` / `app.zoom.us/wc/*`) bật Closed Captions / Live Transcription thật: nhận đúng dòng phụ đề & người nói, `Alt+S` / `Alt+W` PiP và tra từ hoạt động bình thường, phiên lưu tiền tố `zoom-` tách biệt | ⬜ | ⬜ | |
 | Từ vựng và Từ đã biết còn sau khi mở lại. Bỏ đánh dấu một từ giữ nguyên các từ còn lại | ⬜ | ⬜ | |
+| Userscript Threads trên Safari iOS (`docs/threads-pinyin.user.js`): bật **Keep Downloaded** trên iCloud Drive, mở `threads.com`/`threads.net` trong Safari thấy thanh nút nổi, Pinyin Phồn thể đúng (ví dụ `什麼` → `shén me`), dịch chọn/chạm bằng Google/Gemini không nhảy trang; debug qua `Mac → Safari → Develop → iPhone` Web Inspector nếu cần | ⬜ | ⬜ | |
 | Bản ZIP giải nén được, manifest đúng phiên bản, nạp được trên hồ sơ sạch | ⬜ | ⬜ | |
 
 Ghi rõ các mục còn thiếu trước khi quyết định phát hành. Dùng [kịch bản v2](acceptance-v2.md) để kiểm tra sâu khi thay đổi dịch thuật, quyền riêng tư hoặc lưu trữ. Chỉ lưu bằng chứng đã loại bỏ khóa, dữ liệu riêng tư và nội dung cuộc họp.

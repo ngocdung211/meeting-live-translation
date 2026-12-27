@@ -1,6 +1,6 @@
 import type { CaptionSettings } from './content-settings';
-import * as OpenCCT2CN from 'opencc-js/t2cn';
 import { pinyin } from 'pinyin-pro';
+import { toSimplifiedFromTaiwan } from './chinese-script';
 import { HSK_WORDS_BY_LEVEL } from './hsk-data';
 
 export interface AnalyzedToken {
@@ -20,15 +20,6 @@ export interface TokenVisualStyle {
   colorType: 'familiar' | 'high' | 'saved';
   isKnown: boolean;
   isSaved: boolean;
-}
-
-// Initialize Traditional (Taiwan) -> Simplified converter lazily on first use
-let toSimplifiedFn: ((text: string) => string) | null = null;
-function getToSimplified(): (text: string) => string {
-  if (!toSimplifiedFn) {
-    toSimplifiedFn = OpenCCT2CN.Converter({ from: 'tw', to: 'cn' });
-  }
-  return toSimplifiedFn;
 }
 
 // Build O(1) word rank map (1..5000) and character minimum-level fallback map lazily
@@ -119,7 +110,7 @@ const zhSegmenter =
     : null;
 
 export function toSimplifiedKey(text: string): string {
-  return getToSimplified()(text);
+  return toSimplifiedFromTaiwan(text);
 }
 
 /**
@@ -197,7 +188,7 @@ export function analyzeChineseSentence(text: string): AnalyzedToken[] {
     return cloneTokens(cached);
   }
 
-  const simplifiedFull = getToSimplified()(text);
+  const simplifiedFull = toSimplifiedFromTaiwan(text);
   // Obtain contextual polyphone-aware Pinyin per Unicode codepoint of simplifiedFull
   const fullChars = Array.from(text);
   const simpChars = Array.from(simplifiedFull);

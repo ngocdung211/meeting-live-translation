@@ -26,6 +26,7 @@ import {
   normalizeSiteHostname,
   PinyinPosition,
   type ReadingMode,
+  resolveTranslationPair,
   RuntimeMessage,
   SavedNotebookInfo,
   SpeechLang,
@@ -1089,7 +1090,17 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     const bindSave = () => {
       const settings = getSettings();
-      const srcLang = (document.getElementById('sel-source-lang') as HTMLSelectElement).value;
+      const srcSelect = document.getElementById('sel-source-lang') as HTMLSelectElement;
+      const tgtSelect = document.getElementById('sel-target-lang') as HTMLSelectElement;
+      const pair = resolveTranslationPair(
+        srcSelect.value,
+        tgtSelect.value,
+        settings?.sourceLang || 'zh-TW',
+        settings?.targetLang || 'vi'
+      );
+      if (srcSelect.value !== pair.sourceLang) srcSelect.value = pair.sourceLang;
+      if (tgtSelect.value !== pair.targetLang) tgtSelect.value = pair.targetLang;
+      const srcLang = pair.sourceLang;
       const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
       chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
       rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
@@ -1140,7 +1151,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
       const next: Partial<ExtensionSettings> = {
         sourceLang: srcLang,
-        targetLang: (document.getElementById('sel-target-lang') as HTMLSelectElement).value,
+        targetLang: pair.targetLang,
         liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value || settings!.liveModel,
         fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value || settings!.fallbackLiveModel,
         meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,

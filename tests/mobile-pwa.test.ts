@@ -30,14 +30,14 @@ describe('Mobile Classroom PWA & Universal Storage', () => {
   it('persists settings and sessions to browser localStorage when chrome.storage is unavailable', async () => {
     const initial = await getSettings();
     expect(initial.sourceLang).toBe('zh-TW');
-    expect(initial.targetLang).toBe('vi');
+    expect(initial.targetLang).toBe('en');
 
-    const updated = await saveSettings({ targetLang: 'en', zhFontSize: 22 });
-    expect(updated.targetLang).toBe('en');
+    const updated = await saveSettings({ targetLang: 'vi', zhFontSize: 22 });
+    expect(updated.targetLang).toBe('vi');
     expect(updated.zhFontSize).toBe(22);
 
     const reloaded = await getSettings();
-    expect(reloaded.targetLang).toBe('en');
+    expect(reloaded.targetLang).toBe('vi');
     expect(reloaded.zhFontSize).toBe(22);
 
     const session: MeetingSession = {

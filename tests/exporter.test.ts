@@ -74,4 +74,91 @@ describe('exporter', () => {
     ).toBe(true);
     expect(isValidNotebookLMUrl('https://notebook.google.com/')).toBe(false);
   });
+
+  it('localizes Markdown and NotebookLM export headers, metadata, placeholders, vocab tiers, and instructions by locale', () => {
+    const emptyTransSession: MeetingSession = {
+      meetingCode: 'abc-defg-hij',
+      title: 'Weekly Sync',
+      startedAt: Date.UTC(2026, 10, 27, 3, 50, 0),
+      updatedAt: Date.UTC(2026, 10, 27, 4, 20, 0),
+      aiSummary: 'Summary body',
+      segments: [
+        {
+          id: '1',
+          meetingCode: 'abc-defg-hij',
+          speaker: '',
+          sourceText: 'Hello team.',
+          translatedText: '',
+          isFinal: true,
+          status: 'pending',
+          timestamp: Date.UTC(2026, 10, 27, 3, 50, 12)
+        }
+      ]
+    };
+    const vocab = [
+      {
+        key: '缺氧',
+        surface: '缺氧',
+        simplified: '缺氧',
+        pinyin: 'quē yǎng',
+        level: 7,
+        rank: 6000,
+        meaning: 'hypoxia',
+        count: 1,
+        addedAt: Date.UTC(2026, 10, 27, 3, 50, 0)
+      }
+    ];
+
+    const mdEn = buildMarkdownExport(emptyTransSession, vocab, {
+      includePinyin: false,
+      includeTranslation: true,
+      locale: 'en'
+    });
+    expect(mdEn).toContain('MEETING CAPTIONS TRANSCRIPT (abc-defg-hij)');
+    expect(mdEn).toContain('Session title: Weekly Sync');
+    expect(mdEn).toContain('Meeting code: abc-defg-hij');
+    expect(mdEn).toContain('Speakers: Unknown');
+    expect(mdEn).toContain('Total segments: 1');
+    expect(mdEn).toContain('--- SUMMARY & KEY POINTS ---');
+    expect(mdEn).toContain('--- SAVED VOCABULARY ---');
+    expect(mdEn).toContain('[Advanced]');
+    expect(mdEn).toContain('--- FULL TRANSCRIPT ---');
+    expect(mdEn).toContain('Source: Hello team.');
+    expect(mdEn).toContain('Translation: (Not translated)');
+
+    const nbEn = buildNotebookLMSource(emptyTransSession, vocab, {
+      includePinyin: false,
+      includeTranslation: true,
+      locale: 'en'
+    });
+    expect(nbEn.title).toBe('Meeting — Weekly Sync (Bilingual)');
+    expect(nbEn.content).toContain('# MEETING SOURCE TRANSCRIPT: Weekly Sync (abc-defg-hij)');
+    expect(nbEn.content).toContain('Speakers: Participants');
+    expect(nbEn.content).toContain('Context note for NotebookLM:');
+    expect(nbEn.content).toContain('## MEETING SUMMARY');
+    expect(nbEn.content).toContain('## SAVED VOCABULARY');
+    expect(nbEn.content).toContain('[Specialized]');
+    expect(nbEn.content).toContain('## CHRONOLOGICAL TRANSCRIPT');
+    expect(nbEn.content).toContain('- Source: Hello team.');
+    expect(nbEn.content).toContain('- Translation: (Pending translation)');
+
+    const mdVi = buildMarkdownExport(emptyTransSession, vocab, {
+      includePinyin: false,
+      includeTranslation: true,
+      locale: 'vi'
+    });
+    expect(mdVi).toContain('BIÊN BẢN PHỤ ĐỀ CUỘC HỌP (abc-defg-hij)');
+    expect(mdVi).toContain('Người phát biểu: Không rõ');
+    expect(mdVi).toContain('Dịch: (Chưa dịch)');
+
+    const nbVi = buildNotebookLMSource(emptyTransSession, vocab, {
+      includePinyin: false,
+      includeTranslation: true,
+      locale: 'vi'
+    });
+    expect(nbVi.title).toBe('Cuộc họp — Weekly Sync (Song ngữ)');
+    expect(nbVi.content).toContain('Hướng dẫn ngữ cảnh cho NotebookLM:');
+    expect(nbVi.content).toContain('- Dịch: (Đang dịch)');
+  });
 });
+

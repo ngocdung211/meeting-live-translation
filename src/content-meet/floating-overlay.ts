@@ -1,4 +1,4 @@
-import { normalizeForMatch } from '../shared/segmenter';
+import { normalizeForMatch, resolveSpeakerLabel } from '../shared/segmenter';
 import { CaptionLookup } from '../shared/caption-lookup';
 import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
@@ -598,6 +598,7 @@ export class FloatingSubtitleOverlay {
 
   private computeVisualSettingsKey(s: CaptionSettings): string {
     return [
+      s.uiLocale,
       s.sourceLang,
       s.targetLang,
       s.showPinyin,
@@ -1238,14 +1239,28 @@ export class FloatingSubtitleOverlay {
     }
   }
 
+  private syncLocalizedChrome(): void {
+    const isEn = this.settings.uiLocale === 'en';
+    this.dragZoneEl.title = isEn
+      ? 'Drag to move subtitle box'
+      : 'Kéo để di chuyển khung phụ đề';
+    this.resetPosBtnEl.textContent = isEn ? '↺ Reset position' : '↺ Đặt lại vị trí';
+    this.resetPosBtnEl.title = isEn
+      ? 'Reset subtitle box to default position'
+      : 'Đưa khung phụ đề về vị trí mặc định';
+    this.pipBtnEl.textContent = isEn ? '⧉ Pop out' : '⧉ Tách cửa sổ';
+    this.pipBtnEl.title = isEn
+      ? 'Pop out floating window across tabs (Alt+W / Ctrl+Shift+W)'
+      : 'Tách cửa sổ nổi luôn hiện khi chuyển Tab (Alt+W / Ctrl+Shift+W)';
+  }
+
   public setCaptionContainerDetected(detected: boolean, customMessage?: string): void {
     this.syncHostMount();
     this.captionDetected = detected;
+    this.syncLocalizedChrome();
     if (this.segments.length > 0) return;
 
     const isEn = this.settings.uiLocale === 'en';
-    this.pipBtnEl.textContent = isEn ? '⧉ Pop out' : '⧉ Tách cửa sổ';
-    this.resetPosBtnEl.textContent = isEn ? '↺ Reset position' : '↺ Đặt lại vị trí';
 
     if (customMessage) {
       this.emptyTextEl.textContent = customMessage;
@@ -1432,7 +1447,10 @@ export class FloatingSubtitleOverlay {
     item.dataset.segId = seg.id;
     item.dataset.sourceText = seg.sourceText;
 
-    const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
+    const spkSig =
+      this.settings.showSpeakerInOverlay && seg.speaker
+        ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
+        : '';
     item.dataset.srcSig = `${spkSig}||${seg.sourceText}`;
     item.dataset.transSig = `${seg.translatedText || ''}||${seg.status}`;
 
@@ -1487,7 +1505,10 @@ export class FloatingSubtitleOverlay {
       existing = null;
     }
 
-    const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
+    const spkSig =
+      this.settings.showSpeakerInOverlay && seg.speaker
+        ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
+        : '';
     const nextSrcSig = `${spkSig}||${seg.sourceText}`;
     const nextTransSig = `${seg.translatedText || ''}||${seg.status}`;
 

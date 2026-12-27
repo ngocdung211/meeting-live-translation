@@ -517,7 +517,7 @@ export function createLiveCaptionsTab(
       } catch (err) {
         explanations.set(
           block.groupId,
-          `Error: ${err instanceof Error ? err.message : String(err)}`
+          `${store.getLocale() === 'en' ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`
         );
         patchReadingBlockCard(card, block);
       } finally {
@@ -844,7 +844,8 @@ export function createLiveCaptionsTab(
 
     const getExportOpts = () => ({
       includePinyin: expPinyinChk.checked,
-      includeTranslation: expTransChk.checked
+      includeTranslation: expTransChk.checked,
+      locale: store.getLocale()
     });
 
     expSessionSel.addEventListener('change', () => updateExportButtonsState());
@@ -1096,7 +1097,7 @@ export function createLiveCaptionsTab(
         if (!res?.ok) throw new Error(res?.error || 'Could not generate summary');
         summaryBoxEl.textContent = res.summary;
       } catch (err) {
-        summaryBoxEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+        summaryBoxEl.textContent = `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
       } finally {
         summaryBtn.textContent = origLabel;
         updateExportButtonsState();
@@ -1200,7 +1201,10 @@ export function createLiveCaptionsTab(
           activeLiveSession = {
             id: `${msg.segment.meetingCode}-${Date.now()}`,
             meetingCode: msg.segment.meetingCode,
-            title: `Meeting ${msg.segment.meetingCode}`,
+            title:
+              store.getLocale() === 'en'
+                ? `Meeting ${msg.segment.meetingCode}`
+                : `Cuộc họp ${msg.segment.meetingCode}`,
             startedAt: Date.now(),
             updatedAt: Date.now(),
             segments: [msg.segment]

@@ -1,9 +1,100 @@
 import { buildNotebookLMSource } from '../shared/exporter';
 import { saveSettings } from '../shared/content-settings';
-import { PendingNotebookLMPayload, SavedNotebookInfo } from '../shared/types';
+import { PendingNotebookLMPayload, SavedNotebookInfo, UiLocale } from '../shared/types';
 
 const HOST_ID = 'mbt-notebooklm-helper-host';
 let isAutomating = false;
+let activeUiLocale: UiLocale = 'vi';
+
+const NB_STRINGS: Record<
+  UiLocale,
+  {
+    preparing: (count: number) => string;
+    autoAdding: (count: number) => string;
+    openHomeHint: string;
+    openingAddSource: string;
+    uploadingSource: string;
+    uploadSuccess: string;
+    fillingCopiedText: string;
+    autoTimeout: string;
+    openTextareaFail: string;
+    pasteSuccess: string;
+    submitNotActivated: string;
+    includeTranslation: string;
+    includePinyin: string;
+    copiedPreviewLabel: string;
+    closeTitle: string;
+    copyBtn: string;
+    copiedBtn: string;
+    retryBtn: string;
+    downloadBtn: string;
+    fallbackHtml: (reason?: string) => string;
+  }
+> = {
+  vi: {
+    preparing: (count) => `Đang chuẩn bị nạp ${count} câu phụ đề...`,
+    autoAdding: (count) => `⏳ Đang tự động thêm ${count} câu phụ đề vào Notebook...`,
+    openHomeHint:
+      'Hãy mở cuốn Notebook mặc định của bạn và nhấn Cmd+V / Ctrl+V để dán nội dung đã sao chép.',
+    openingAddSource: '⏳ Đang mở hộp thoại Thêm nguồn...',
+    uploadingSource: '⏳ Đang tải nguồn phụ đề lên...',
+    uploadSuccess: '✅ Đã tự động thêm nguồn phụ đề vào Notebook thành công!',
+    fillingCopiedText: '⏳ Đang điền vào mục Văn bản đã sao chép...',
+    autoTimeout: 'Quá trình tự động tải nguồn bị gián đoạn hoặc hết thời gian chờ.',
+    openTextareaFail: 'Không tự mở được ô nhập văn bản của NotebookLM.',
+    pasteSuccess: '✅ Đã tự động dán và lưu nguồn phụ đề vào Notebook thành công!',
+    submitNotActivated: 'Đã điền chữ nhưng nút Lưu/Insert của NotebookLM chưa tự kích hoạt.',
+    includeTranslation: 'Kèm tiếng dịch',
+    includePinyin: 'Kèm Pinyin',
+    copiedPreviewLabel:
+      'Nội dung đã được Copy vào bộ nhớ (click vào ô dưới để bôi đen / copy lại):',
+    closeTitle: 'Đóng',
+    copyBtn: '📋 Copy toàn bộ nội dung (Cmd+V để dán)',
+    copiedBtn: '✅ Đã Copy vào bộ nhớ! Hãy nhấn Cmd+V (Ctrl+V)',
+    retryBtn: '🔄 Thử tự động nạp lại',
+    downloadBtn: '📥 Tải file .txt',
+    fallbackHtml: (reason) =>
+      `⚠️ <b>Quá trình tự động upload chưa hoàn tất</b>${
+        reason ? ` (${escapeHtml(reason)})` : ''
+      }.<br/>` +
+      `Toàn bộ nội dung đã được <b>sao chép sẵn vào bộ nhớ (Clipboard)</b>. Bạn vui lòng bấm <b>+ Thêm nguồn → Văn bản đã sao chép (Copied text)</b> rồi nhấn <b>Cmd+V (Ctrl+V)</b> để dán nhé!`
+  },
+  en: {
+    preparing: (count) => `Preparing ${count} caption segments...`,
+    autoAdding: (count) => `⏳ Automatically adding ${count} caption segments to Notebook...`,
+    openHomeHint:
+      'Open your default Notebook and press Cmd+V / Ctrl+V to paste the copied transcript.',
+    openingAddSource: '⏳ Opening Add source dialog...',
+    uploadingSource: '⏳ Uploading caption source...',
+    uploadSuccess: '✅ Caption source added to Notebook automatically!',
+    fillingCopiedText: '⏳ Filling Copied text input...',
+    autoTimeout: 'Automatic source upload was interrupted or timed out.',
+    openTextareaFail: 'Could not open NotebookLM text input automatically.',
+    pasteSuccess: '✅ Caption source pasted and saved to Notebook automatically!',
+    submitNotActivated: 'Text filled, but NotebookLM Insert/Save button did not activate.',
+    includeTranslation: 'Include translation',
+    includePinyin: 'Include Pinyin',
+    copiedPreviewLabel: 'Content copied to clipboard (click below to select / copy again):',
+    closeTitle: 'Close',
+    copyBtn: '📋 Copy full content (Cmd+V to paste)',
+    copiedBtn: '✅ Copied to clipboard! Press Cmd+V (Ctrl+V)',
+    retryBtn: '🔄 Retry auto-upload',
+    downloadBtn: '📥 Download .txt',
+    fallbackHtml: (reason) =>
+      `⚠️ <b>Auto-upload did not finish</b>${
+        reason ? ` (${escapeHtml(reason)})` : ''
+      }.<br/>` +
+      `The full transcript has been <b>copied to your Clipboard</b>. Click <b>+ Add source → Copied text</b> and press <b>Cmd+V (Ctrl+V)</b> to paste.`
+  }
+};
+
+function resolveNotebookLocale(
+  payload?: PendingNotebookLMPayload,
+  explicitLocale?: UiLocale
+): UiLocale {
+  const candidate = explicitLocale ?? payload?.exportOptions?.locale ?? activeUiLocale;
+  return candidate === 'en' ? 'en' : 'vi';
+}
 
 interface CardUIController {
   setProgress: (msg: string) => void;
@@ -24,11 +115,15 @@ function getCurrentNotebookCleanUrl(): string {
 async function initNotebookLMContent(): Promise<void> {
   scheduleNotebookDiscovery();
 
-  const { payload } = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
+  const { payload, uiLocale } = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
+  if (uiLocale === 'en' || uiLocale === 'vi') {
+    activeUiLocale = uiLocale;
+  }
   if (!payload) return;
 
-  mountNotebookLMCard(payload);
-  await runAutoFlowWithFallback(payload);
+  const locale = resolveNotebookLocale(payload, uiLocale);
+  mountNotebookLMCard(payload, locale);
+  await runAutoFlowWithFallback(payload, locale);
 }
 
 /**
@@ -36,19 +131,22 @@ async function initNotebookLMContent(): Promise<void> {
  * If automatic submission fails for ANY reason, copies the entire transcript to Clipboard
  * and displays the manual-paste fallback prompt + preview box so user never loses data!
  */
-export async function runAutoFlowWithFallback(payload: PendingNotebookLMPayload): Promise<void> {
+export async function runAutoFlowWithFallback(
+  payload: PendingNotebookLMPayload,
+  explicitLocale?: UiLocale
+): Promise<void> {
   if (isAutomating) return;
   isAutomating = true;
+  const locale = resolveNotebookLocale(payload, explicitLocale);
+  const strings = NB_STRINGS[locale];
 
   try {
     // Always pre-copy to clipboard right away as safety net
     await safeWriteClipboard(payload.content);
 
     if (isInsideNotebookPage()) {
-      cardUI?.setProgress(
-        `⏳ Đang tự động thêm ${payload.segmentCount} câu phụ đề vào Notebook...`
-      );
-      const inserted = await waitForNotebookAndInsert(payload, 9500);
+      cardUI?.setProgress(strings.autoAdding(payload.segmentCount));
+      const inserted = await waitForNotebookAndInsert(payload, 9500, locale);
       if (inserted.ok) {
         cardUI?.setSuccess(inserted.message);
         await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
@@ -60,9 +158,7 @@ export async function runAutoFlowWithFallback(payload: PendingNotebookLMPayload)
     }
 
     // If user landed on home dashboard without a specific notebook open
-    cardUI?.showManualPasteFallback(
-      'Hãy mở cuốn Notebook mặc định của bạn và nhấn Cmd+V / Ctrl+V để dán nội dung đã sao chép.'
-    );
+    cardUI?.showManualPasteFallback(strings.openHomeHint);
   } catch (err) {
     await safeWriteClipboard(payload.content);
     cardUI?.showManualPasteFallback(err instanceof Error ? err.message : undefined);
@@ -213,8 +309,10 @@ function getOpenModalDialog(): HTMLElement | null {
 
 async function waitForNotebookAndInsert(
   payload: PendingNotebookLMPayload,
-  timeoutMs: number
+  timeoutMs: number,
+  locale: UiLocale
 ): Promise<{ ok: boolean; message: string }> {
+  const strings = NB_STRINGS[locale];
   const deadline = Date.now() + timeoutMs;
   let clickedAddSource = false;
 
@@ -222,7 +320,7 @@ async function waitForNotebookAndInsert(
     await waitMs(550);
     if (!isInsideNotebookPage()) continue;
 
-    mountNotebookLMCard(payload);
+    mountNotebookLMCard(payload, locale);
     let dialog = getOpenModalDialog();
 
     // New empty notebooks sometimes render the Add Sources panel inline (without mat-dialog-container)
@@ -241,7 +339,7 @@ async function waitForNotebookAndInsert(
       const addBtn = findAddSourceButton();
       if (addBtn) {
         clickedAddSource = true;
-        cardUI?.setProgress('⏳ Đang mở hộp thoại Thêm nguồn...');
+        cardUI?.setProgress(strings.openingAddSource);
         addBtn.click();
         await waitMs(850);
         dialog = getOpenModalDialog();
@@ -252,7 +350,7 @@ async function waitForNotebookAndInsert(
     if (activeContainer) {
       const fileInput = findActiveFileInput(activeContainer);
       if (fileInput) {
-        cardUI?.setProgress('⏳ Đang tải nguồn phụ đề lên...');
+        cardUI?.setProgress(strings.uploadingSource);
         const verifiedUpload = await uploadViaFileInputVerified(
           fileInput,
           activeContainer,
@@ -262,13 +360,13 @@ async function waitForNotebookAndInsert(
           scheduleNotebookDiscovery();
           return {
             ok: true,
-            message: '✅ Đã tự động thêm nguồn phụ đề vào Notebook thành công!'
+            message: strings.uploadSuccess
           };
         }
       }
 
-      cardUI?.setProgress('⏳ Đang điền vào mục Văn bản đã sao chép...');
-      const pasted = await tryPasteTextFlow(activeContainer, payload);
+      cardUI?.setProgress(strings.fillingCopiedText);
+      const pasted = await tryPasteTextFlow(activeContainer, payload, locale);
       if (pasted.ok) {
         scheduleNotebookDiscovery();
         return pasted;
@@ -278,7 +376,7 @@ async function waitForNotebookAndInsert(
 
   return {
     ok: false,
-    message: 'Quá trình tự động tải nguồn bị gián đoạn hoặc hết thời gian chờ.'
+    message: strings.autoTimeout
   };
 }
 
@@ -378,8 +476,10 @@ function findAddSourceButton(): HTMLElement | null {
 
 async function tryPasteTextFlow(
   dialog: HTMLElement,
-  payload: PendingNotebookLMPayload
+  payload: PendingNotebookLMPayload,
+  locale: UiLocale
 ): Promise<{ ok: boolean; message: string }> {
+  const strings = NB_STRINGS[locale];
   if (!findModalTextarea(dialog)) {
     let pasteChip: HTMLElement | null = null;
 
@@ -426,7 +526,7 @@ async function tryPasteTextFlow(
   if (!textarea) {
     return {
       ok: false,
-      message: 'Không tự mở được ô nhập văn bản của NotebookLM.'
+      message: strings.openTextareaFail
     };
   }
 
@@ -468,14 +568,14 @@ async function tryPasteTextFlow(
       await waitMs(400);
       return {
         ok: true,
-        message: '✅ Đã tự động dán và lưu nguồn phụ đề vào Notebook thành công!'
+        message: strings.pasteSuccess
       };
     }
   }
 
   return {
     ok: false,
-    message: 'Đã điền chữ nhưng nút Lưu/Insert của NotebookLM chưa tự kích hoạt.'
+    message: strings.submitNotActivated
   };
 }
 
@@ -540,9 +640,15 @@ function setNativeInputValue(el: HTMLTextAreaElement | HTMLInputElement, value: 
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
+export function mountNotebookLMCard(
+  payload: PendingNotebookLMPayload,
+  explicitLocale?: UiLocale
+): void {
   const existingHost = document.getElementById(HOST_ID);
   if (existingHost) return;
+
+  const locale = resolveNotebookLocale(payload, explicitLocale);
+  const strings = NB_STRINGS[locale];
 
   const host = document.createElement('div');
   host.id = HOST_ID;
@@ -702,7 +808,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
 
   const statusEl = document.createElement('div');
   statusEl.className = 'status';
-  statusEl.textContent = `Đang chuẩn bị nạp ${payload.segmentCount} câu phụ đề...`;
+  statusEl.textContent = strings.preparing(payload.segmentCount);
 
   // Live format toggles right inside the NotebookLM helper card!
   let curIncludeTrans = payload.exportOptions?.includeTranslation ?? true;
@@ -718,13 +824,13 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
   chkTrans.type = 'checkbox';
   chkTrans.checked = curIncludeTrans;
   const lblTrans = document.createElement('label');
-  lblTrans.append(chkTrans, document.createTextNode('Kèm tiếng dịch'));
+  lblTrans.append(chkTrans, document.createTextNode(strings.includeTranslation));
 
   const chkPy = document.createElement('input');
   chkPy.type = 'checkbox';
   chkPy.checked = curIncludePinyin;
   const lblPy = document.createElement('label');
-  lblPy.append(chkPy, document.createTextNode('Kèm Pinyin'));
+  lblPy.append(chkPy, document.createTextNode(strings.includePinyin));
 
   optRow.append(lblTrans, lblPy);
 
@@ -733,8 +839,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
 
   const fallbackLbl = document.createElement('div');
   fallbackLbl.className = 'fallback-label';
-  fallbackLbl.textContent =
-    'Nội dung đã được Copy vào bộ nhớ (click vào ô dưới để bôi đen / copy lại):';
+  fallbackLbl.textContent = strings.copiedPreviewLabel;
 
   const previewArea = document.createElement('textarea');
   previewArea.className = 'preview';
@@ -751,12 +856,14 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
     curIncludePinyin = chkPy.checked;
     const rebuilt = buildNotebookLMSource(payload.sessionSnapshot, [], {
       includeTranslation: curIncludeTrans,
-      includePinyin: curIncludePinyin
+      includePinyin: curIncludePinyin,
+      locale
     });
     payload.content = rebuilt.content;
     payload.exportOptions = {
       includeTranslation: curIncludeTrans,
-      includePinyin: curIncludePinyin
+      includePinyin: curIncludePinyin,
+      locale
     };
     previewArea.value = payload.content;
     await safeWriteClipboard(payload.content);
@@ -774,7 +881,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
   card.innerHTML = `
     <div class="top">
       <div class="title">${escapeHtml(payload.title)}</div>
-      <button class="close" title="Đóng">✕</button>
+      <button class="close" title="${escapeHtml(strings.closeTitle)}">✕</button>
     </div>
   `;
 
@@ -783,13 +890,13 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
 
   const copyBtn = document.createElement('button');
   copyBtn.className = 'action primary';
-  copyBtn.textContent = '📋 Copy toàn bộ nội dung (Cmd+V để dán)';
+  copyBtn.textContent = strings.copyBtn;
   copyBtn.addEventListener('click', async () => {
     previewArea.select();
     await safeWriteClipboard(payload.content);
-    copyBtn.textContent = '✅ Đã Copy vào bộ nhớ! Hãy nhấn Cmd+V (Ctrl+V)';
+    copyBtn.textContent = strings.copiedBtn;
     setTimeout(() => {
-      copyBtn.textContent = '📋 Copy toàn bộ nội dung (Cmd+V để dán)';
+      copyBtn.textContent = strings.copyBtn;
     }, 2500);
   });
 
@@ -798,16 +905,16 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
 
   const retryBtn = document.createElement('button');
   retryBtn.className = 'action';
-  retryBtn.textContent = '🔄 Thử tự động nạp lại';
+  retryBtn.textContent = strings.retryBtn;
   retryBtn.addEventListener('click', async () => {
     isAutomating = false;
     fallbackWrap.classList.add('hidden');
-    await runAutoFlowWithFallback(payload);
+    await runAutoFlowWithFallback(payload, locale);
   });
 
   const dlBtn = document.createElement('button');
   dlBtn.className = 'action';
-  dlBtn.textContent = '📥 Tải file .txt';
+  dlBtn.textContent = strings.downloadBtn;
   dlBtn.addEventListener('click', () => {
     const blob = new Blob([payload.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -856,11 +963,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
       statusEl.style.marginBottom = '10px';
       optRow.style.display = payload.sessionSnapshot ? '' : 'none';
       btns.style.display = '';
-      statusEl.innerHTML =
-        `⚠️ <b>Quá trình tự động upload chưa hoàn tất</b>${
-          reason ? ` (${escapeHtml(reason)})` : ''
-        }.<br/>` +
-        `Toàn bộ nội dung đã được <b>sao chép sẵn vào bộ nhớ (Clipboard)</b>. Bạn vui lòng bấm <b>+ Thêm nguồn → Văn bản đã sao chép (Copied text)</b> rồi nhấn <b>Cmd+V (Ctrl+V)</b> để dán nhé!`;
+      statusEl.innerHTML = strings.fallbackHtml(reason);
       fallbackWrap.classList.remove('hidden');
     }
   };

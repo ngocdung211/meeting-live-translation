@@ -16,7 +16,8 @@ import {
   type PendingDictionaryDetails,
   type PendingNotebookLMPayload,
   type ReadingMode,
-  type RuntimeMessage
+  type RuntimeMessage,
+  type UiLocale
 } from '../shared/types';
 import type {
   checkVocabularySaved,
@@ -176,12 +177,13 @@ function isPassThroughMessage(message: RuntimeMessage): boolean {
   );
 }
 
-function createSampleNotebookSession(): MeetingSession {
+function createSampleNotebookSession(locale: UiLocale = 'vi'): MeetingSession {
   const now = Date.now();
+  const isEn = locale === 'en';
   return {
     id: `sample-${now}`,
     meetingCode: 'test-meeting',
-    title: 'Cuộc họp kiểm thử',
+    title: isEn ? 'Sample test meeting' : 'Cuộc họp kiểm thử',
     startedAt: now - 60000,
     updatedAt: now,
     segments: [
@@ -190,8 +192,9 @@ function createSampleNotebookSession(): MeetingSession {
         meetingCode: 'test-meeting',
         speaker: 'Speaker A',
         sourceText: '大家早安，我們今天主要討論產品上線的時程。',
-        translatedText:
-          'Chào buổi sáng mọi người, hôm nay chúng ta thảo luận lịch trình ra mắt sản phẩm.',
+        translatedText: isEn
+          ? 'Good morning everyone, today we are discussing the product launch timeline.'
+          : 'Chào buổi sáng mọi người, hôm nay chúng ta thảo luận lịch trình ra mắt sản phẩm.',
         isFinal: true,
         status: 'done',
         timestamp: now - 45000
@@ -201,8 +204,9 @@ function createSampleNotebookSession(): MeetingSession {
         meetingCode: 'test-meeting',
         speaker: 'Speaker B',
         sourceText: '目前測試結果非常穩定，下週三可以正式部署。',
-        translatedText:
-          'Hiện tại kết quả kiểm thử rất ổn định, thứ Tư tuần sau có thể triển khai chính thức.',
+        translatedText: isEn
+          ? 'Testing results are very stable right now, and we can officially deploy next Wednesday.'
+          : 'Hiện tại kết quả kiểm thử rất ổn định, thứ Tư tuần sau có thể triển khai chính thức.',
         isFinal: true,
         status: 'done',
         timestamp: now - 20000
@@ -803,15 +807,15 @@ function createContentSettingsAndNotebookDispatcher(
             }
           }
 
+          const settings = await deps.storage.getSettings();
           if (!sessionToExport || sessionToExport.segments.length === 0) {
             if (message.useSampleIfEmpty) {
-              sessionToExport = createSampleNotebookSession();
+              sessionToExport = createSampleNotebookSession(settings.uiLocale);
             } else {
               throw new Error('EMPTY_SESSION');
             }
           }
 
-          const settings = await deps.storage.getSettings();
           const rawTargetUrl = normalizeNotebookLMUrl(
             message.targetNotebookUrl ?? settings.defaultNotebookUrl ?? ''
           );
@@ -819,9 +823,12 @@ function createContentSettingsAndNotebookDispatcher(
             throw new Error('MISSING_DEFAULT_NOTEBOOK');
           }
 
-          const exportOptions = message.exportOptions ?? {
-            includePinyin: settings.exportIncludePinyin ?? false,
-            includeTranslation: settings.exportIncludeTranslation ?? true
+          const exportOptions = {
+            includePinyin:
+              message.exportOptions?.includePinyin ?? settings.exportIncludePinyin ?? false,
+            includeTranslation:
+              message.exportOptions?.includeTranslation ?? settings.exportIncludeTranslation ?? true,
+            locale: message.exportOptions?.locale ?? settings.uiLocale ?? 'vi'
           };
 
           const { title, content } = buildNotebookLMSource(sessionToExport, [], exportOptions);
@@ -881,9 +888,10 @@ function createContentSettingsAndNotebookDispatcher(
       case 'GET_NOTEBOOK_STATE':
         return (async () => {
           if (!isNotebookPage(sender.url)) return { ok: false };
-          const { savedNotebooks = [] } = await deps.storage.getSettings();
+          const { savedNotebooks = [], uiLocale = 'vi' } = await deps.storage.getSettings();
           return {
             ok: true,
+            uiLocale,
             savedNotebooks: savedNotebooks.map(({ id, title, url }) => ({ id, title, url })),
             payload: await deps.storage.getPendingNotebookLMPayload()
           };

@@ -2,6 +2,7 @@ import type { CaptionSettings } from './content-settings';
 import { pinyin } from 'pinyin-pro';
 import { toSimplifiedFromTaiwan } from './chinese-script';
 import { HSK_WORDS_BY_LEVEL } from './hsk-data';
+import type { UiLocale } from './types';
 
 export interface AnalyzedToken {
   surface: string;
@@ -332,8 +333,14 @@ export function evaluateTokenVisualStyle(
   };
 }
 
-export function formatLevelLabel(level: number, rank: number): string {
+export function formatLevelLabel(
+  level: number,
+  rank: number,
+  locale: UiLocale = 'vi'
+): string {
   if (level <= 0) return '';
   if (level <= 6) return `HSK ${level} (#${rank})`;
-  return 'Từ nâng cao / Chuyên ngành (HSK 6+)';
+  return locale === 'en'
+    ? 'Advanced / Specialized (HSK 6+)'
+    : 'Từ nâng cao / Chuyên ngành (HSK 6+)';
 }

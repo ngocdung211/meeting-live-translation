@@ -525,4 +525,61 @@ describe('createBackgroundMessageHandler', () => {
     await h.send({ type: 'LOOKUP_SPAN', text: '銀行', anchorOffset: 0 });
     expect(h.deps.dictionary.lookupDictionarySpan).toHaveBeenCalledWith('銀行', 0, 'en');
   });
+
+  it('includes uiLocale in GET_NOTEBOOK_STATE and localizes sample NotebookLM session and export payloads', async () => {
+    const hEn = createRouterHarness({ uiLocale: 'en' });
+    const nbStateEn = await hEn.send(
+      { type: 'GET_NOTEBOOK_STATE' },
+      { url: 'https://notebooklm.google.com/notebook/abc' }
+    );
+    expect(nbStateEn.response).toMatchObject({ ok: true, uiLocale: 'en' });
+
+    vi.mocked(hEn.deps.liveSession.getArchive).mockResolvedValueOnce([]);
+    vi.mocked(hEn.deps.liveSession.ensureSession).mockResolvedValueOnce({
+      id: 'empty-1',
+      meetingCode: 'meet-session',
+      title: 'Empty',
+      startedAt: 1,
+      updatedAt: 1,
+      segments: []
+    });
+    const sampleEn = (await hEn.send({
+      type: 'PREPARE_NOTEBOOKLM',
+      useSampleIfEmpty: true
+    })).response as { ok: boolean; title: string; content: string; mdContent: string };
+    expect(sampleEn.ok).toBe(true);
+    expect(sampleEn.title).toContain('Sample test meeting');
+    expect(sampleEn.content).toContain('Good morning everyone');
+    expect(sampleEn.content).toContain('Context note for NotebookLM:');
+    expect(sampleEn.mdContent).toContain('MEETING CAPTIONS TRANSCRIPT');
+
+    const payloadEn = vi.mocked(hEn.deps.storage.setPendingNotebookLMPayload).mock.calls[0][0];
+    expect(payloadEn?.exportOptions?.locale).toBe('en');
+
+    const hVi = createRouterHarness({ uiLocale: 'vi' });
+    const nbStateVi = await hVi.send(
+      { type: 'GET_NOTEBOOK_STATE' },
+      { url: 'https://notebooklm.google.com/notebook/abc' }
+    );
+    expect(nbStateVi.response).toMatchObject({ ok: true, uiLocale: 'vi' });
+
+    vi.mocked(hVi.deps.liveSession.getArchive).mockResolvedValueOnce([]);
+    vi.mocked(hVi.deps.liveSession.ensureSession).mockResolvedValueOnce({
+      id: 'empty-2',
+      meetingCode: 'meet-session',
+      title: 'Empty',
+      startedAt: 1,
+      updatedAt: 1,
+      segments: []
+    });
+    const sampleVi = (await hVi.send({
+      type: 'PREPARE_NOTEBOOKLM',
+      useSampleIfEmpty: true
+    })).response as { ok: boolean; title: string; content: string; mdContent: string };
+    expect(sampleVi.ok).toBe(true);
+    expect(sampleVi.title).toContain('Cuộc họp kiểm thử');
+    expect(sampleVi.content).toContain('Chào buổi sáng mọi người');
+    expect(sampleVi.mdContent).toContain('BIÊN BẢN PHỤ ĐỀ CUỘC HỌP');
+  });
 });
+

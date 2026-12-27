@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeChineseSentence,
-  evaluateTokenVisualStyle
+  evaluateTokenVisualStyle,
+  formatLevelLabel
 } from '../src/shared/chinese-nlp';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
@@ -135,4 +136,13 @@ describe('chinese-nlp', () => {
     }
     expect(analyzeChineseSentence('它有呼吸中止症，所以比較缺氧。')).toEqual(snapshot);
   });
+
+  it('localizes the HSK 6+ tier label in English and Vietnamese', () => {
+    expect(formatLevelLabel(7, 6000, 'en')).toBe('Advanced / Specialized (HSK 6+)');
+    expect(formatLevelLabel(7, 6000, 'vi')).toBe('Từ nâng cao / Chuyên ngành (HSK 6+)');
+    expect(formatLevelLabel(7, 6000)).toBe('Từ nâng cao / Chuyên ngành (HSK 6+)');
+    expect(formatLevelLabel(3, 420, 'en')).toBe('HSK 3 (#420)');
+    expect(formatLevelLabel(0, 0, 'en')).toBe('');
+  });
 });
+

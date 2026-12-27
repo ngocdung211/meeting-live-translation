@@ -9,6 +9,7 @@ import {
   type LookupVocabularyPayload,
   type RectSnapshot
 } from './dictionary-popup';
+import { defaultLearningRuntimeClient } from './learning-runtime-client';
 
 export type { LookupDetailsPayload, LookupPopupCallbacks, LookupVocabularyPayload };
 export { LookupPopup };
@@ -59,15 +60,7 @@ async function requestMeaning(
   candidates?: string[],
   targetLang = 'vi'
 ): Promise<CaptionMeaning> {
-  const response = await chrome.runtime.sendMessage({
-    type: 'LOOKUP_WORD',
-    word,
-    targetLang,
-    ...(candidates?.length ? { candidates } : {})
-  });
-  if (response?.ok && Array.isArray(response.readings) && response.readings.length) return response;
-  if (response?.ok && typeof response.meaning === 'string' && response.meaning.trim()) return response;
-  throw new Error('Lookup unavailable');
+  return defaultLearningRuntimeClient.lookupWord(word, { candidates, targetLang });
 }
 
 function nextWordContext(token: HTMLElement, direction: 'previous' | 'next'): string {
@@ -80,9 +73,7 @@ function nextWordContext(token: HTMLElement, direction: 'previous' | 'next'): st
 }
 
 async function translateReading(word: string, pinyin: string): Promise<string[]> {
-  const response = await chrome.runtime.sendMessage({ type: 'TRANSLATE_DICTIONARY_SENSES', word, pinyin });
-  if (!response?.ok || !Array.isArray(response.senses)) throw new Error('Translation unavailable');
-  return response.senses;
+  return defaultLearningRuntimeClient.translateDictionarySenses(word, pinyin);
 }
 
 function lookupChoices(anchor: HTMLElement): LookupChoice[] {

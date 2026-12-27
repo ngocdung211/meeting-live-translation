@@ -1,12 +1,14 @@
 import type { CaptionSettings } from './content-settings';
 import type { AnalyzedToken } from './chinese-nlp';
 import { lookupWordDifficulty, toSimplifiedKey } from './chinese-nlp';
+import { defaultLearningRuntimeClient } from './learning-runtime-client';
 import type { ReadingAnnotationToken, ReadingAppearance } from './types';
 
 export async function knownReadings(prefs?: ReadingAppearance): Promise<Set<string>> {
   if (prefs?.filterPinyin || prefs?.filterHanViet || prefs?.highlightOpacity) {
-    const response = await chrome.runtime.sendMessage({ type: 'KNOWN_WORDS_LIST' }).catch(() => null);
-    if (response?.ok && Array.isArray(response.words)) return new Set(response.words);
+    if (!defaultLearningRuntimeClient.isAvailable()) return new Set();
+    const words = await defaultLearningRuntimeClient.listKnownWords().catch(() => null);
+    if (words) return new Set(words);
   }
   return new Set();
 }
@@ -36,8 +38,7 @@ export function highlightReading(unit: HTMLElement, prefs: ReadingAppearance | u
 }
 
 export async function annotateWords(texts: string[]): Promise<ReadingAnnotationToken[][]> {
-  const response = await chrome.runtime.sendMessage({ type: 'ANNOTATE_READING_TEXT', texts, mode: 'both' });
-  return response?.ok && Array.isArray(response.annotations) ? response.annotations : [];
+  return defaultLearningRuntimeClient.annotateReading(texts, 'both').catch(() => []);
 }
 
 // Render live text synchronously. Resolve only the optional Hán Việt labels in

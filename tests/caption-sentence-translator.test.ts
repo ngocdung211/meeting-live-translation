@@ -551,4 +551,84 @@ describe('CaptionSentenceTranslator', () => {
 
     translator.dispose();
   });
+
+  it('shows Character Entry fallback and translates nested lookup cleanly on Caption Surfaces', async () => {
+    vi.useFakeTimers();
+    const sendMessage = vi.fn(async (msg: { type: string; requestId?: string; text?: string }) => {
+      if (msg.type === 'TRANSLATE_PAGE_TEXT') {
+        return {
+          ok: true,
+          requestId: msg.requestId,
+          sourceText: msg.text,
+          translatedText: 'Đi',
+          provider: 'gemini',
+          providerLabel: 'Gemini',
+          sourceLanguage: 'zh',
+          targetLanguage: 'vi'
+        };
+      }
+      if (msg.type === 'ANNOTATE_READING_TEXT') {
+        return { ok: true, annotations: [[{ text: '行', reading: 'xíng' }]] };
+      }
+      if (msg.type === 'LOOKUP_WORD') {
+        return {
+          ok: true,
+          character: {
+            character: '行',
+            readings: ['xíng'],
+            hanViet: ['hành'],
+            hanVietSource: 'unihan',
+            radical: null,
+            strokeCount: 6,
+            meanings: ['đi lại'],
+            english: ['to walk'],
+            knownFields: {
+              readings: true,
+              hanViet: true,
+              radical: false,
+              strokeCount: true,
+              meanings: true
+            }
+          }
+        };
+      }
+      return { ok: true };
+    });
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    const container = document.createElement('div');
+    const mount = document.createElement('div');
+    const item = makeItem('行');
+    container.append(item);
+    document.body.append(container, mount);
+
+    const translator = new CaptionSentenceTranslator(container, mount, () => makeSettings(), {
+      hoverDelayMs: 500
+    });
+
+    item.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, altKey: true, shiftKey: true }));
+    await vi.advanceTimersByTimeAsync(500);
+    await flush();
+
+    const unit = mount.querySelector<HTMLElement>('.mbt-tr-unit')!;
+    unit.click();
+    await vi.advanceTimersByTimeAsync(400);
+    await flush();
+
+    const popup = mount.querySelector<HTMLElement>('.mbt-lookup')!;
+    expect(popup.hidden).toBe(false);
+    expect(popup.textContent).toContain('đi lại');
+    expect(popup.textContent).toContain('hành');
+
+    // Escape closes nested lookup first, leaving the Caption Surface TranslationCard open.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(popup.hidden).toBe(true);
+    expect(translator.isOpen()).toBe(true);
+
+    // Second Escape closes the card.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(translator.isOpen()).toBe(false);
+
+    translator.dispose();
+  });
 });

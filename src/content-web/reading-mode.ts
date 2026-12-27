@@ -1,7 +1,10 @@
+import type { AnnotateReadingFn } from '../shared/learning-runtime-client';
 import { highlightReading, readingVisibility } from '../shared/learning-readings';
 import { normalizeReadingAppearance } from '../shared/types';
-import type { ReadingAppearance, ReadingAnnotationToken, ReadingMode } from '../shared/types';
+import type { ReadingAnnotationToken, ReadingAppearance, ReadingMode } from '../shared/types';
 import { isExcludedWebTarget } from './exclusions';
+
+export type { AnnotateReadingFn };
 
 export const READING_MODE_STYLE_ID = 'mbt-reading-mode-styles';
 export const READING_RUBY_ATTR = 'data-mbt-reading';
@@ -64,11 +67,6 @@ ruby[${READING_RUBY_ATTR}="1"] > rt {
   pointer-events: none;
 }
 `;
-
-export type AnnotateReadingFn = (
-  texts: string[],
-  mode: Exclude<ReadingMode, 'off'>
-) => Promise<ReadingAnnotationToken[][]>;
 
 export interface ReadingModeAnnotatorOptions {
   doc?: Document;

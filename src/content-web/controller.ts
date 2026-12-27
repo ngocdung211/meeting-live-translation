@@ -9,9 +9,13 @@ import {
 import type {
   CharacterEntry,
   DictionaryEntry,
-  DictionaryReading,
   DictionarySpanMatch
 } from '../shared/dictionary-types';
+import {
+  createLearningRuntimeClient,
+  defaultLearningRuntimeClient,
+  type VocabularySaveResponse
+} from '../shared/learning-runtime-client';
 import {
   countUnicodeCharacters,
   formatPageTranslationError,
@@ -20,12 +24,18 @@ import {
 } from '../shared/page-translation';
 import { shouldEnableWebLearning } from '../shared/site-blacklist';
 import {
+  matchesSentenceShortcut,
+  resolveOfflineDictionaryEntry,
+  StudyCardHost
+} from '../shared/study-card-host';
+import {
   getReadingModeForHost,
   normalizeSiteHostname,
   type PageTranslationRequestMode,
   type PendingSettingsFocusSection,
   type ReadingAnnotationToken,
   type ReadingMode,
+  type SaveVocabularyInput,
   type WebLearningPublicSettings
 } from '../shared/types';
 import {
@@ -36,7 +46,6 @@ import {
 } from './caret-hit-test';
 import { isExcludedWebTarget } from './exclusions';
 import { READING_RUBY_ATTR, ReadingModeAnnotator } from './reading-mode';
-import { TranslationCard } from './translation-card';
 
 export const WEB_LEARNING_HOST_ID = 'mbt-web-learning-host';
 
@@ -95,6 +104,7 @@ export interface WebLearningAdapter {
     texts: string[],
     mode: Exclude<ReadingMode, 'off'>
   ) => Promise<ReadingAnnotationToken[][]>;
+  saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
 }
 
 export interface WebLearningControllerOptions {
@@ -115,55 +125,6 @@ interface PendingSelection {
   rect: RectSnapshot;
   range: Range;
   contextSentence: string;
-}
-
-function isDictionaryEntry(value: DictionaryEntry | CharacterEntry | null): value is DictionaryEntry {
-  return Boolean(value && 'readings' in value && Array.isArray(value.readings));
-}
-
-function characterToDictionaryEntry(char: CharacterEntry | undefined, en: boolean): DictionaryEntry | null {
-  if (!char) return null;
-  const meanings = char.meanings.length > 0 ? char.meanings : char.english;
-  const source: DictionaryReading['source'] = char.meanings.length > 0 ? 'cvdict' : 'cedict';
-  const fallbackMeaning =
-    char.hanViet.length > 0
-      ? `Hán Việt: ${char.hanViet.join(', ')}`
-      : en
-        ? 'No offline definition available'
-        : 'Chưa có nghĩa ngoại tuyến';
-
-  const pinyinList = char.readings.length > 0 ? char.readings : [''];
-  const readings: DictionaryReading[] = pinyinList.map((pinyin) => ({
-    pinyin,
-    source,
-    senses: (meanings.length > 0 ? meanings : [fallbackMeaning]).map((meaning) => ({ meaning }))
-  }));
-
-  return {
-    word: char.character,
-    traditional: char.traditionalVariants?.[0] || char.character,
-    simplified: char.simplifiedVariants?.[0] || char.character,
-    readings,
-    ...(char.hanViet.length > 0
-      ? {
-          hanViet: {
-            reading: char.hanViet[0],
-            source: 'character-derived',
-            label: 'Hán Việt (ghép theo chữ)',
-            isTranslation: false,
-            complete: true,
-            perChar: [
-              {
-                character: char.character,
-                readings: char.hanViet,
-                selected: char.hanViet[0]
-              }
-            ]
-          }
-        }
-      : {}),
-    characters: [char]
-  };
 }
 
 function getSelectionRect(range: Range): RectSnapshot {
@@ -252,97 +213,17 @@ function resolveSelectionSurrounding(
 }
 
 export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
+  const client = createLearningRuntimeClient();
   return {
-    async lookupSpan(text: string, anchorOffset: number): Promise<DictionarySpanMatch | null> {
-      const response = await chrome.runtime.sendMessage({
-        type: 'LOOKUP_SPAN',
-        text,
-        anchorOffset
-      });
-      if (response?.ok && response.match) {
-        return response.match as DictionarySpanMatch;
-      }
-      return null;
-    },
-    async lookupWordOffline(word: string): Promise<DictionaryEntry | CharacterEntry | null> {
-      const response = await chrome.runtime.sendMessage({
-        type: 'LOOKUP_WORD',
-        word,
-        offlineOnly: true
-      });
-      if (response?.ok && Array.isArray(response.readings)) {
-        return response as DictionaryEntry;
-      }
-      if (response?.ok && response.character) {
-        return response.character as CharacterEntry;
-      }
-      return null;
-    },
-    async translateSenses(word: string, pinyin: string): Promise<string[]> {
-      const response = await chrome.runtime.sendMessage({
-        type: 'TRANSLATE_DICTIONARY_SENSES',
-        word,
-        pinyin
-      });
-      if (!response?.ok || !Array.isArray(response.senses)) {
-        throw new Error('Translation unavailable');
-      }
-      return response.senses;
-    },
-    async translatePageText(req): Promise<PageTranslationResult> {
-      const response = (await chrome.runtime.sendMessage({
-        type: 'TRANSLATE_PAGE_TEXT',
-        requestId: req.requestId,
-        text: req.text,
-        mode: req.mode,
-        explain: req.explain,
-        ...(req.fromCaptionSurface !== undefined ? { fromCaptionSurface: req.fromCaptionSurface } : {}),
-        allowRemoteFallback: req.allowRemoteFallback
-      })) as PageTranslationResult | undefined;
-      if (response && typeof response.ok === 'boolean') {
-        return response;
-      }
-      return {
-        ok: false,
-        requestId: req.requestId,
-        code: 'REMOTE_ERROR',
-        error: formatPageTranslationError('REMOTE_ERROR', 'vi')
-      };
-    },
-    cancelPageTranslation(requestId: string): void {
-      chrome.runtime.sendMessage({ type: 'CANCEL_PAGE_TRANSLATION', requestId }).catch(() => {});
-    },
-    async openTranslateInSidePanel(req): Promise<void> {
-      await chrome.runtime
-        .sendMessage({
-          type: 'OPEN_TRANSLATE_IN_SIDEPANEL',
-          text: req.text,
-          promptDownload: req.promptDownload
-        })
-        .catch(() => {});
-    },
-    async openSettingsInSidePanel(section): Promise<void> {
-      await chrome.runtime
-        .sendMessage({
-          type: 'OPEN_SETTINGS_IN_SIDEPANEL',
-          section
-        })
-        .catch(() => {});
-    },
-    async annotateReading(
-      texts: string[],
-      mode: Exclude<ReadingMode, 'off'>
-    ): Promise<ReadingAnnotationToken[][]> {
-      const response = await chrome.runtime.sendMessage({
-        type: 'ANNOTATE_READING_TEXT',
-        texts,
-        mode
-      });
-      if (response?.ok && Array.isArray(response.annotations)) {
-        return response.annotations as ReadingAnnotationToken[][];
-      }
-      return texts.map((text) => [{ text }]);
-    }
+    lookupSpan: (text, anchorOffset) => client.lookupSpan(text, anchorOffset),
+    lookupWordOffline: (word) => client.lookupWordOffline(word),
+    translateSenses: (word, pinyin) => client.translateDictionarySenses(word, pinyin),
+    translatePageText: (req) => client.translatePageText(req),
+    cancelPageTranslation: (requestId) => client.cancelPageTranslation(requestId),
+    openTranslateInSidePanel: (req) => client.openTranslateInSidePanel(req),
+    openSettingsInSidePanel: (section) => client.openSettingsInSidePanel(section),
+    annotateReading: (texts, mode) => client.annotateReading(texts, mode),
+    saveVocabulary: (item) => client.saveVocabulary(item)
   };
 }
 
@@ -374,7 +255,7 @@ export class WebLearningController {
   private selectionTrigger: HTMLButtonElement | null = null;
   private popup: LookupPopup | null = null;
   private switchToTranslateBtn: HTMLButtonElement | null = null;
-  private translationCard: TranslationCard | null = null;
+  private studyHost: StudyCardHost | null = null;
   private lastSelectionSnapshot: PendingSelection | null = null;
   private readingMode: ReadingModeAnnotator | null = null;
 
@@ -431,7 +312,7 @@ export class WebLearningController {
       return;
     }
     this.cancelSentenceHover();
-    this.translationCard?.applyAppearance();
+    this.studyHost?.applyAppearance();
     if (this.pendingSelection) this.showSelectionTrigger(getSelectionRect(this.pendingSelection.range));
     void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
@@ -500,7 +381,7 @@ export class WebLearningController {
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         return Boolean(
           (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
-            (this.translationCard && path.includes(this.translationCard.element))
+            (this.studyHost && path.includes(this.studyHost.getCardElement()))
         );
       },
       getAnchorRect: () => this.resolveAnchorRect(),
@@ -535,32 +416,26 @@ export class WebLearningController {
       this.switchToTranslateBtn = switchBtn;
     }
 
-    this.translationCard = new TranslationCard(shadow, this.getSettings, {
-      isEventInsideTarget: (event) => {
+    this.studyHost = new StudyCardHost(shadow, this.getSettings, {
+      popup: this.popup,
+      isEventInsideCardTarget: (event) => {
         const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
         return Boolean(
-          (this.popup && path.includes(this.popup.element)) ||
           (this.selectionTrigger && path.includes(this.selectionTrigger)) ||
             (this.switchToTranslateBtn && path.includes(this.switchToTranslateBtn))
         );
       },
       getAnchorRect: () => this.resolveAnchorRect(),
       annotate: this.adapter.annotateReading,
-      lookupOffline: async word => {
-        const entry = await this.adapter.lookupWordOffline(word);
-        return isDictionaryEntry(entry) ? entry :
-          characterToDictionaryEntry(entry ?? undefined, this.getSettings().uiLocale === 'en');
-      },
-      onWordLookup: (word, sentence, rect) => {
-        if (!this.popup) return;
+      lookupOffline: (word) => this.adapter.lookupWordOffline(word),
+      translateSenses: this.adapter.translateSenses,
+      saveVocabulary: this.adapter.saveVocabulary,
+      onBeforeNestedLookup: (_word, _sentence, rect) => {
+        this.activeRequestId += 1;
         this.activeSpanRange = null;
         this.lastAnchorRect = rect;
         this.openedBy = 'selection';
         if (this.switchToTranslateBtn) this.switchToTranslateBtn.hidden = true;
-        // Both surfaces use the maximum z-index. Paint the nested lookup last.
-        shadow.append(this.popup.element);
-        this.popup.openShell(rect, false);
-        void this.selectAlternativeWord(word, [word], sentence, { before: '', after: '' });
       },
       onSwitchToLookup: () => {
         const snapshot = this.lastSelectionSnapshot;
@@ -631,8 +506,8 @@ export class WebLearningController {
     this.popup?.dispose();
     this.popup = null;
     this.switchToTranslateBtn = null;
-    this.translationCard?.dispose();
-    this.translationCard = null;
+    this.studyHost?.dispose();
+    this.studyHost = null;
     this.readingMode?.destroy();
     this.readingMode = null;
     this.selectionTrigger = null;
@@ -656,10 +531,10 @@ export class WebLearningController {
     const prefs = settings.readingAppearance;
     let known: string[] = [];
     if (nextMode !== 'off' && (prefs?.filterPinyin || prefs?.filterHanViet || prefs?.highlightOpacity)
-      && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-      const response = await chrome.runtime.sendMessage({ type: 'KNOWN_WORDS_LIST' }).catch(() => null);
+      && defaultLearningRuntimeClient.isAvailable()) {
+      const words = await defaultLearningRuntimeClient.listKnownWords().catch(() => null);
       if (revision !== this.readingRevision || reader !== this.readingMode) return;
-      if (response?.ok && Array.isArray(response.words)) known = response.words;
+      if (words) known = words;
     }
     return reader.setMode(nextMode, prefs, known);
   }
@@ -705,18 +580,12 @@ export class WebLearningController {
   };
 
   private matchesSentenceShortcut(event: KeyboardEvent | MouseEvent): boolean {
-    const settings = this.getSettings();
-    if (!event.shiftKey || event.metaKey || settings.webHoverLookupEnabled === false) return false;
-    switch (settings.sentenceShortcut ?? 'alt_shift') {
-      case 'alt_shift': return event.altKey && !event.ctrlKey;
-      case 'ctrl_shift': return event.ctrlKey && !event.altKey;
-      default: return false;
-    }
+    return matchesSentenceShortcut(event, this.getSettings());
   }
 
   private scheduleSentenceHover(x: number, y: number): void {
     this.win.clearTimeout(this.hoverTimer);
-    if (this.popup?.isPinned() || this.translationCard?.isPinned()) return;
+    if (this.popup?.isPinned() || this.studyHost?.isPinned()) return;
     const hit = hitTestChineseAtPoint(this.doc, x, y);
     if (!hit || !this.doc.getSelection()?.isCollapsed) {
       this.cancelSentenceHover();
@@ -727,7 +596,7 @@ export class WebLearningController {
     this.hoverSentence = hit.sentence;
     this.sentenceTimer = this.win.setTimeout(() => {
       if (hit.textNode.isConnected && this.doc.getSelection()?.isCollapsed &&
-          !this.translationCard?.isPinned() && !this.popup?.isPinned()) {
+          !this.studyHost?.isPinned() && !this.popup?.isPinned()) {
         this.translateSentence(hit, 'ai_first');
       }
     }, 500);
@@ -995,20 +864,20 @@ export class WebLearningController {
     selection: PendingSelection,
     mode: Extract<PageTranslationRequestMode, 'auto_local' | 'ai_first'> = 'auto_local'
   ): void {
-    if (!this.translationCard) return;
+    if (!this.studyHost) return;
     this.activeRequestId += 1;
     this.popup?.close(false);
     this.lastSelectionSnapshot = selection;
     this.clearHighlight();
     this.activeSpanRange = selection.range;
     this.lastAnchorRect = selection.rect;
-    this.translationCard.openAndTranslate(selection.text, selection.rect, mode);
+    this.studyHost.openAndTranslate(selection.text, selection.rect, mode);
   }
 
   private async performHoverLookup(hit: CaretHitResult): Promise<void> {
     if (!this.popup) return;
-    if (this.translationCard && !this.translationCard.isPinned()) {
-      this.translationCard.close();
+    if (this.studyHost && !this.studyHost.isPinned()) {
+      this.studyHost.close();
     }
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
@@ -1061,7 +930,7 @@ export class WebLearningController {
 
   private async performSelectionLookup(selection: PendingSelection): Promise<void> {
     if (!this.popup) return;
-    this.translationCard?.close();
+    this.studyHost?.close();
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
     const en = this.getSettings().uiLocale === 'en';
@@ -1117,7 +986,7 @@ export class WebLearningController {
   ): void {
     if (!this.popup) return;
     const en = this.getSettings().uiLocale === 'en';
-    const entry = match.entry ?? characterToDictionaryEntry(match.characters[0], en);
+    const entry = match.entry ?? resolveOfflineDictionaryEntry(match.characters[0], en);
     if (!entry) {
       this.popup.showError(en);
       return;
@@ -1177,9 +1046,7 @@ export class WebLearningController {
     try {
       const resolved = await this.adapter.lookupWordOffline(word);
       if (this.isStale(reqId, popupReqId)) return;
-      const entry = isDictionaryEntry(resolved)
-        ? resolved
-        : characterToDictionaryEntry(resolved ?? undefined, en);
+      const entry = resolveOfflineDictionaryEntry(resolved, en);
       if (!entry) {
         this.popup.showError(en);
         return;

@@ -278,4 +278,44 @@ describe('StudyCardHost', () => {
 
     host.dispose();
   });
+
+  it('sets lang attribute on TranslationCard output element and includes SC+TC font priority rules', async () => {
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const settings = {
+      ...pickCaptionSettings(DEFAULT_SETTINGS),
+      sourceLang: 'en',
+      targetLang: 'zh-CN'
+    };
+
+    const host = new StudyCardHost(mount, () => settings, {
+      translatePageText: vi.fn(async (req): Promise<PageTranslationResult> => ({
+        ok: true,
+        requestId: req.requestId,
+        sourceText: req.text,
+        translatedText: '这是简体中文输出。',
+        provider: 'gemini',
+        providerLabel: 'Gemini',
+        sourceLanguage: 'en',
+        targetLanguage: 'zh-CN'
+      }))
+    });
+
+    host.openAndTranslate('This is Simplified Chinese output.', makeRect(), 'ai_first');
+    await flush();
+
+    const styleText = Array.from(mount.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n');
+    expect(styleText).toContain('PingFang SC');
+    expect(styleText).toContain('Noto Sans SC');
+    expect(styleText).toContain('Microsoft YaHei');
+    expect(styleText).toContain('.mbt-tr-output:lang(zh-Hans)');
+    expect(styleText).toContain('.mbt-tr-output:lang(zh-Hant)');
+
+    const output = mount.querySelector<HTMLElement>('.mbt-tr-output')!;
+    expect(output.getAttribute('lang')).toBe('zh-Hans');
+
+    host.dispose();
+  });
 });

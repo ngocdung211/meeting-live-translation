@@ -16,6 +16,40 @@ export interface EmittedSegment {
 
 const STRONG_END_RE = /[。？！?!；;\n]+/;
 const CJK_CHAR_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
+const ENGLISH_ABBREVIATIONS = new Set([
+  'dr.',
+  'mr.',
+  'mrs.',
+  'ms.',
+  'prof.',
+  'sr.',
+  'jr.',
+  'st.',
+  'vs.',
+  'etc.',
+  'e.g.',
+  'i.e.',
+  'u.s.',
+  'u.k.',
+  'no.',
+  'fig.',
+  'inc.',
+  'ltd.',
+  'corp.'
+]);
+
+function isAbbreviationAt(text: string, dotIndex: number): boolean {
+  if (text[dotIndex] !== '.') return false;
+  let start = dotIndex;
+  while (start > 0 && !/\s/.test(text[start - 1])) {
+    start -= 1;
+  }
+  const token = text
+    .slice(start, dotIndex + 1)
+    .replace(/^[^A-Za-z]+/, '')
+    .toLowerCase();
+  return ENGLISH_ABBREVIATIONS.has(token);
+}
 
 export interface SegmenterConfig {
   minSentences?: number; // Default 2
@@ -87,6 +121,7 @@ export function splitIntoSentences(
         i + 1 < cleaned.length &&
         /\d/.test(cleaned[i + 1])
       ) &&
+      !isAbbreviationAt(cleaned, i) &&
       (i === cleaned.length - 1 || cleaned[i + 1] === ' ');
 
     const isCjkComma = ch === '，';
@@ -118,7 +153,9 @@ export function splitIntoSentences(
   const trailing = buf.trim();
   const endsWithStrongPunct =
     (STRONG_END_RE.test(cleaned[cleaned.length - 1] || '') ||
-      (cleaned.endsWith('.') && !/\d\.$/.test(cleaned))) &&
+      (cleaned.endsWith('.') &&
+        !/\d\.$/.test(cleaned) &&
+        !isAbbreviationAt(cleaned, cleaned.length - 1))) &&
     trailing.length === 0;
 
   if (trailing) {

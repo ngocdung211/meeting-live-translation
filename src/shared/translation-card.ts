@@ -25,11 +25,12 @@ import {
   type TranslationStudyView
 } from './translation-study-view';
 import type { DictionaryEntry } from './dictionary-types';
-import type {
-  PendingSettingsFocusSection,
-  SaveVocabularyInput,
-  PageTranslationRequestMode,
-  WebLearningPublicSettings
+import {
+  getHtmlLangTag,
+  type PendingSettingsFocusSection,
+  type SaveVocabularyInput,
+  type PageTranslationRequestMode,
+  type WebLearningPublicSettings
 } from './types';
 
 export const TRANSLATION_CARD_STYLES = `
@@ -48,7 +49,7 @@ export const TRANSLATION_CARD_STYLES = `
     background: #ffffff;
     color: #0f172a;
     box-shadow: 0 10px 30px #02061745;
-    font: 13.5px/1.45 system-ui, sans-serif;
+    font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
     user-select: text;
   }
   .mbt-tr-card[hidden] { display: none; }
@@ -143,6 +144,12 @@ export const TRANSLATION_CARD_STYLES = `
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
+  }
+  .mbt-tr-output:lang(zh-Hans) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  .mbt-tr-output:lang(zh-Hant) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   }
   .mbt-tr-output[hidden] { display: none; }
   .mbt-tr-vocab {
@@ -740,6 +747,12 @@ export class TranslationCard {
     this.sourceEl.style.setProperty('--card-hv-color', prefs?.hanVietColor || 'inherit');
     this.sourceEl.style.fontSize = `${settings.cardChineseSize ?? 18}px`;
     this.outputEl.style.fontSize = `${settings.cardVietnameseSize ?? 14}px`;
+    const targetLangTag = getHtmlLangTag(settings.targetLang);
+    if (targetLangTag) {
+      this.outputEl.setAttribute('lang', targetLangTag);
+    } else {
+      this.outputEl.removeAttribute('lang');
+    }
   }
 
   private async renderReadings(annotate: AnnotateReadingFn, settings: WebLearningPublicSettings): Promise<void> {
@@ -1007,6 +1020,14 @@ export class TranslationCard {
         this.providerEl.textContent = result.providerLabel + (result.fromCache ? ' · Cache' : '');
         this.providerEl.hidden = false;
         this.outputEl.textContent = result.translatedText;
+        const resultLangTag = getHtmlLangTag(
+          result.targetLanguage || this.getSettings().targetLang
+        );
+        if (resultLangTag) {
+          this.outputEl.setAttribute('lang', resultLangTag);
+        } else {
+          this.outputEl.removeAttribute('lang');
+        }
         this.outputEl.hidden = false;
         this.copyButton.hidden = false;
         this.retryButton.hidden = false;

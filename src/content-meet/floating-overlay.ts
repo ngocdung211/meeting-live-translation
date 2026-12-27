@@ -6,6 +6,7 @@ import { type CaptionSettings, saveSettings } from '../shared/content-settings';
 import {
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_OVERLAY_WIDTH,
+  getHtmlLangTag,
   TranscriptSegment
 } from '../shared/types';
 
@@ -36,6 +37,7 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 const CLAUSE_TEXT_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
+const CJK_FULLWIDTH_PUNCT_RE = /^[，、。；？！]$/;
 const NON_CONTAINER_FULLSCREEN_TAGS = new Set([
   'VIDEO',
   'IFRAME',
@@ -88,13 +90,20 @@ export function clampBoxPosition(
   };
 }
 
-export function appendTextWithClauseGaps(container: HTMLElement, text: string): void {
+export function appendTextWithClauseGaps(
+  container: HTMLElement,
+  text: string,
+  options: { compactCjkPunct?: boolean } = {}
+): void {
   container.innerHTML = '';
   const parts = text.split(CLAUSE_TEXT_SPLIT_RE);
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
-    if (i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0) {
+    const isSeparator =
+      i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0;
+    const skipGap = options.compactCjkPunct && CJK_FULLWIDTH_PUNCT_RE.test(part);
+    if (isSeparator && !skipGap) {
       const span = document.createElement('span');
       span.className = 'mbt-clause-sep';
       span.textContent = part;
@@ -306,6 +315,19 @@ const SHARED_SUBTITLE_CSS = `
     font-weight: 400;
     color: var(--mbt-vi-color, #cbd5e1);
     word-break: break-word;
+  }
+  .mbt-vi:lang(zh-Hans),
+  .mbt-plain-src:lang(zh-Hans) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  .mbt-vi:lang(zh-Hant),
+  .mbt-plain-src:lang(zh-Hant) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+  .mbt-vi:lang(zh) .mbt-clause-sep,
+  .mbt-vi:lang(zh-Hans) .mbt-clause-sep,
+  .mbt-vi:lang(zh-Hant) .mbt-clause-sep {
+    margin-right: 0;
   }
   .mbt-vi.hidden {
     display: none;
@@ -610,7 +632,7 @@ export class FloatingSubtitleOverlay {
         overflow: visible;
         background: transparent;
         z-index: 2147483646;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
       }
       .mbt-box {
         position: fixed;
@@ -1135,7 +1157,7 @@ export class FloatingSubtitleOverlay {
     styleEl.textContent = `
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
         background: ${this.settings.overlayBgColor || '#0f172a'};
         overflow: hidden;
       }
@@ -1378,12 +1400,25 @@ export class FloatingSubtitleOverlay {
 
   private populateTranslationEl(viEl: HTMLElement, seg: TranscriptSegment): void {
     const hasTrans = Boolean(seg.translatedText);
+    const targetLang = this.settings.targetLang || '';
+    const langTag = hasTrans
+      ? getHtmlLangTag(targetLang)
+      : seg.status === 'error'
+        ? this.settings.uiLocale
+        : '';
+    if (langTag) {
+      viEl.setAttribute('lang', langTag);
+    } else {
+      viEl.removeAttribute('lang');
+    }
     viEl.className = 'mbt-vi';
     viEl.classList.toggle('pending', !hasTrans && seg.status !== 'error');
     viEl.classList.toggle('translation-error', seg.status === 'error');
     viEl.classList.toggle('hidden', this.settings.showSentenceTranslation === false);
     if (hasTrans) {
-      appendTextWithClauseGaps(viEl, seg.translatedText);
+      appendTextWithClauseGaps(viEl, seg.translatedText, {
+        compactCjkPunct: targetLang.startsWith('zh')
+      });
     } else if (seg.status === 'error') {
       viEl.textContent = this.settings.uiLocale === 'en' ? 'Translation unavailable' : 'Chưa dịch được';
     } else {

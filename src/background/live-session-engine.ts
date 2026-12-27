@@ -27,13 +27,15 @@ export interface LiveSessionTranslatorAdapter {
     text: string,
     targetLang: string,
     showPinyin: boolean,
-    sourceLang: string
+    sourceLang: string,
+    signal?: AbortSignal
   ): Promise<TranslationResult>;
   translateGemini(
     text: string,
     speaker: string,
     context: Array<{ speaker: string; sourceText: string; translatedText: string }>,
-    settings: ExtensionSettings
+    settings: ExtensionSettings,
+    signal?: AbortSignal
   ): Promise<TranslationResult>;
   generateSummary(
     segments: TranscriptSegment[],
@@ -80,10 +82,11 @@ export class LiveSessionEngine {
   private readonly finalTranslationCache = new Map<string, TranslationResult>();
   private readonly googleRequests = new WeakMap<
     TranscriptSegment,
-    { key: string; result: Promise<TranslationResult> }
+    { key: string; signal: AbortSignal; result: Promise<TranslationResult> }
   >();
   private readonly translationJobs = new WeakMap<TranscriptSegment, TranslationJob>();
   private readonly liveDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private requestAbortController = new AbortController();
   private requestedMode: TranslationEngineMode | undefined;
   private engineRevision = 0;
   private recoveringRevision: number | undefined;
@@ -263,8 +266,15 @@ export class LiveSessionEngine {
     this.schedulePersistSession();
     await this.deps.broadcast({ type: 'SEGMENT_TRANSLATED', segment: { ...seg } });
 
+    const revisionAtEntry = this.engineRevision;
     const settings = await this.deps.storage.getSettings();
-    if (this.activeSession !== session || seg.sourceText !== incoming.sourceText) return;
+    if (
+      this.activeSession !== session ||
+      seg.sourceText !== incoming.sourceText ||
+      this.engineRevision !== revisionAtEntry
+    ) {
+      return;
+    }
 
     const effectiveSettings = this.getEffectiveSettings(settings);
     this.cancelDraftTimer(seg.id);
@@ -316,6 +326,13 @@ export class LiveSessionEngine {
     this.retryUntranslatedSegments().catch(console.warn);
   }
 
+  handleLanguageChanged(): void {
+    this.engineRevision += 1;
+    this.abortInFlightRequests();
+    this.cancelAllDraftTimers();
+    this.retryUntranslatedSegments().catch(console.warn);
+  }
+
   async runStandaloneDemo(): Promise<void> {
     const session = await this.ensureSession('demo-room');
     const baseId = this.now();
@@ -356,6 +373,11 @@ export class LiveSessionEngine {
     }
   }
 
+  private abortInFlightRequests(): void {
+    this.requestAbortController.abort();
+    this.requestAbortController = new AbortController();
+  }
+
   private async translateSegment(
     seg: TranscriptSegment,
     session: MeetingSession,
@@ -377,6 +399,7 @@ export class LiveSessionEngine {
     }
     if (!job.isFinal && normalizeForMatch(job.sourceText).length < 2) return;
 
+    const requestSignal = this.requestAbortController.signal;
     this.translationJobs.set(seg, job);
     const current = () =>
       this.activeSession === session &&
@@ -423,16 +446,18 @@ export class LiveSessionEngine {
         return;
       }
 
-      // Reuse the same Google request when a still-translating draft becomes final.
+      // Reuse the same non-aborted Google request when a still-translating draft becomes final.
       let google = this.googleRequests.get(seg);
-      if (google?.key !== googleKey) {
+      if (google?.key !== googleKey || google.signal.aborted) {
         google = {
           key: googleKey,
+          signal: requestSignal,
           result: this.deps.translator.translateGoogle(
             job.sourceText,
             settings.targetLang,
             settings.showPinyin,
-            settings.sourceLang
+            settings.sourceLang,
+            requestSignal
           )
         };
         this.googleRequests.set(seg, google);
@@ -450,10 +475,16 @@ export class LiveSessionEngine {
         if (result) await publish(result, 'translating');
         if (!current()) return;
         try {
-          result = await this.deps.translator.translateGemini(job.sourceText, seg.speaker, context, settings);
+          result = await this.deps.translator.translateGemini(
+            job.sourceText,
+            seg.speaker,
+            context,
+            settings,
+            requestSignal
+          );
         } catch (error) {
           // Retain the existing Google translation if AI is unavailable.
-          console.warn('AI translation unavailable:', error);
+          if (current()) console.warn('AI translation unavailable:', error);
         }
         if (!current()) return;
       }

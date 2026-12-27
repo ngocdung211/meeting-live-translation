@@ -420,4 +420,94 @@ describe('UX, Accessibility, Clamping & Panel Reading Blocks', () => {
       }
     }
   });
+
+  it('joins adjacent CJK translated sentences without stray ASCII spaces in groupSegmentsForReading', () => {
+    const now = Date.now();
+    const cjkTargetSegs: TranscriptSegment[] = [
+      {
+        id: 'c1',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Host',
+        sourceText: 'Hello everyone.',
+        translatedText: '大家好，我們開始會議。',
+        isFinal: true,
+        status: 'done',
+        timestamp: now
+      },
+      {
+        id: 'c2',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Host',
+        sourceText: 'Let us review Q2.',
+        translatedText: '我們來檢視第二季的進度。',
+        isFinal: true,
+        status: 'done',
+        timestamp: now + 2000
+      }
+    ];
+    const [cjkBlock] = groupSegmentsForReading(cjkTargetSegs);
+    expect(cjkBlock.sourceText).toBe('Hello everyone. Let us review Q2.');
+    expect(cjkBlock.translatedText).toBe('大家好，我們開始會議。我們來檢視第二季的進度。');
+
+    const latinTargetSegs: TranscriptSegment[] = [
+      { ...cjkTargetSegs[0], translatedText: 'Hello everyone.' },
+      { ...cjkTargetSegs[1], translatedText: 'Let us review Q2.' }
+    ];
+    const [latinBlock] = groupSegmentsForReading(latinTargetSegs);
+    expect(latinBlock.translatedText).toBe('Hello everyone. Let us review Q2.');
+  });
+
+  it('sets lang attributes, SC+TC font stacks, and skips artificial clause gaps after CJK punctuation on Chinese target lines', () => {
+    const overlay = new FloatingSubtitleOverlay({
+      ...DEFAULT_SETTINGS,
+      sourceLang: 'en',
+      targetLang: 'zh-TW',
+      clauseGapPx: 28
+    });
+    try {
+      overlay.upsertSegment({
+        id: 'zh-tw-1',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Host',
+        sourceText: 'Good morning, everyone. Let us begin.',
+        translatedText: '大家早安，我們開始；準備好了嗎？太棒了！第一、第二。',
+        isFinal: true,
+        status: 'done',
+        timestamp: Date.now()
+      });
+
+      const shadow = document.getElementById('mbt-overlay-host')?.shadowRoot!;
+      const cssText = shadow.querySelector('style')?.textContent ?? '';
+      expect(cssText).toContain('PingFang SC');
+      expect(cssText).toContain('Noto Sans SC');
+      expect(cssText).toContain('Microsoft YaHei');
+      expect(cssText).toContain(':lang(zh-Hans)');
+      expect(cssText).toContain(':lang(zh-Hant)');
+
+      const viEl = shadow.querySelector<HTMLElement>('.mbt-vi')!;
+      expect(viEl.getAttribute('lang')).toBe('zh-Hant');
+      expect(viEl.querySelectorAll('.mbt-clause-sep')).toHaveLength(0);
+      expect(viEl.textContent).toBe('大家早安，我們開始；準備好了嗎？太棒了！第一、第二。');
+
+      overlay.applySettings({
+        ...DEFAULT_SETTINGS,
+        sourceLang: 'en',
+        targetLang: 'zh-CN',
+        clauseGapPx: 28
+      });
+      expect(shadow.querySelector<HTMLElement>('.mbt-vi')?.getAttribute('lang')).toBe('zh-Hans');
+
+      const panelCss = fs.readFileSync(
+        path.resolve(__dirname, '../src/sidepanel/sidepanel.css'),
+        'utf8'
+      );
+      expect(panelCss).toContain('PingFang SC');
+      expect(panelCss).toContain('Noto Sans SC');
+      expect(panelCss).toContain('Microsoft YaHei');
+      expect(panelCss).toContain('.seg-vi:lang(zh-Hans)');
+      expect(panelCss).toContain('.seg-vi:lang(zh-Hant)');
+    } finally {
+      overlay.dispose();
+    }
+  });
 });

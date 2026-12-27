@@ -18,6 +18,7 @@ import {
   ExtensionSettings,
   GEMINI_MODELS,
   type GeminiKey,
+  getHtmlLangTag,
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
@@ -82,6 +83,7 @@ const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
   ja: '睡眠時無呼吸症候群があるため、比較的酸素不足になります。',
   ko: '수면 무호흡증이 있어서 비교적 산소가 부족해집니다.',
   zh: '它有睡眠呼吸中止症，因此會比較缺氧。',
+  'zh-TW': '它有睡眠呼吸中止症，因此會比較缺氧。',
   'zh-CN': '它有睡眠呼吸暂停症，因此会比较缺氧。',
   fr: 'Il souffre d’apnée du sommeil, donc il manque relativement d’oxygène.',
   de: 'Es hat Schlafapnoe und daher relativ wenig Sauerstoff.',
@@ -89,14 +91,47 @@ const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
   th: 'มีภาวะหยุดหายใจขณะหลับ จึงค่อนข้างขาดออกซิเจน'
 };
 
-const PREVIEW_INLINE_GLOSS: Record<string, { vi: string; en: string }> = {
-  呼吸: { vi: 'hô hấp', en: 'breathing' },
-  中止症: { vi: 'ngưng thở', en: 'apnea' },
-  比較: { vi: 'khá là', en: 'fairly' },
-  缺氧: { vi: 'thiếu oxy', en: 'hypoxia' }
+const PREVIEW_INLINE_GLOSS: Record<string, Record<string, string>> = {
+  呼吸: {
+    vi: 'hô hấp',
+    en: 'breathing',
+    ja: '呼吸',
+    ko: '호흡',
+    fr: 'respiration',
+    de: 'Atmung',
+    es: 'respiración'
+  },
+  中止症: {
+    vi: 'ngưng thở',
+    en: 'apnea',
+    ja: '無呼吸',
+    ko: '무호흡',
+    fr: 'apnée',
+    de: 'Apnoe',
+    es: 'apnea'
+  },
+  比較: {
+    vi: 'khá là',
+    en: 'fairly',
+    ja: '比較的',
+    ko: '비교적',
+    fr: 'plutôt',
+    de: 'ziemlich',
+    es: 'bastante'
+  },
+  缺氧: {
+    vi: 'thiếu oxy',
+    en: 'hypoxia',
+    ja: '酸欠',
+    ko: '저산소',
+    fr: 'hypoxie',
+    de: 'Hypoxie',
+    es: 'hipoxia'
+  }
 };
 
 const PREVIEW_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
+const PREVIEW_CJK_PUNCT_RE = /^[，、。；？！]$/;
 const PREVIEW_CLAUSE_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
 
 const FONT_SIZES = [
@@ -126,13 +161,21 @@ function getPreviewSamplePair(sourceLang: string, targetLang: string): { src: st
   return { src, trans };
 }
 
-function appendPreviewClauseGaps(el: HTMLElement, text: string, clauseGapPx: number): void {
+function appendPreviewClauseGaps(
+  el: HTMLElement,
+  text: string,
+  clauseGapPx: number,
+  options: { compactCjkPunct?: boolean } = {}
+): void {
   el.innerHTML = '';
   const parts = text.split(PREVIEW_CLAUSE_SPLIT_RE);
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i];
     if (!part) continue;
-    if (i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0) {
+    const isSeparator =
+      i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0;
+    const skipGap = options.compactCjkPunct && PREVIEW_CJK_PUNCT_RE.test(part);
+    if (isSeparator && !skipGap) {
       const sp = document.createElement('span');
       sp.className = 'pv-clause-sep';
       sp.style.marginRight = `${clauseGapPx}px`;
@@ -288,13 +331,20 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         wEl.appendChild(hz);
 
         const previewGloss = PREVIEW_INLINE_GLOSS[tok.surface];
-        if (st.showInlineGloss && previewGloss) {
+        const targetLang = settings.targetLang || 'vi';
+        const glossText =
+          !targetLang.startsWith('zh') && previewGloss
+            ? targetLang === 'vi'
+              ? previewGloss.vi
+              : previewGloss[targetLang] || previewGloss.en
+            : '';
+        if (st.showInlineGloss && glossText) {
           lineHasGloss = true;
           wEl.classList.add('has-word-gloss');
           const glossEl = document.createElement('span');
           glossEl.className = 'pv-gloss';
           glossEl.style.color = settings.viColor || '#cbd5e1';
-          glossEl.textContent = settings.targetLang === 'en' ? previewGloss.en : previewGloss.vi;
+          glossEl.textContent = glossText;
           wEl.appendChild(glossEl);
         }
 
@@ -310,12 +360,17 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       previewBoxEl.appendChild(srcLine);
     }
 
+    const targetLang = settings.targetLang || 'vi';
     const viLine = document.createElement('div');
     viLine.className = 'pv-vi';
+    const targetLangTag = getHtmlLangTag(targetLang);
+    if (targetLangTag) viLine.setAttribute('lang', targetLangTag);
     viLine.classList.toggle('hidden', settings.showSentenceTranslation === false);
     viLine.style.fontSize = `${settings.viFontSize}px`;
     viLine.style.color = settings.viColor || '#cbd5e1';
-    appendPreviewClauseGaps(viLine, sample.trans, clauseGap);
+    appendPreviewClauseGaps(viLine, sample.trans, clauseGap, {
+      compactCjkPunct: targetLang.startsWith('zh')
+    });
     previewBoxEl.appendChild(viLine);
   }
 

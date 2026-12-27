@@ -683,3 +683,77 @@ it('starts a non-vi fresh install in English with Hán Việt off across all vie
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({ cardHanViet: true });
 });
+
+it('renders Traditional Chinese preview for zh-TW, avoids Vietnamese gloss leak on non-vi targets, and sets lang on Side Panel captions', async () => {
+  vi.useFakeTimers();
+  setupSettingsHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'en',
+      targetLang: 'zh-TW',
+      showInlineGloss: true,
+      showSentenceTranslation: true,
+      hidePinyinThreshold: 0,
+      clauseGapPx: 28
+    },
+    onRuntimeMessage: (msg) => {
+      if (msg.type === 'GET_SESSION_STATE') {
+        return {
+          ok: true,
+          session: {
+            id: 's-1',
+            meetingCode: 'meet-1',
+            title: 'Sync',
+            startedAt: 1000,
+            updatedAt: 2000,
+            segments: [
+              {
+                id: 'seg-1',
+                meetingCode: 'meet-1',
+                speaker: 'Host',
+                sourceText: 'Hello team.',
+                translatedText: '大家好，我們開始。',
+                isFinal: true,
+                status: 'done',
+                timestamp: 1500
+              }
+            ]
+          },
+          archive: []
+        };
+      }
+      return undefined;
+    }
+  });
+
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const previewTarget = document.querySelector<HTMLElement>('#live-preview-box .pv-vi')!;
+  expect(previewTarget.textContent).toBe('它有睡眠呼吸中止症，因此會比較缺氧。');
+  expect(previewTarget.getAttribute('lang')).toBe('zh-Hant');
+  expect(previewTarget.querySelectorAll('.pv-clause-sep')).toHaveLength(0);
+
+  const segVi = document.querySelector<HTMLElement>('.seg-vi')!;
+  expect(segVi.getAttribute('lang')).toBe('zh-Hant');
+
+  // Switch to zh-TW -> ja and ensure preview Inline Gloss never leaks Vietnamese.
+  const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+  srcSel.value = 'zh-TW';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  tgtSel.value = 'ja';
+  tgtSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+
+  const glossTexts = Array.from(document.querySelectorAll<HTMLElement>('#live-preview-box .pv-gloss')).map(
+    (el) => el.textContent ?? ''
+  );
+  expect(glossTexts.length).toBeGreaterThan(0);
+  expect(glossTexts.join(' ')).not.toMatch(/hô hấp|ngưng thở|khá là|thiếu oxy/);
+  expect(document.querySelector<HTMLElement>('#live-preview-box .pv-vi')?.getAttribute('lang')).toBe(
+    'ja'
+  );
+});

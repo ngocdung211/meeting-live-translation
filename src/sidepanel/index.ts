@@ -1,7 +1,5 @@
-import { CaptionReadings } from '../shared/learning-readings';
-import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
-import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
-import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
+import { CaptionLookup } from '../shared/caption-lookup';
+import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import {
   buildMarkdownExport,
   buildNotebookLMSource,
@@ -64,7 +62,7 @@ let activeLiveSession: MeetingSession | null = null;
 let archivedSessions: MeetingSession[] = [];
 let selectedTranscriptSessionId = 'live';
 let settings: ExtensionSettings;
-const captionReadings = new CaptionReadings();
+const captionTokenRenderer = new CaptionTokenRenderer({ prefix: 'seg' });
 let searchQuery = '';
 let autoScroll = true;
 let meetTabStatus: {
@@ -85,7 +83,6 @@ let micCaptureError = '';
 let micSeq = 0;
 let micController: MicGroqController | null = null;
 const explanations = new Map<string, string>();
-const EMPTY_SET = new Set<string>();
 let activeSiteState: ActiveSiteState = {
   hostname: null,
   url: '',
@@ -619,7 +616,7 @@ const jumpBtnEl = document.getElementById('btn-jump-bottom') as HTMLButtonElemen
 const summaryBoxEl = document.getElementById('summary-output') as HTMLDivElement;
 const exportStatusEl = document.getElementById('export-status') as HTMLDivElement;
 const exportEmptyHintEl = document.getElementById('export-empty-hint') as HTMLDivElement;
-const sidepanelGloss = new InlineGlossClient();
+
 
 export async function safeCopyText(text: string): Promise<boolean> {
   try {
@@ -1320,7 +1317,7 @@ async function initSidePanel(): Promise<void> {
     renderCurrentSiteBar,
     sortNotebooksForPicker
   });
-  void captionReadings.refresh(settings.readingAppearance, () => renderTranscript(true));
+  void captionTokenRenderer.refreshReadings(settings.readingAppearance, () => renderTranscript(true));
   applyUiLocale(settings.uiLocale || 'vi');
   populateLanguageDropdowns(settings);
   settingsView.populate(settings);
@@ -1465,11 +1462,11 @@ async function initSidePanel(): Promise<void> {
       next.readingAppearance?.highlightOpacity
     );
     if (needsKnownLookup) {
-      void captionReadings.refresh(next.readingAppearance, () => {}).finally(() => {
+      void captionTokenRenderer.refreshReadings(next.readingAppearance, () => {}).finally(() => {
         renderTranscript(true);
       });
     } else {
-      void captionReadings.refresh(next.readingAppearance, () => {});
+      void captionTokenRenderer.refreshReadings(next.readingAppearance, () => {});
       renderTranscript(true);
     }
   });
@@ -2363,107 +2360,14 @@ function renderTranscript(forceRebuild = false): void {
 }
 
 function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void {
-  const previousSource = bodyEl.firstElementChild;
-  let source: HTMLElement;
-
-  const isChinese = /[\u4e00-\u9fff]/.test(block.sourceText) && !/[\u3040-\u30ff]/.test(block.sourceText);
-  if (isChinese) {
-    const zhTokensEl = document.createElement('div');
-    zhTokensEl.className = 'seg-zh-tokens';
-    zhTokensEl.style.columnGap = `${Math.max(4, Math.round((settings.wordGapPx ?? 11) * 0.75))}px`;
-    const tokens = analyzeChineseSentence(block.sourceText);
-    const targetLang = settings.targetLang || 'vi';
-    let lineHasGloss = false;
-
-    for (const tok of tokens) {
-      if (!tok.isChineseWord) {
-        const p = document.createElement('span');
-        p.textContent = tok.surface;
-        zhTokensEl.appendChild(p);
-        continue;
-      }
-      const st = evaluateTokenVisualStyle(tok, settings, EMPTY_SET, EMPTY_SET);
-      const tEl = document.createElement('span');
-      tEl.className = `seg-token ${st.colorType === 'high' ? 'high' : ''}`;
-      if (st.colorType === 'high') tEl.style.color = settings.highLevelColor;
-      captionReadings.append(tEl, tok, settings, st.showPinyin, 'seg');
-      if (settings.sourceLang === 'auto' || settings.sourceLang.startsWith('zh')) {
-        markLookupToken(tEl, tok.surface, tok.pinyin, settings.wordLookupMode, st.showLookup);
-      }
-      const hz = document.createElement('span');
-      hz.className = 'seg-hz';
-      hz.textContent = tok.surface;
-      tEl.appendChild(hz);
-
-      if (st.showInlineGloss) {
-        lineHasGloss = true;
-        tEl.classList.add('has-word-gloss');
-        const gKey = glossItemKey(tok.surface, tok.pinyin);
-        tEl.dataset.glossKey = gKey;
-        const glossEl = document.createElement('span');
-        glossEl.className = 'seg-gloss';
-        const cached = sidepanelGloss.getCached(tok.surface, tok.pinyin, targetLang);
-        if (cached !== undefined) {
-          glossEl.textContent = cached;
-        } else {
-          sidepanelGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
-            applySidepanelResolvedGloss(gKey, gloss);
-          });
-        }
-        tEl.appendChild(glossEl);
-      }
-      zhTokensEl.appendChild(tEl);
-    }
-    if (lineHasGloss) zhTokensEl.classList.add('has-gloss');
-    source = zhTokensEl;
-  } else {
-    const srcEl = document.createElement('div');
+  captionTokenRenderer.render(bodyEl, block.sourceText, settings, (doc, text) => {
+    const srcEl = doc.createElement('div');
     srcEl.style.fontSize = '14px';
     srcEl.style.color = '#334155';
     srcEl.style.lineHeight = '1.5';
-    srcEl.textContent = block.sourceText;
-    source = srcEl;
-  }
-
-  if (previousSource?.classList.contains('seg-zh-tokens') && source.classList.contains('seg-zh-tokens')) {
-    // A live reading block can grow without changing the words already on screen.
-    previousSource.className = source.className;
-    const previousTokens = Array.from(previousSource.children) as HTMLElement[];
-    const nextTokens = Array.from(source.children) as HTMLElement[];
-    let prefix = 0;
-    while (prefix < previousTokens.length && prefix < nextTokens.length) {
-      const oldToken = previousTokens[prefix];
-      const newToken = nextTokens[prefix];
-      const oldHz = oldToken.querySelector('.seg-hz');
-      const newHz = newToken.querySelector('.seg-hz');
-      if (!oldHz && !newHz) {
-        if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) break;
-      } else if (
-        oldToken.className !== newToken.className ||
-        oldHz?.textContent !== newHz?.textContent ||
-        oldToken.querySelector('.seg-py')?.textContent !== newToken.querySelector('.seg-py')?.textContent ||
-        oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
-        oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
-        oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
-        oldToken.dataset.glossKey !== newToken.dataset.glossKey
-      ) {
-        break;
-      } else {
-        const oldGloss = oldToken.querySelector<HTMLElement>('.seg-gloss');
-        const newGloss = newToken.querySelector<HTMLElement>('.seg-gloss');
-        if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
-          oldGloss.textContent = newGloss.textContent;
-        }
-      }
-      prefix += 1;
-    }
-    previousTokens.slice(prefix).forEach((token) => token.remove());
-    previousSource.append(...nextTokens.slice(prefix));
-  } else if (previousSource) {
-    previousSource.replaceWith(source);
-  } else {
-    bodyEl.appendChild(source);
-  }
+    srcEl.textContent = text;
+    return srcEl;
+  });
 
   let translation = bodyEl.querySelector<HTMLElement>('.seg-vi');
   if (!translation) {
@@ -2472,14 +2376,6 @@ function renderBlockBodyContent(bodyEl: HTMLElement, block: ReadingBlock): void 
     bodyEl.appendChild(translation);
   }
   updateBlockTranslation(translation, block);
-}
-
-function applySidepanelResolvedGloss(glossKey: string, gloss: string): void {
-  listEl.querySelectorAll<HTMLElement>('.seg-token[data-gloss-key]').forEach((tEl) => {
-    if (tEl.dataset.glossKey !== glossKey) return;
-    const glossEl = tEl.querySelector<HTMLElement>('.seg-gloss');
-    if (glossEl) glossEl.textContent = gloss;
-  });
 }
 
 function updateBlockTranslation(translationEl: HTMLElement, block: ReadingBlock): void {

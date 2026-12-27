@@ -1,3 +1,5 @@
+import type { UiLocale } from './types';
+
 export interface RawSpeakerRead {
   blockKey: string;
   speaker: string;
@@ -55,6 +57,22 @@ export interface SegmenterConfig {
   minSentences?: number; // Default 2
   minUnits?: number; // Default 12
   maxUnits?: number; // Scales dynamically from minUnits if omitted
+  locale?: UiLocale;
+}
+
+const DEFAULT_SPEAKER_VI = 'Người nói';
+const DEFAULT_SPEAKER_EN = 'Speaker';
+
+export function getFallbackSpeakerLabel(locale: UiLocale = 'vi'): string {
+  return locale === 'en' ? DEFAULT_SPEAKER_EN : DEFAULT_SPEAKER_VI;
+}
+
+export function resolveSpeakerLabel(speaker: string | undefined, locale: UiLocale = 'vi'): string {
+  const trimmed = (speaker || '').trim();
+  if (!trimmed || trimmed === DEFAULT_SPEAKER_VI || trimmed === DEFAULT_SPEAKER_EN) {
+    return getFallbackSpeakerLabel(locale);
+  }
+  return trimmed;
 }
 
 // Smart grouping defaults (1 CJK char = 1 unit, ~2.6 Latin chars = 1 unit)
@@ -249,7 +267,7 @@ export class RollingCaptionProcessor {
     if (!tracker) {
       tracker = {
         blockKey: read.blockKey,
-        speaker: read.speaker || 'Người nói',
+        speaker: read.speaker || getFallbackSpeakerLabel(this.config.locale),
         avatarUrl: read.avatarUrl,
         committedNorms: [],
         nextSeq: 1,

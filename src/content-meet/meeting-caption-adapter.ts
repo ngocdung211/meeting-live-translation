@@ -52,7 +52,8 @@ export async function bootstrapMeetingCaptions(adapter: MeetingCaptionAdapter): 
   const initialCode = adapter.detectMeetingCode();
   const processor = new RollingCaptionProcessor(initialCode || adapter.defaultMeetingCode, {
     minSentences: currentSettings.sentencesPerBlock ?? 2,
-    minUnits: currentSettings.minBlockUnits ?? 12
+    minUnits: currentSettings.minBlockUnits ?? 12,
+    locale: currentSettings.uiLocale
   });
 
   const dispatchEmittedSegments = (meetingCode: string, segments: EmittedSegment[]): void => {
@@ -99,7 +100,13 @@ export async function bootstrapMeetingCaptions(adapter: MeetingCaptionAdapter): 
 
   const runLiveSimulatedDemo = (): void => {
     const meetingCode = adapter.detectMeetingCode() || adapter.defaultMeetingCode;
-    overlay?.setCaptionContainerDetected(true, '▶ Đang chạy mô phỏng phụ đề trực tiếp...');
+    const isEn = currentSettings.uiLocale === 'en';
+    overlay?.setCaptionContainerDetected(
+      true,
+      isEn
+        ? '▶ Running live caption simulation...'
+        : '▶ Đang chạy mô phỏng phụ đề trực tiếp...'
+    );
 
     const streamChunks = [
       '它有呼吸中止症',
@@ -110,12 +117,13 @@ export async function bootstrapMeetingCaptions(adapter: MeetingCaptionAdapter): 
     ];
 
     const demoBlockKey = `demo-${Date.now()}`;
+    const demoSpeaker = isEn ? 'You (Chinese Demo)' : 'Bạn (Demo Tiếng Trung)';
     streamChunks.forEach((fullText, idx) => {
       setTimeout(() => {
         const emitted = processor.processBlock(
           {
             blockKey: demoBlockKey,
-            speaker: 'Bạn (Demo Tiếng Trung)',
+            speaker: demoSpeaker,
             fullText
           },
           Date.now()
@@ -153,7 +161,8 @@ export async function bootstrapMeetingCaptions(adapter: MeetingCaptionAdapter): 
     currentSettings = nextSettings;
     processor.setConfig({
       minSentences: nextSettings.sentencesPerBlock ?? 2,
-      minUnits: nextSettings.minBlockUnits ?? 12
+      minUnits: nextSettings.minBlockUnits ?? 12,
+      locale: nextSettings.uiLocale
     });
     overlay?.applySettings(nextSettings);
     adapter.applyNativeCaptionVisibility(

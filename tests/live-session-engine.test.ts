@@ -577,4 +577,44 @@ describe('LiveSessionEngine', () => {
     ).toBe(false);
     expect(h.latestSegment('inflight-1')?.translatedText).toBe('[en->zh-TW] In-flight segment');
   });
+
+  it('localizes rename validation errors and standalone demo speakers, and replaces English auto titles', async () => {
+    const hEn = createHarness({
+      settings: { uiLocale: 'en', translationMode: 'google_free' },
+      storedSession: {
+        id: 'meet-session-1',
+        meetingCode: 'meet-session',
+        title: 'Meeting meet-session',
+        startedAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        segments: []
+      }
+    });
+
+    const renamedRoom = await hEn.engine.ensureSession('abc-defg-hij');
+    expect(renamedRoom.title).toContain('Session #');
+
+    const badRenameEn = await hEn.engine.renameSession('meet-session-1', '   ');
+    expect(badRenameEn).toEqual({ ok: false, error: 'Session title cannot be empty' });
+
+    await hEn.engine.runStandaloneDemo();
+    const demoSpeakersEn = hEn.broadcasts
+      .filter((m): m is Extract<RuntimeMessage, { type: 'SEGMENT_TRANSLATED' }> => m.type === 'SEGMENT_TRANSLATED')
+      .map((m) => m.segment.speaker);
+    expect(demoSpeakersEn).toContain('Director Chen (陳總監)');
+    expect(demoSpeakersEn).toContain('Engineer Lin (林工程師)');
+    expect(demoSpeakersEn).toContain('You');
+
+    const hVi = createHarness({ settings: { uiLocale: 'vi', translationMode: 'google_free' } });
+    const badRenameVi = await hVi.engine.renameSession('x', '');
+    expect(badRenameVi).toEqual({ ok: false, error: 'Tên phiên họp không được để trống' });
+
+    await hVi.engine.runStandaloneDemo();
+    const demoSpeakersVi = hVi.broadcasts
+      .filter((m): m is Extract<RuntimeMessage, { type: 'SEGMENT_TRANSLATED' }> => m.type === 'SEGMENT_TRANSLATED')
+      .map((m) => m.segment.speaker);
+    expect(demoSpeakersVi).toContain('陳總監 (Giám đốc Trần)');
+    expect(demoSpeakersVi).toContain('Bạn');
+  });
 });
+

@@ -543,6 +543,7 @@ export interface MeetingSession {
 export interface ExportFormatOptions {
   includePinyin?: boolean;
   includeTranslation?: boolean;
+  locale?: UiLocale;
 }
 
 export interface PendingNotebookLMPayload {

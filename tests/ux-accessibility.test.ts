@@ -510,4 +510,72 @@ describe('UX, Accessibility, Clamping & Panel Reading Blocks', () => {
       overlay.dispose();
     }
   });
+
+  it('updates overlay buttons, tooltips, drag title, fallback speaker, and error text on live uiLocale switch with existing captions', () => {
+    const overlay = new FloatingSubtitleOverlay({
+      ...DEFAULT_SETTINGS,
+      uiLocale: 'vi',
+      showSpeakerInOverlay: true,
+      overlayLeft: 40,
+      overlayTop: 40
+    });
+    try {
+      overlay.setSegments([
+        {
+          id: 'err-1',
+          meetingCode: 'abc-defg-hij',
+          speaker: 'Người nói',
+          sourceText: '你好世界',
+          translatedText: '',
+          isFinal: true,
+          status: 'error',
+          timestamp: Date.now()
+        }
+      ]);
+
+      const shadow = document.getElementById('mbt-overlay-host')?.shadowRoot!;
+      const dragZone = shadow.querySelector<HTMLDivElement>('.mbt-top-strip')!;
+      const stripButtons = Array.from(shadow.querySelectorAll<HTMLButtonElement>('.mbt-strip-btn'));
+      const resetBtn = stripButtons[0];
+      const pipBtn = stripButtons[1];
+
+      expect(pipBtn.textContent).toBe('⧉ Tách cửa sổ');
+      expect(resetBtn.textContent).toBe('↺ Đặt lại vị trí');
+      expect(dragZone.title).toContain('Kéo');
+      expect(shadow.querySelector('.mbt-speaker')?.textContent).toBe('Người nói');
+      expect(shadow.querySelector('.mbt-vi')?.textContent).toBe('Chưa dịch được');
+
+      overlay.applySettings({
+        ...DEFAULT_SETTINGS,
+        uiLocale: 'en',
+        showSpeakerInOverlay: true,
+        overlayLeft: 40,
+        overlayTop: 40
+      });
+
+      expect(pipBtn.textContent).toBe('⧉ Pop out');
+      expect(pipBtn.title).toContain('Pop out');
+      expect(resetBtn.textContent).toBe('↺ Reset position');
+      expect(resetBtn.title).toContain('Reset');
+      expect(dragZone.title).toContain('Drag');
+      expect(shadow.querySelector('.mbt-speaker')?.textContent).toBe('Speaker');
+      expect(shadow.querySelector('.mbt-vi')?.textContent).toBe('Translation unavailable');
+
+      overlay.applySettings({
+        ...DEFAULT_SETTINGS,
+        uiLocale: 'vi',
+        showSpeakerInOverlay: true,
+        overlayLeft: 40,
+        overlayTop: 40
+      });
+
+      expect(pipBtn.textContent).toBe('⧉ Tách cửa sổ');
+      expect(resetBtn.textContent).toBe('↺ Đặt lại vị trí');
+      expect(shadow.querySelector('.mbt-speaker')?.textContent).toBe('Người nói');
+      expect(shadow.querySelector('.mbt-vi')?.textContent).toBe('Chưa dịch được');
+    } finally {
+      overlay.dispose();
+    }
+  });
 });
+

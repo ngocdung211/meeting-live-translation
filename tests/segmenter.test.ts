@@ -139,4 +139,15 @@ describe('RollingCaptionProcessor', () => {
     expect(lives[0].id).not.toBe(box1Id);
     expect(lives[0].sourceText).toBe(clause3);
   });
+
+  it('localizes fallback speaker labels via segmenter config and switches cleanly between vi and en', () => {
+    const proc = new RollingCaptionProcessor('abc-defg-hij', { locale: 'en' });
+    const outEn = proc.processBlock({ blockKey: 'b1', speaker: '', fullText: 'Hello world.' }, 1000);
+    expect(outEn[0].speaker).toBe('Speaker');
+
+    proc.setConfig({ locale: 'vi' });
+    const outVi = proc.processBlock({ blockKey: 'b2', speaker: '', fullText: '你好世界。' }, 2000);
+    expect(outVi[0].speaker).toBe('Người nói');
+  });
 });
+

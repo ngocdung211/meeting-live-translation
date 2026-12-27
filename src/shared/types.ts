@@ -137,6 +137,16 @@ export function getLanguagePromptName(code: string): string {
   return found ? found.promptName : code;
 }
 
+export function getTargetLanguageLabel(code: string, uiLocale: UiLocale = 'vi'): string {
+  const found =
+    TARGET_LANGUAGES.find((l) => l.code === code) ||
+    TARGET_LANGUAGES.find((l) => code.startsWith(l.code));
+  if (!found) return code;
+  return uiLocale === 'en'
+    ? found.promptName
+    : found.labelVi.replace(/\s*\([^)]*\)$/, '');
+}
+
 /**
  * Validates and normalizes both `notebook.google.com` and `notebooklm.google.com`
  * notebook URLs (including multi-account `/u/0/` paths and query params).
@@ -612,7 +622,12 @@ export type RuntimeMessage =
       type: 'LOOKUP_CHARACTER';
       char: string;
     }
-  | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
+  | {
+      type: 'TRANSLATE_DICTIONARY_SENSES';
+      word: string;
+      pinyin: string;
+      targetLang?: string;
+    }
   | {
       type: 'LOOKUP_WORD_GLOSSES';
       words: Array<{ word: string; pinyin?: string }>;

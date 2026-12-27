@@ -1,3 +1,5 @@
+import { getTargetLanguageLabel, type UiLocale } from './types';
+
 export type DictionaryReadingSource = 'editorial' | 'wiktionary' | 'cvdict' | 'machine' | 'cedict';
 export type DictionaryExampleSource = 'editorial' | 'tatoeba';
 export type DictionarySynonymSource = 'cow';
@@ -120,4 +122,60 @@ export function sortDictionaryReadings(
     (pref && reading.pinyin === pref ? 0 : 1) +
     (preferCurated && reading.source === 'cedict' ? 2 : 0);
   return [...readings].sort((a, b) => rank(a) - rank(b));
+}
+
+export function filterClassifierDefinitions(definitions: string[]): string[] {
+  const nonClassifiers = definitions.filter(
+    (definition) => !definition.startsWith('CL:') && !definition.startsWith('LT:')
+  );
+  return nonClassifiers.length ? nonClassifiers : definitions;
+}
+
+export function formatHanVietLabel(
+  source: HanVietReading['source'],
+  uiLocale: UiLocale = 'vi'
+): string {
+  if (source === 'character-derived') {
+    return uiLocale === 'en' ? 'Hán Việt (character-derived)' : 'Hán Việt (ghép theo chữ)';
+  }
+  return 'Hán Việt';
+}
+
+export function formatMachineReadingBadge(
+  targetLang: string,
+  uiLocale: UiLocale = 'vi'
+): string {
+  const lang = (targetLang || 'vi').trim() || 'vi';
+  const label = getTargetLanguageLabel(lang, uiLocale);
+  if (uiLocale === 'en') {
+    return `${label} · machine`;
+  }
+  return lang.startsWith('vi') ? 'Dịch máy' : `${label} · dịch máy`;
+}
+
+/**
+ * Ensures dictionary readings displayed for non-Vietnamese targets never keep
+ * curated Vietnamese senses on top when offline CC-CEDICT English definitions exist.
+ */
+export function localizeEntryForDisplay(
+  entry: DictionaryEntry,
+  targetLang: string
+): DictionaryEntry {
+  const lang = (targetLang || 'vi').trim() || 'vi';
+  if (lang.startsWith('vi')) return entry;
+
+  let changed = false;
+  const readings = entry.readings.map((reading) => {
+    if (reading.source === 'cedict') return reading;
+    if (!lang.startsWith('en') && reading.source === 'machine') return reading;
+    if (!reading.english?.length) return reading;
+    changed = true;
+    return {
+      pinyin: reading.pinyin,
+      source: 'cedict' as const,
+      senses: filterClassifierDefinitions(reading.english).map((meaning) => ({ meaning }))
+    };
+  });
+
+  return changed ? { ...entry, readings } : entry;
 }

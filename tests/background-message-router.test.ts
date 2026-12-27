@@ -1,0 +1,426 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildContentSettingsUpdate,
+  isCaptionPage,
+  isExtensionSender,
+  isNotebookPage,
+  isSidePanelSender
+} from '../src/background/content-settings-guard';
+import {
+  createBackgroundMessageHandler,
+  type BackgroundMessageRouterDeps
+} from '../src/background/message-router';
+import { DEFAULT_SETTINGS, type ExtensionSettings, type MeetingSession, type RuntimeMessage } from '../src/shared/types';
+
+const EXT_BASE = 'chrome-extension://test-ext-id/';
+const SIDEPANEL_URL = `${EXT_BASE}sidepanel.html`;
+
+function makeSettings(overrides: Partial<ExtensionSettings> = {}): ExtensionSettings {
+  return { ...DEFAULT_SETTINGS, ...overrides };
+}
+
+describe('content-settings-guard', () => {
+  it('classifies caption, notebook, side panel, and extension sender URLs', () => {
+    expect(isCaptionPage('https://meet.google.com/abc-defg-hij')).toBe(true);
+    expect(isCaptionPage('https://teams.microsoft.com/v2/')).toBe(true);
+    expect(isCaptionPage('https://app.zoom.us/wc/12345')).toBe(true);
+    expect(isCaptionPage('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe(true);
+    expect(isCaptionPage('https://example.com/article')).toBe(false);
+
+    expect(isNotebookPage('https://notebooklm.google.com/notebook/123')).toBe(true);
+    expect(isNotebookPage('https://notebook.google.com/notebook/123')).toBe(true);
+    expect(isNotebookPage('https://notebooklm.google.com.evil.example/')).toBe(false);
+    expect(isNotebookPage(undefined)).toBe(false);
+
+    expect(isSidePanelSender(SIDEPANEL_URL, SIDEPANEL_URL)).toBe(true);
+    expect(isSidePanelSender(`${SIDEPANEL_URL}?foo=1`, SIDEPANEL_URL)).toBe(false);
+    expect(isSidePanelSender('https://meet.google.com/abc-defg-hij', SIDEPANEL_URL)).toBe(false);
+
+    expect(isExtensionSender(`${EXT_BASE}options.html`, EXT_BASE)).toBe(true);
+    expect(isExtensionSender(SIDEPANEL_URL, EXT_BASE)).toBe(true);
+    expect(isExtensionSender('chrome-extension://other-id/sidepanel.html', EXT_BASE)).toBe(false);
+    expect(isExtensionSender(undefined, EXT_BASE)).toBe(false);
+  });
+
+  it('allows card display booleans from any sender and strips privileged fields for untrusted pages', async () => {
+    const loadSettings = vi.fn(async () => makeSettings());
+    const update = await buildContentSettingsUpdate(
+      {
+        cardPinyin: false,
+        cardHanViet: true,
+        cardCharacters: false,
+        showFloatingBox: false,
+        overlayWidth: 500,
+        exportIncludePinyin: true,
+        geminiApiKey: 'stolen'
+      },
+      'https://example.com/page',
+      loadSettings
+    );
+
+    expect(update).toEqual({
+      cardPinyin: false,
+      cardHanViet: true,
+      cardCharacters: false
+    });
+    expect(loadSettings).not.toHaveBeenCalled();
+  });
+
+  it('filters caption overlay fields for Meet and routes showFloatingBox to youtube.enabled on YouTube', async () => {
+    const loadSettings = vi.fn(async () =>
+      makeSettings({ youtube: { enabled: true, fontScale: 1.2 } as ExtensionSettings['youtube'] })
+    );
+
+    const meetUpdate = await buildContentSettingsUpdate(
+      {
+        showFloatingBox: false,
+        overlayWidth: 640,
+        overlayLeft: null,
+        overlayTop: Number.NaN,
+        exportIncludeTranslation: false
+      },
+      'https://meet.google.com/abc-defg-hij',
+      loadSettings
+    );
+    expect(meetUpdate).toEqual({
+      showFloatingBox: false,
+      overlayWidth: 640,
+      overlayLeft: undefined
+    });
+    expect('overlayLeft' in (meetUpdate ?? {})).toBe(true);
+    expect('overlayTop' in (meetUpdate ?? {})).toBe(false);
+    expect(loadSettings).not.toHaveBeenCalled();
+
+    const ytUpdate = await buildContentSettingsUpdate(
+      { showFloatingBox: false },
+      'https://www.youtube.com/watch?v=abc12345',
+      loadSettings
+    );
+    expect(loadSettings).toHaveBeenCalledTimes(1);
+    expect(ytUpdate).toEqual({
+      youtube: { enabled: false, fontScale: 1.2 }
+    });
+  });
+
+  it('filters NotebookLM export flags and validates savedNotebooks URLs', async () => {
+    const loadSettings = vi.fn(async () => makeSettings());
+    const update = await buildContentSettingsUpdate(
+      {
+        showFloatingBox: false,
+        exportIncludeTranslation: true,
+        exportIncludePinyin: false,
+        savedNotebooks: [
+          {
+            id: 'ok',
+            title: 'Valid',
+            url: 'https://notebooklm.google.com/notebook/abc-123',
+            extra: 'ignored'
+          },
+          { id: 'bad-url', title: 'Evil', url: 'https://evil.example/notebook/1' },
+          null,
+          { id: 123, title: 'BadId', url: 'https://notebooklm.google.com/notebook/xyz' }
+        ]
+      },
+      'https://notebooklm.google.com/notebook/abc-123',
+      loadSettings
+    );
+
+    expect(update).toEqual({
+      exportIncludeTranslation: true,
+      exportIncludePinyin: false,
+      savedNotebooks: [
+        {
+          id: 'ok',
+          title: 'Valid',
+          url: 'https://notebooklm.google.com/notebook/abc-123'
+        }
+      ]
+    });
+  });
+
+  it('returns null for empty or non-object patches', async () => {
+    const loadSettings = vi.fn(async () => makeSettings());
+    expect(await buildContentSettingsUpdate(null, 'https://example.com', loadSettings)).toBeNull();
+    expect(await buildContentSettingsUpdate({}, 'https://meet.google.com/a', loadSettings)).toBeNull();
+    expect(
+      await buildContentSettingsUpdate({ showFloatingBox: 'yes' }, 'https://meet.google.com/a', loadSettings)
+    ).toBeNull();
+  });
+});
+
+function createRouterHarness(overrides: Partial<ExtensionSettings> = {}) {
+  let settings: ExtensionSettings = makeSettings({
+    defaultNotebookUrl: 'https://notebooklm.google.com/notebook/default-1',
+    ...overrides
+  });
+  const session: MeetingSession = {
+    id: 'sess-1',
+    meetingCode: 'abc-defg-hij',
+    title: 'Daily Sync',
+    startedAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+    segments: [
+      {
+        id: 'seg-1',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Alice',
+        sourceText: '你好世界',
+        translatedText: 'Xin chào thế giới',
+        isFinal: true,
+        status: 'done',
+        timestamp: 1_700_000_000_000
+      }
+    ]
+  };
+
+  const deps: BackgroundMessageRouterDeps = {
+    getExtensionUrl: (path) => `${EXT_BASE}${path}`,
+    liveSession: {
+      upsertSegment: vi.fn(async () => {}),
+      retryUntranslatedSegments: vi.fn(async () => {}),
+      getSessionState: vi.fn(async () => ({ session, archive: [session] })),
+      getArchive: vi.fn(async () => [session]),
+      deleteArchivedSession: vi.fn(async () => []),
+      renameSession: vi.fn(async (_id, title) => ({
+        ok: true as const,
+        session: { ...session, title },
+        archive: [{ ...session, title }]
+      })),
+      clearSession: vi.fn(async () => ({ ...session, segments: [] })),
+      generateSummary: vi.fn(async () => ({ summary: 'Summary', session })),
+      ensureSession: vi.fn(async () => session),
+      runStandaloneDemo: vi.fn(async () => {})
+    },
+    tabs: {
+      queryMeetingTabs: vi.fn(async () => []),
+      queryCaptionTabs: vi.fn(async () => [{ id: 7, url: 'https://meet.google.com/abc-defg-hij' } as chrome.tabs.Tab]),
+      findPreferredCaptionTab: vi.fn(async () => ({ id: 7, url: 'https://meet.google.com/abc-defg-hij' } as chrome.tabs.Tab)),
+      findActiveTab: vi.fn(async () => ({ id: 9, url: 'https://example.com/news' } as chrome.tabs.Tab)),
+      sendMessage: vi.fn(async () => ({ ok: true, inRoom: true, captionDetected: true, meetingCode: 'abc-defg-hij' })) as BackgroundMessageRouterDeps['tabs']['sendMessage'],
+      createTab: vi.fn(async () => ({}))
+    },
+    sidePanel: {
+      openForTab: vi.fn(async () => {}),
+      openWithPending: vi.fn(async () => {})
+    },
+    dictionary: {
+      lookupCaptionDictionary: vi.fn(async () => undefined),
+      localizeDictionaryEntry: vi.fn(async (entry) => entry),
+      lookupCharacterEntry: vi.fn(async () => undefined),
+      lookupDictionarySpan: vi.fn(async () => undefined),
+      translateDictionarySenses: vi.fn(async () => []),
+      lookupShortGlosses: vi.fn(async () => ({})),
+      lookupDictionaryDetails: vi.fn(async () => ({
+        query: '你',
+        found: false,
+        entries: [],
+        related: []
+      }) as never),
+      annotateReadingTexts: vi.fn(async (texts) => texts.map(() => [])),
+      lookupChineseWordMeaning: vi.fn(async () => ({ meaning: 'hello' }) as never),
+      translateGoogleFast: vi.fn(async (text) => ({ translatedText: `vi:${text}`, engine: 'google_fast' as const }))
+    },
+    ai: {
+      explainSegment: vi.fn(async () => 'Explanation'),
+      testGeminiApiKey: vi.fn(async () => ({ ok: true, latencyMs: 12, usedModel: 'gemini-3.1-flash-lite' }))
+    },
+    storage: {
+      getSettings: vi.fn(async () => structuredClone(settings)),
+      saveSettings: vi.fn(async (patch) => {
+        settings = { ...settings, ...patch };
+      }),
+      setSiteReadingMode: vi.fn(async (host, mode) => {
+        settings = { ...settings, siteReadingModes: { ...settings.siteReadingModes, [host]: mode } };
+        return structuredClone(settings);
+      }),
+      setSiteBlacklist: vi.fn(async (host, blacklisted) => {
+        settings = { ...settings, siteBlacklist: blacklisted ? [host] : [] };
+        return structuredClone(settings);
+      }),
+      getKnownWords: vi.fn(async () => ['你好']),
+      setKnownWord: vi.fn(async (word, known) => (known ? ['你好', word] : [])),
+      setPendingDictionaryDetails: vi.fn(async () => {}),
+      getPendingNotebookLMPayload: vi.fn(async () => null),
+      setPendingNotebookLMPayload: vi.fn(async () => {}),
+      setPendingSettingsFocus: vi.fn(async () => {})
+    },
+    siteEvents: {
+      notifySiteStateUpdated: vi.fn(async () => {}),
+      notifyVocabularyUpdated: vi.fn(async () => {})
+    },
+    pageTranslation: {
+      coordinate: vi.fn(async () => ({ ok: true, translatedText: 'Xin chào' } as never)),
+      commitLocal: vi.fn(async () => ({ ok: true, cached: false } as never)),
+      cancel: vi.fn(),
+      checkLocalAvailability: vi.fn(async () => ({ available: 'readily', supported: true } as never)),
+      openInSidePanel: vi.fn(async () => {}),
+      getCacheStats: vi.fn(async () => ({ ok: true as const, count: 3 })),
+      clearCache: vi.fn(async () => ({ ok: true as const })),
+      forwardToSender: vi.fn()
+    },
+    vocabulary: {
+      list: vi.fn(async () => []),
+      search: vi.fn(async () => []),
+      save: vi.fn(async (item) => ({ duplicate: false, item: { id: 'v1', dedupKey: 'k1', createdAt: 1, ...item } as never })),
+      check: vi.fn(async () => ({ saved: false })),
+      remove: vi.fn(async () => true),
+      importItems: vi.fn(async (items) => ({ added: items as never, duplicateCount: 0 }))
+    }
+  };
+
+  const handler = createBackgroundMessageHandler(deps);
+
+  const send = (message: RuntimeMessage, sender: chrome.runtime.MessageSender = {}) =>
+    new Promise<{ keepOpen: boolean; response: unknown }>((resolve) => {
+      let resolved = false;
+      const keepOpen = handler(message, sender, (response) => {
+        resolved = true;
+        resolve({ keepOpen: true, response });
+      });
+      if (!keepOpen && !resolved) {
+        resolve({ keepOpen: false, response: undefined });
+      }
+    });
+
+  return { deps, handler, send };
+}
+
+describe('createBackgroundMessageHandler', () => {
+  it('ignores pass-through messages synchronously without responding', async () => {
+    const h = createRouterHarness();
+    const passThrough: RuntimeMessage[] = [
+      { type: 'OFFSCREEN_TRANSLATE_PAGE', requestId: '1', text: 'a', sourceLanguage: 'zh', targetLanguage: 'vi' },
+      { type: 'SIDEPANEL_TRANSLATE_PAGE', requestId: '2', text: 'a', sourceLanguage: 'zh', targetLanguage: 'vi' } as unknown as RuntimeMessage,
+      { type: 'PAGE_TRANSLATION_PROGRESS', requestId: '3', provider: 'google' },
+      { type: 'PAGE_TRANSLATION_STREAM', requestId: '4', translatedText: 'x', providerLabel: 'Gemini' },
+      { type: 'SETTINGS_FOCUS_REQUESTED', section: 'ai' },
+      { type: 'DICTIONARY_DETAILS_REQUESTED', details: { word: '你', createdAt: 1 } }
+    ];
+
+    for (const msg of passThrough) {
+      const result = await h.send(msg);
+      expect(result.keepOpen).toBe(false);
+    }
+  });
+
+  it('dispatches live session and Meet tab messages cleanly', async () => {
+    const h = createRouterHarness();
+
+    const state = await h.send({ type: 'GET_SESSION_STATE', meetingCode: 'abc-defg-hij' });
+    expect(state.response).toMatchObject({ ok: true, session: { id: 'sess-1' } });
+
+    const meetStatus = await h.send({ type: 'GET_MEET_STATUS' });
+    expect(meetStatus.response).toEqual({
+      ok: true,
+      hasMeetTab: true,
+      inRoom: true,
+      captionDetected: true,
+      meetingCode: 'abc-defg-hij',
+      platform: 'meet'
+    });
+
+    const reset = await h.send({ type: 'RESET_OVERLAY_POSITION' });
+    expect(reset.response).toEqual({ ok: true });
+    expect(h.deps.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'RESET_OVERLAY_POSITION' });
+  });
+
+  it('enforces sender origin guards for side panel, extension, caption, and notebook routes', async () => {
+    const h = createRouterHarness({
+      geminiKeys: [{ id: 'k1', label: 'Primary', apiKey: 'secret', enabled: true } as never]
+    });
+
+    // COMMIT_LOCAL_PAGE_TRANSLATION requires exact sidepanel.html URL.
+    expect((await h.send(
+      { type: 'COMMIT_LOCAL_PAGE_TRANSLATION', sourceText: '你好', translatedText: 'Xin chào', sourceLanguage: 'zh', targetLanguage: 'vi' },
+      { url: 'https://example.com/' }
+    )).response).toEqual({ ok: false });
+    expect((await h.send(
+      { type: 'COMMIT_LOCAL_PAGE_TRANSLATION', sourceText: '你好', translatedText: 'Xin chào', sourceLanguage: 'zh', targetLanguage: 'vi' },
+      { url: SIDEPANEL_URL }
+    )).response).toMatchObject({ ok: true });
+
+    // TEST_GEMINI_KEY requires extension origin.
+    expect((await h.send(
+      { type: 'TEST_GEMINI_KEY', keyId: 'k1', model: 'gemini-3.1-flash-lite' },
+      { url: 'https://evil.example/' }
+    )).response).toEqual({ ok: false });
+    expect((await h.send(
+      { type: 'TEST_GEMINI_KEY', keyId: 'k1', model: 'gemini-3.1-flash-lite' },
+      { url: SIDEPANEL_URL }
+    )).response).toEqual({ ok: true, latencyMs: 12, usedModel: 'gemini-3.1-flash-lite' });
+
+    // GET_CAPTION_SETTINGS requires caption page.
+    expect((await h.send({ type: 'GET_CAPTION_SETTINGS' }, { url: 'https://example.com/' })).response).toEqual({
+      ok: false
+    });
+    expect((await h.send({ type: 'GET_CAPTION_SETTINGS' }, { url: 'https://meet.google.com/abc-defg-hij' })).response).toMatchObject({
+      ok: true
+    });
+
+    // GET_NOTEBOOK_STATE and CLEAR_NOTEBOOK_PAYLOAD require NotebookLM origin.
+    expect((await h.send({ type: 'GET_NOTEBOOK_STATE' }, { url: 'https://example.com/' })).response).toEqual({
+      ok: false
+    });
+    expect((await h.send({ type: 'CLEAR_NOTEBOOK_PAYLOAD' }, { url: 'https://notebooklm.google.com/notebook/1' })).response).toEqual({
+      ok: true
+    });
+  });
+
+  it('dispatches dictionary, site reading mode, page translation, vocabulary, and known words routes', async () => {
+    const h = createRouterHarness();
+
+    const modeRes = await h.send({ type: 'SET_SITE_READING_MODE', hostname: 'https://Example.com/path', mode: 'pinyin' });
+    expect(modeRes.response).toEqual({
+      ok: true,
+      hostname: 'example.com',
+      readingMode: 'pinyin',
+      blacklisted: false
+    });
+    expect(h.deps.siteEvents.notifySiteStateUpdated).toHaveBeenCalledWith('example.com', 'pinyin', false);
+
+    const knownBad = await h.send({ type: 'KNOWN_WORD_SET', word: '   ', known: true });
+    expect(knownBad.response).toEqual({ ok: false });
+    const knownOk = await h.send({ type: 'KNOWN_WORD_SET', word: '我們', known: true });
+    expect(knownOk.response).toEqual({ ok: true, words: ['你好', '我们'] });
+
+    const vocabSave = await h.send({
+      type: 'VOCABULARY_SAVE',
+      item: { word: '你好', traditional: '你好', simplified: '你好', pinyin: 'nǐ hǎo', meaning: 'xin chào', context: '' }
+    } as RuntimeMessage);
+    expect(vocabSave.response).toMatchObject({ ok: true, saved: true, duplicate: false });
+    expect(h.deps.siteEvents.notifyVocabularyUpdated).toHaveBeenCalledTimes(1);
+
+    const pageRes = await h.send(
+      { type: 'TRANSLATE_PAGE_TEXT', requestId: 'r1', text: '你好', sourceLanguage: 'zh', targetLanguage: 'vi' } as RuntimeMessage,
+      { tab: { id: 9, url: 'https://example.com/news' } as chrome.tabs.Tab }
+    );
+    expect(pageRes.response).toEqual({ ok: true, translatedText: 'Xin chào' });
+    expect(h.deps.pageTranslation.coordinate).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: 'r1' }),
+      expect.any(Object),
+      'example.com',
+      expect.any(Function),
+      false,
+      expect.any(Function)
+    );
+  });
+
+  it('catches handler errors, rejects unknown messages, and prepares NotebookLM payloads', async () => {
+    const h = createRouterHarness();
+
+    const unknown = await h.send({ type: 'NO_SUCH_ROUTE' } as unknown as RuntimeMessage);
+    expect(unknown.response).toEqual({ ok: false, error: 'Unknown message type' });
+
+    const nblm = await h.send({ type: 'PREPARE_NOTEBOOKLM', meetingCode: 'abc-defg-hij' });
+    expect(nblm.response).toMatchObject({ ok: true, fileName: expect.stringMatching(/^meet-abc-defg-hij-/) });
+    expect(h.deps.storage.setPendingNotebookLMPayload).toHaveBeenCalledTimes(1);
+    expect(h.deps.tabs.createTab).toHaveBeenCalledWith({
+      url: 'https://notebooklm.google.com/notebook/default-1',
+      active: true
+    });
+
+    vi.mocked(h.deps.liveSession.getArchive).mockRejectedValueOnce(new Error('boom'));
+    const failed = await h.send({ type: 'GET_SESSION_ARCHIVE' });
+    expect(failed.response).toEqual({ ok: false, error: 'boom' });
+  });
+});

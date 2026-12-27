@@ -84,6 +84,7 @@ import {
   cancelPageTranslationRequest,
   checkLocalTranslatorAvailability,
   clearPageTranslationCache,
+  commitLocalPageTranslation,
   coordinatePageTranslation,
   getPageTranslationCacheStats,
   openTranslateInSidePanel
@@ -1039,6 +1040,17 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           message: { type: 'SETTINGS_FOCUS_REQUESTED', section: message.section }
         });
         sendResponse({ ok: true });
+        break;
+      }
+
+      case 'COMMIT_LOCAL_PAGE_TRANSLATION': {
+        if (sender.url !== chrome.runtime.getURL('sidepanel.html')) {
+          sendResponse({ ok: false });
+          break;
+        }
+        const settings = await getSettings();
+        const res = await commitLocalPageTranslation(message, settings);
+        sendResponse(res);
         break;
       }
 

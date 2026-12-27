@@ -1,18 +1,12 @@
 import { setupHistory } from './history-view';
-import { recordTranslation } from '../shared/translation-history';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
+import { createLocalTranslatorHost } from '../shared/local-translator-host';
 import {
   watchTranslationProgress,
   watchTranslationStream,
   countUnicodeCharacters,
-  detectChineseSourceCandidates,
   formatPageTranslationError,
-  formatPageTranslationProviderLabel,
-  getChromeTranslatorApi,
   PAGE_TRANSLATION_MAX_CHARS,
-  probeLocalTranslatorAvailability,
-  translateWithLocalTranslator,
-  validatePageTranslationText,
   type LocalTranslatorAvailability,
   type PageTranslationResult
 } from '../shared/page-translation';
@@ -20,10 +14,6 @@ import {
   createTranslationStudyView,
   type TranslationStudyView
 } from '../shared/translation-study-view';
-import {
-  getCachedPageTranslation,
-  setCachedPageTranslation
-} from '../shared/translation-cache';
 import type {
   ExtensionSettings,
   PendingPageTranslation,
@@ -40,10 +30,9 @@ export interface TranslateTabDeps {
 export class TranslateTabController {
   private readingRevision = 0;
   private requestSeq = 0;
-  private activeAbort: AbortController | null = null;
   private activeRemoteRequestId: string | null = null;
-  private readonly backgroundLocalControllers = new Map<string, AbortController>();
-  private readonly cancelledBackgroundRequestIds = new Set<string>();
+  private activeLocalDownloadRequestId: string | null = null;
+  private readonly localHost = createLocalTranslatorHost();
   private restrictedSource = false;
 
   private get localOnly(): boolean {
@@ -198,9 +187,7 @@ export class TranslateTabController {
   async refreshAvailability(): Promise<LocalTranslatorAvailability> {
     const statusEl = this.getEl<HTMLElement>('lbl-local-translator-status');
     const en = this.isEn();
-    const text = this.getEl<HTMLTextAreaElement>('inp-translate-source')?.value || '';
-    const candidates = detectChineseSourceCandidates(text, this.deps.getSettings().sourceLang);
-    const probe = await probeLocalTranslatorAvailability(getChromeTranslatorApi(), candidates, 'vi');
+    const probe = await this.localHost.probe(this.deps.getSettings().sourceLang, 'vi');
 
     if (statusEl) {
       statusEl.dataset.availability = probe.availability;
@@ -373,9 +360,10 @@ export class TranslateTabController {
 
   private cancelActiveRequest(): void {
     this.requestSeq += 1;
-    if (this.activeAbort) {
-      this.activeAbort.abort();
-      this.activeAbort = null;
+    if (this.activeLocalDownloadRequestId) {
+      const reqId = this.activeLocalDownloadRequestId;
+      this.activeLocalDownloadRequestId = null;
+      this.localHost.cancel(reqId);
     }
     if (this.activeRemoteRequestId) {
       const reqId = this.activeRemoteRequestId;
@@ -402,96 +390,46 @@ export class TranslateTabController {
     }
   }
 
+  /**
+   * Preserves ADR-0002: Chrome Translator.create() language-pack downloads must
+   * start synchronously inside the Side Panel click gesture. All ordinary
+   * translation policy, cache keying, and history recording route through the
+   * background PageTranslationCoordinator.
+   */
   async runLocalTranslation(allowDownload: boolean, bypassCache = false): Promise<void> {
-    if (!allowDownload && this.deps.getSettings().pageOnlineConsent === true) {
+    if (!allowDownload) {
       return this.runRemoteTranslation(bypassCache, false);
     }
+
     const started = Date.now();
-    const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
-    const rawText = textarea?.value || '';
+    const rawText = this.getEl<HTMLTextAreaElement>('inp-translate-source')?.value || '';
     const locale = this.getLocale();
     const en = locale === 'en';
-    const validation = validatePageTranslationText(rawText);
+    const settings = this.deps.getSettings();
 
     this.cancelActiveRequest();
     this.hideError();
 
-    if (!validation.ok) {
-      this.hideResult();
-      this.hidePrompts();
-      this.showError(
-        formatPageTranslationError(validation.code, locale, {
-          charCount: validation.charCount,
-          maxChars: validation.maxChars
-        })
-      );
-      return;
-    }
-
     this.lastMode = 'local';
     const seq = ++this.requestSeq;
-    const requestId = `sp-local-${seq}`;
-    const controller = new AbortController();
-    this.activeAbort = controller;
+    const requestId = `sp-dl-${crypto.randomUUID()}`;
+    this.activeLocalDownloadRequestId = requestId;
 
-    const settings = this.deps.getSettings();
-    const candidates = detectChineseSourceCandidates(validation.text, settings.sourceLang);
-
-    if (settings.pageTranslationCacheEnabled && !bypassCache) {
-      for (const candidate of candidates) {
-        const cached = await getCachedPageTranslation(
-          {
-            sourceText: validation.text,
-            sourceLanguage: candidate,
-            targetLanguage: 'vi',
-            provider: 'local_translator'
-          },
-          { enabled: true }
-        );
-        if (seq !== this.requestSeq || controller.signal.aborted) return;
-        if (cached) {
-          this.activeAbort = null;
-          this.setBusy(false);
-          void recordTranslation(validation.text, cached.translatedText, this.localOnly, !this.restrictedSource).catch(() => {});
-          this.renderSuccess({
-            ok: true,
-            requestId,
-            sourceText: cached.sourceText,
-            translatedText: cached.translatedText,
-            provider: 'local_translator',
-            providerLabel: formatPageTranslationProviderLabel('local_translator', locale) + ' · ' + (Date.now() - started) + ' ms',
-            sourceLanguage: cached.sourceLanguage,
-            targetLanguage: cached.targetLanguage,
-            fromCache: true
-          });
-          return;
-        }
-      }
-    }
-
-    if (allowDownload) {
-      this.updateDownloadProgress(0);
-    }
-
+    this.updateDownloadProgress(0);
     this.setBusy(
       true,
-      allowDownload
-        ? en
-          ? 'Downloading language pack & translating on-device…'
-          : 'Đang tải gói ngôn ngữ & dịch trên thiết bị…'
-        : en
-          ? 'Translating locally on-device…'
-          : 'Đang dịch trên thiết bị…'
+      en
+        ? 'Downloading language pack & translating on-device…'
+        : 'Đang tải gói ngôn ngữ & dịch trên thiết bị…'
     );
 
-    const result = await translateWithLocalTranslator(getChromeTranslatorApi(), {
+    const result = await this.localHost.translate({
       requestId,
-      text: validation.text,
-      sourceCandidates: candidates,
+      text: rawText,
+      sourceLanguage: settings.sourceLang,
       targetLanguage: 'vi',
-      allowDownload,
+      allowDownload: true,
       locale,
-      signal: controller.signal,
       onDownloadProgress: (loaded) => {
         if (seq === this.requestSeq) {
           this.updateDownloadProgress(loaded);
@@ -499,41 +437,48 @@ export class TranslateTabController {
       }
     });
 
-    if (seq !== this.requestSeq || controller.signal.aborted) return;
-    this.activeAbort = null;
+    if (seq !== this.requestSeq) return;
+    this.activeLocalDownloadRequestId = null;
     this.setBusy(false);
 
     if (result.ok) {
-      if (settings.pageTranslationCacheEnabled) {
-        await setCachedPageTranslation(
-          {
-            sourceText: result.sourceText,
-            translatedText: result.translatedText,
-            sourceLanguage: result.sourceLanguage,
-            targetLanguage: result.targetLanguage,
-            provider: 'local_translator'
-          },
-          { enabled: true }
-        );
-      }
-      void recordTranslation(result.sourceText, result.translatedText, this.localOnly, !this.restrictedSource).catch(() => {});
-      this.renderSuccess({...result, providerLabel: result.providerLabel + ' · ' + (Date.now() - started) + ' ms'});
+      void chrome.runtime
+        .sendMessage({
+          type: 'COMMIT_LOCAL_PAGE_TRANSLATION',
+          sourceText: result.sourceText,
+          translatedText: result.translatedText,
+          sourceLanguage: result.sourceLanguage,
+          targetLanguage: result.targetLanguage,
+          restricted: this.restrictedSource,
+          manual: !this.restrictedSource
+        })
+        .catch(() => {});
+      this.renderSuccess({
+        ...result,
+        providerLabel: `${result.providerLabel} · ${Date.now() - started} ms`
+      });
       void this.refreshAvailability();
       return;
     }
 
     this.hideResult();
-    const localOnly = this.localOnly || settings.pageOnlineConsent !== undefined;
+    if (result.code === 'EMPTY_TEXT' || result.code === 'TEXT_TOO_LONG') {
+      this.hidePrompts();
+      this.showError(result.error);
+      return;
+    }
+
+    const hideRemotePrompt = this.localOnly || settings.pageOnlineConsent !== undefined;
     if (result.code === 'LOCAL_DOWNLOADABLE' || result.code === 'LOCAL_DOWNLOADING') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
-      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', localOnly);
+      this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', hideRemotePrompt);
       void this.refreshAvailability();
       return;
     }
 
     if (result.code === 'LOCAL_UNAVAILABLE') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
-      if (localOnly) {
+      if (hideRemotePrompt) {
         this.showError(result.error, { showRetry: true });
       } else {
         this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
@@ -552,43 +497,27 @@ export class TranslateTabController {
     if (explicit && localOnly) {
       return;
     }
-    const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
-    const rawText = textarea?.value || '';
+    const rawText = this.getEl<HTMLTextAreaElement>('inp-translate-source')?.value || '';
+    const trimmedText = rawText.trim();
     const locale = this.getLocale();
     const en = locale === 'en';
-    const validation = validatePageTranslationText(rawText);
 
     this.cancelActiveRequest();
     this.hideError();
 
-    if (!validation.ok) {
-      this.hideResult();
-      this.hidePrompts();
-      this.showError(
-        formatPageTranslationError(validation.code, locale, {
-          charCount: validation.charCount,
-          maxChars: validation.maxChars
-        })
-      );
-      return;
-    }
-
     this.lastMode = explicit ? 'remote' : 'local';
     this.hidePrompts();
     this.hideResult();
-    this.activeStreamSourceText = validation.text;
+    this.activeStreamSourceText = trimmedText;
     const seq = ++this.requestSeq;
     const requestId = `sp-remote-${crypto.randomUUID()}`;
     this.activeRemoteRequestId = requestId;
-    this.setBusy(
-      true,
-      en ? 'Translating…' : 'Đang dịch…'
-    );
+    this.setBusy(true, en ? 'Translating…' : 'Đang dịch…');
 
-    const stop = watchTranslationProgress(requestId, provider => {
-      if (seq === this.requestSeq) this.setBusy(true, provider + '…');
+    const stop = watchTranslationProgress(requestId, (provider) => {
+      if (seq === this.requestSeq) this.setBusy(true, `${provider}…`);
     });
-    const stopStream = watchTranslationStream(requestId, chunk => {
+    const stopStream = watchTranslationStream(requestId, (chunk) => {
       if (seq !== this.requestSeq) return;
       if (chunk.translatedText) {
         const card = this.getEl<HTMLElement>('translate-result-card');
@@ -597,22 +526,22 @@ export class TranslateTabController {
         const outputEl = this.getEl<HTMLElement>('translate-output-text');
         this.lastTranslatedText = chunk.translatedText;
         if (providerEl) providerEl.textContent = chunk.providerLabel;
-        if (sourceEl && sourceEl.textContent !== validation.text) {
-          sourceEl.textContent = validation.text;
+        if (sourceEl && sourceEl.textContent !== trimmedText) {
+          sourceEl.textContent = trimmedText;
           void this.refreshReadings();
         }
         if (outputEl) outputEl.textContent = chunk.translatedText;
         card?.classList.remove('hidden');
       }
       const studyView = this.getStudyView();
-      studyView?.renderVocab(chunk.vocab, en, validation.text);
+      studyView?.renderVocab(chunk.vocab, en, trimmedText);
       studyView?.renderNuance(chunk.nuance);
     });
     try {
       const response = (await chrome.runtime.sendMessage({
         type: 'TRANSLATE_PAGE_TEXT',
         requestId,
-        text: validation.text,
+        text: rawText,
         sourceLanguage: this.deps.getSettings().sourceLang,
         targetLanguage: 'vi',
         mode: localOnly ? 'local_only' : explicit ? 'remote_fallback' : 'auto_local',
@@ -631,14 +560,45 @@ export class TranslateTabController {
 
       if (response.ok) {
         this.renderSuccess(response);
+        if (response.provider === 'local_translator') {
+          void this.refreshAvailability();
+        }
         return;
       }
 
       this.hideResult();
       if (response.code === 'CANCELLED') return;
-      if (response.canDownloadLocal) this.getEl('translate-download-prompt')?.classList.remove('hidden');
+
+      if (response.code === 'LOCAL_DOWNLOADABLE' || response.code === 'LOCAL_DOWNLOADING') {
+        this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
+        this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle(
+          'hidden',
+          !response.canOfferRemoteFallback
+        );
+        void this.refreshAvailability();
+        return;
+      }
+
+      if (response.code === 'LOCAL_UNAVAILABLE') {
+        this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
+        if (response.canOfferRemoteFallback) {
+          this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
+        } else {
+          this.showError(response.error, { showRetry: true });
+        }
+        void this.refreshAvailability();
+        return;
+      }
+
+      if (response.canDownloadLocal) {
+        this.getEl('translate-download-prompt')?.classList.remove('hidden');
+      }
       this.showError(response.error, {
-        showRetry: response.code !== 'MISSING_API_KEY' && response.code !== 'AUTH_ERROR',
+        showRetry:
+          response.code !== 'EMPTY_TEXT' &&
+          response.code !== 'TEXT_TOO_LONG' &&
+          response.code !== 'MISSING_API_KEY' &&
+          response.code !== 'AUTH_ERROR',
         showSettings: response.code === 'MISSING_API_KEY' || response.code === 'AUTH_ERROR'
       });
     } catch {
@@ -701,60 +661,27 @@ export class TranslateTabController {
     sourceLanguage?: string,
     targetLanguage = 'vi'
   ): Promise<{ ok: true; availability: LocalTranslatorAvailability; sourceLanguage: string; targetLanguage: string }> {
-    const candidates = detectChineseSourceCandidates('', sourceLanguage);
-    const probe = await probeLocalTranslatorAvailability(
-      getChromeTranslatorApi(),
-      candidates,
-      targetLanguage
-    );
+    const probe = await this.localHost.probe(sourceLanguage, targetLanguage);
     return { ok: true, ...probe };
   }
 
   cancelBackgroundLocalTranslate(requestId: string): void {
-    if (!requestId) return;
-    this.cancelledBackgroundRequestIds.add(requestId);
-    if (this.cancelledBackgroundRequestIds.size > 100) {
-      const oldest = this.cancelledBackgroundRequestIds.values().next().value;
-      if (oldest !== undefined) this.cancelledBackgroundRequestIds.delete(oldest);
-    }
-    const controller = this.backgroundLocalControllers.get(requestId);
-    if (controller) {
-      controller.abort();
-      this.backgroundLocalControllers.delete(requestId);
-    }
+    this.localHost.cancel(requestId);
   }
 
-  async handleBackgroundLocalTranslate(
+  handleBackgroundLocalTranslate(
     requestId: string,
     text: string,
     sourceLanguage?: string,
     targetLanguage = 'vi'
   ): Promise<PageTranslationResult> {
-    if (this.cancelledBackgroundRequestIds.has(requestId)) {
-      return {
-        ok: false,
-        requestId,
-        code: 'CANCELLED',
-        error: formatPageTranslationError('CANCELLED', this.getLocale())
-      };
-    }
-    const controller = new AbortController();
-    this.backgroundLocalControllers.set(requestId, controller);
-    const candidates = detectChineseSourceCandidates(text, sourceLanguage);
-    try {
-      return await translateWithLocalTranslator(getChromeTranslatorApi(), {
-        requestId,
-        text,
-        sourceCandidates: candidates,
-        targetLanguage,
-        allowDownload: false,
-        locale: this.getLocale(),
-        signal: controller.signal
-      });
-    } finally {
-      if (this.backgroundLocalControllers.get(requestId) === controller) {
-        this.backgroundLocalControllers.delete(requestId);
-      }
-    }
+    return this.localHost.translate({
+      requestId,
+      text,
+      sourceLanguage,
+      targetLanguage,
+      allowDownload: false,
+      locale: this.getLocale()
+    });
   }
 }

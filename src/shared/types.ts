@@ -746,6 +746,15 @@ export type RuntimeMessage =
       requestId: string;
     }
   | {
+      type: 'COMMIT_LOCAL_PAGE_TRANSLATION';
+      sourceText: string;
+      translatedText: string;
+      sourceLanguage: string;
+      targetLanguage: string;
+      restricted?: boolean;
+      manual?: boolean;
+    }
+  | {
       type: 'GET_PAGE_TRANSLATION_CACHE_STATS';
     }
   | {

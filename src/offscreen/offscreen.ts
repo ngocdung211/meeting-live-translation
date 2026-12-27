@@ -1,12 +1,7 @@
-import {
-  detectChineseSourceCandidates,
-  getChromeTranslatorApi,
-  probeLocalTranslatorAvailability,
-  translateWithLocalTranslator
-} from '../shared/page-translation';
+import { createLocalTranslatorHost } from '../shared/local-translator-host';
 import type { RuntimeMessage } from '../shared/types';
 
-const activeRequests = new Map<string, AbortController>();
+const localHost = createLocalTranslatorHost();
 
 export function handleOffscreenMessage(
   message: RuntimeMessage,
@@ -14,61 +9,28 @@ export function handleOffscreenMessage(
   sendResponse: (response: unknown) => void
 ): boolean {
   if (message.type === 'OFFSCREEN_CANCEL_PAGE_TRANSLATION') {
-    const controller = activeRequests.get(message.requestId);
-    if (controller) {
-      controller.abort();
-      activeRequests.delete(message.requestId);
-    }
+    localHost.cancel(message.requestId);
     sendResponse({ ok: true });
     return false;
   }
 
   if (message.type === 'OFFSCREEN_CHECK_TRANSLATOR') {
-    const candidates = detectChineseSourceCandidates('', message.sourceLanguage);
-    probeLocalTranslatorAvailability(
-      getChromeTranslatorApi(),
-      candidates,
-      message.targetLanguage || 'vi'
-    )
-      .then((probe) => sendResponse({ ok: true, ...probe }))
-      .catch(() =>
-        sendResponse({
-          ok: true,
-          availability: 'unsupported',
-          sourceLanguage: candidates[0] || 'zh-Hant',
-          targetLanguage: message.targetLanguage || 'vi'
-        })
-      );
+    localHost
+      .probe(message.sourceLanguage, message.targetLanguage || 'vi')
+      .then((probe) => sendResponse({ ok: true, ...probe }));
     return true;
   }
 
   if (message.type === 'OFFSCREEN_TRANSLATE_PAGE') {
-    const controller = new AbortController();
-    activeRequests.set(message.requestId, controller);
-    const candidates = detectChineseSourceCandidates(message.text, message.sourceLanguage);
-    translateWithLocalTranslator(getChromeTranslatorApi(), {
-      requestId: message.requestId,
-      text: message.text,
-      sourceCandidates: candidates,
-      targetLanguage: message.targetLanguage || 'vi',
-      allowDownload: false,
-      signal: controller.signal
-    })
-      .then((result) => sendResponse(result))
-      .catch(() =>
-        sendResponse({
-          ok: false,
-          requestId: message.requestId,
-          code: 'LOCAL_UNAVAILABLE',
-          error: 'On-device Local Translator failed in offscreen context.',
-          canOfferRemoteFallback: true
-        })
-      )
-      .finally(() => {
-        if (activeRequests.get(message.requestId) === controller) {
-          activeRequests.delete(message.requestId);
-        }
-      });
+    localHost
+      .translate({
+        requestId: message.requestId,
+        text: message.text,
+        sourceLanguage: message.sourceLanguage,
+        targetLanguage: message.targetLanguage || 'vi',
+        allowDownload: false
+      })
+      .then((result) => sendResponse(result));
     return true;
   }
 

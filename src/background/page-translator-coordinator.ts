@@ -1,3 +1,4 @@
+import { translateWithGoogle } from '../shared/google-translate';
 import { recordTranslation } from '../shared/translation-history';
 import {
   detectChineseSourceCandidates,
@@ -170,6 +171,69 @@ const orders = {
 
 type PageRequest = Extract<RuntimeMessage, { type: 'TRANSLATE_PAGE_TEXT' }>;
 
+function resolveStudyAndContext(
+  settings: ExtensionSettings,
+  charCount: number,
+  explain: boolean,
+  fromCaptionSurface: boolean
+): { includeStudy: boolean; customContext: string; contextHash: string } {
+  const includeStudy =
+    !explain &&
+    settings.pageTranslationIncludeStudy !== false &&
+    charCount <= PAGE_TRANSLATION_STUDY_MAX_CHARS;
+  const pageContext = (settings.pageTranslationContext || '').trim();
+  const meetingContext = fromCaptionSurface ? (settings.meetingContext || '').trim() : '';
+  const customContext =
+    meetingContext && pageContext
+      ? `Meeting context:\n${meetingContext}\n\nPage translation context:\n${pageContext}`
+      : meetingContext || pageContext;
+  const contextHash = hashPageTranslationContext(customContext);
+  return { includeStudy, customContext, contextHash };
+}
+
+export async function commitLocalPageTranslation(
+  message: Extract<RuntimeMessage, { type: 'COMMIT_LOCAL_PAGE_TRANSLATION' }>,
+  settings: ExtensionSettings,
+  hostname = ''
+): Promise<{ ok: boolean }> {
+  const validation = validatePageTranslationText(message.sourceText);
+  const translatedText = (message.translatedText || '').trim();
+  if (!validation.ok || !translatedText) {
+    return { ok: false };
+  }
+
+  const localOnly =
+    settings.pageTranslationMode === 'local_only' ||
+    message.restricted === true ||
+    isHostnameBlacklisted(hostname, settings.localOnlySites);
+  const { includeStudy, contextHash } = resolveStudyAndContext(
+    settings,
+    validation.charCount,
+    false,
+    false
+  );
+
+  if (settings.pageTranslationCacheEnabled) {
+    await setCachedPageTranslation(
+      {
+        sourceText: validation.text,
+        sourceLanguage: message.sourceLanguage || 'zh-Hant',
+        targetLanguage: message.targetLanguage || 'vi',
+        provider: 'local_translator',
+        translatedText,
+        includeStudy,
+        contextHash
+      },
+      { enabled: true }
+    ).catch(() => {});
+  }
+
+  const manual = message.manual === true;
+  const restricted = !manual || localOnly;
+  await recordTranslation(validation.text, translatedText, restricted, manual).catch(() => {});
+  return { ok: true };
+}
+
 export function cancelActiveTranslations(): void {
   for (const id of activeControllers.keys()) cancelPageTranslationRequest(id);
 }
@@ -233,18 +297,12 @@ export async function coordinatePageTranslation(
   if (explicit && (localOnly || settings.pageOnlineConsent === false || !message.allowRemoteFallback)) {
     return failure('CONSENT_REQUIRED');
   }
-  const includeStudy =
-    !explain &&
-    settings.pageTranslationIncludeStudy !== false &&
-    validation.charCount <= PAGE_TRANSLATION_STUDY_MAX_CHARS;
-  const pageContext = (settings.pageTranslationContext || '').trim();
-  const meetingContext =
-    message.fromCaptionSurface === true ? (settings.meetingContext || '').trim() : '';
-  const customContext =
-    meetingContext && pageContext
-      ? `Meeting context:\n${meetingContext}\n\nPage translation context:\n${pageContext}`
-      : meetingContext || pageContext;
-  const contextHash = hashPageTranslationContext(customContext);
+  const { includeStudy, customContext, contextHash } = resolveStudyAndContext(
+    settings,
+    validation.charCount,
+    explain,
+    message.fromCaptionSurface === true
+  );
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
     : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
@@ -302,16 +360,25 @@ export async function coordinatePageTranslation(
             onStream
           });
         } else {
-          const params = new URLSearchParams({ client: 'gtx', sl: 'zh-TW', tl: targetLanguage, dt: 't', q: text });
           try {
-            const response = await fetch('https://translate.googleapis.com/translate_a/single?' + params, {
-              signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), credentials: 'omit', redirect: 'error'
+            const googleResult = await translateWithGoogle(text, {
+              sourceLang: 'zh-TW',
+              targetLang: targetLanguage,
+              signal,
+              timeoutMs: 5000,
+              credentials: 'omit',
+              redirect: 'error'
             });
-            const data = response.ok ? await response.json() : null;
-            const translatedText = data?.[0]?.map((part: unknown[]) =>
-              typeof part?.[0] === 'string' ? part[0] : '').join('').trim();
-            last = translatedText ? { ok: true, requestId, sourceText: text, translatedText, provider,
-              sourceLanguage, targetLanguage, providerLabel: 'Google Translate' } : failure('REMOTE_ERROR');
+            last = {
+              ok: true,
+              requestId,
+              sourceText: text,
+              translatedText: googleResult.translatedText,
+              provider,
+              sourceLanguage,
+              targetLanguage,
+              providerLabel: formatPageTranslationProviderLabel(provider, locale)
+            };
           } catch {
             last = failure('REMOTE_ERROR');
           }

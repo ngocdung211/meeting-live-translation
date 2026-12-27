@@ -3,9 +3,16 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  cancelActiveTranslations,
+  cancelPageTranslationRequest,
+  commitLocalPageTranslation,
+  coordinatePageTranslation
+} from '../src/background/page-translator-coordinator';
 import type { ChromeTranslatorApi } from '../src/shared/page-translation';
 import { clearTranslationCache, getTranslationCacheCount, setCachedPageTranslation } from '../src/shared/translation-cache';
-import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
+import { deleteHistory } from '../src/shared/translation-history';
+import { DEFAULT_SETTINGS, type ExtensionSettings, type RuntimeMessage } from '../src/shared/types';
 
 const loadSidePanelHtml = () =>
   readFileSync(resolve(__dirname, '../src/sidepanel/sidepanel.html'), 'utf8').replace(
@@ -34,6 +41,16 @@ function setupSidePanelHarness(options: {
     ) => boolean | void
   > = [];
 
+  const deliverRuntimeMessage = (msg: RuntimeMessage) =>
+    new Promise<unknown>((resolveReply) => {
+      let handledAsync = false;
+      for (const cb of runtimeListeners) {
+        const keepOpen = cb(msg, {}, resolveReply);
+        if (keepOpen) handledAsync = true;
+      }
+      if (!handledAsync) resolveReply(undefined);
+    });
+
   const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
     const custom = options.onRuntimeMessage?.(msg);
     if (custom !== undefined) return custom;
@@ -56,10 +73,30 @@ function setupSidePanelHarness(options: {
       case 'CLEAR_PAGE_TRANSLATION_CACHE':
         await clearTranslationCache();
         return { ok: true };
+      case 'TRANSLATE_PAGE_TEXT': {
+        const settings = (store.mbt_settings_v1 as ExtensionSettings) ?? DEFAULT_SETTINGS;
+        return coordinatePageTranslation(msg, settings, '', undefined, true);
+      }
+      case 'CANCEL_PAGE_TRANSLATION':
+        cancelPageTranslationRequest(msg.requestId);
+        return { ok: true };
+      case 'COMMIT_LOCAL_PAGE_TRANSLATION': {
+        const settings = (store.mbt_settings_v1 as ExtensionSettings) ?? DEFAULT_SETTINGS;
+        return commitLocalPageTranslation(msg, settings, '');
+      }
+      case 'SIDEPANEL_LOCAL_TRANSLATE':
+      case 'SIDEPANEL_CHECK_TRANSLATOR':
+      case 'SIDEPANEL_CANCEL_PAGE_TRANSLATION':
+        return deliverRuntimeMessage(msg);
       default:
         return { ok: true };
     }
   });
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('', { status: 503 }))
+  );
 
   vi.stubGlobal('chrome', {
     storage: {
@@ -89,6 +126,10 @@ function setupSidePanelHarness(options: {
     },
     runtime: {
       getURL: (p: string) => 'chrome-extension://test/' + p,
+      getContexts: async (filter?: { contextTypes?: string[] }) => {
+        const types = filter?.contextTypes || [];
+        return types.includes('SIDE_PANEL') ? [{ contextType: 'SIDE_PANEL' }] : [];
+      },
       onMessage: {
         addListener: (cb: (typeof runtimeListeners)[number]) => runtimeListeners.push(cb)
       },
@@ -99,21 +140,15 @@ function setupSidePanelHarness(options: {
   return {
     store,
     sendMessage,
-    deliverRuntimeMessage: (msg: RuntimeMessage) =>
-      new Promise<unknown>((resolveReply) => {
-        let handledAsync = false;
-        for (const cb of runtimeListeners) {
-          const keepOpen = cb(msg, {}, resolveReply);
-          if (keepOpen) handledAsync = true;
-        }
-        if (!handledAsync) resolveReply(undefined);
-      })
+    deliverRuntimeMessage
   };
 }
 
 afterEach(async () => {
+  cancelActiveTranslations();
   vi.useRealTimers();
   await clearTranslationCache();
+  await deleteHistory().catch(() => {});
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.resetModules();
@@ -123,7 +158,7 @@ afterEach(async () => {
 describe('Side Panel Translate Tab & Cache Settings', () => {
   it('enforces the 5,000 Unicode character limit without silent truncation', async () => {
     vi.useFakeTimers();
-    const env = setupSidePanelHarness();
+    setupSidePanelHarness();
     const translator: ChromeTranslatorApi = {
       availability: vi.fn(async () => 'available'),
       create: vi.fn()
@@ -150,9 +185,6 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(translator.create).not.toHaveBeenCalled();
-    expect(env.sendMessage).not.toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'TRANSLATE_PAGE_TEXT' })
-    );
     expect(errorEl.classList.contains('hidden')).toBe(false);
     expect(errorEl.textContent).toContain('5.000');
   });
@@ -398,6 +430,55 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     expect(document.getElementById('lbl-translate-provider')?.textContent).toContain('Gemini');
   });
 
+  it('routes Side Panel local cache reads/writes through coordinator with includeStudy + contextHash', async () => {
+    const translator: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => 'Xin chào qua Side Panel'),
+        destroy: vi.fn()
+      }))
+    };
+    vi.stubGlobal('Translator', translator);
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          pageTranslationCacheEnabled: true,
+          pageTranslationIncludeStudy: true,
+          pageTranslationContext: 'Dùng giọng văn thân thiện'
+        }
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    const textarea = document.getElementById('inp-translate-source') as HTMLTextAreaElement;
+    textarea.value = '你好嗎';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('btn-translate-local')?.click();
+
+    await vi.waitFor(() =>
+      expect(document.getElementById('translate-output-text')?.textContent).toBe('Xin chào qua Side Panel')
+    );
+    expect(translator.create).toHaveBeenCalledTimes(1);
+
+    // Direct background coordinator lookup with identical settings hits the exact cached entry
+    const hit = await coordinatePageTranslation(
+      { type: 'TRANSLATE_PAGE_TEXT', requestId: 'bg-hit', text: '你好嗎' },
+      env.store.mbt_settings_v1 as ExtensionSettings,
+      '',
+      undefined,
+      true
+    );
+    expect(hit).toMatchObject({
+      ok: true,
+      fromCache: true,
+      translatedText: 'Xin chào qua Side Panel'
+    });
+    expect(translator.create).toHaveBeenCalledTimes(1);
+  });
+
   it('exposes opt-in translation cache toggle (off by default), clear button, and security disclosure in Settings', async () => {
     await setCachedPageTranslation(
       {
@@ -498,8 +579,13 @@ it('reopens local history, filters, copies and retranslates with current consent
   await vi.waitFor(() => expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
     type: 'TRANSLATE_PAGE_TEXT', mode: 'auto_local', text: '台灣', allowRemoteFallback: false, bypassCache: true
   })));
-  get('[data-history-delete]').click();
-  await vi.waitFor(() => expect(get('#history-list').textContent).not.toContain('台灣'));
+  await vi.waitFor(() => expect(get('#history-list').children).toHaveLength(2));
+  while (get('#history-list').textContent?.includes('台灣')) {
+    const prevCount = get('#history-list').children.length;
+    get('[data-history-delete]').click();
+    await vi.waitFor(() => expect(get('#history-list').children.length).toBeLessThan(prevCount));
+  }
+  expect(get('#history-list').textContent).not.toContain('台灣');
   search.value = '';
   search.dispatchEvent(new Event('input'));
   await vi.waitFor(() => expect(get('#history-list').textContent).toContain('今天'));

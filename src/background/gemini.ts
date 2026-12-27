@@ -1,4 +1,15 @@
 import {
+  buildGeminiGenerateUrl,
+  buildGeminiRequestBody,
+  createTimeoutSignal,
+  DEFAULT_GOOGLE_TIMEOUT_MS,
+  extractGeminiCandidateText,
+  fetchGoogleMirrorText,
+  fetchGoogleWordMeaningPrimary,
+  GoogleHttpError,
+  translateWithGoogle
+} from '../shared/google-translate';
+import {
   formatPageTranslationError,
   formatPageTranslationProviderLabel,
   PAGE_TRANSLATION_CONTEXT_MAX_CHARS,
@@ -22,37 +33,12 @@ export interface TranslationResult {
   engine: 'gemini' | 'google_fast';
 }
 
-const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const modelsWithoutThinkingConfig = new Set<string>();
 const modelsWithoutSystemInstruction = new Set<string>();
 
-
 const MODEL_COOLDOWN_MS = 45_000;
 const AI_TIMEOUT_MS = 12_000;
-const GOOGLE_TIMEOUT_MS = 8_000;
 const cooldowns = new Map<string, { until: number; status: number }>();
-
-function createTimeoutController(ms: number): { signal: AbortSignal; cleanup: () => void } {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error(`Timeout after ${ms}ms`)), ms);
-  return {
-    signal: controller.signal,
-    cleanup: () => clearTimeout(timer)
-  };
-}
-
-async function fetchWithTimeout(
-  url: string,
-  init: RequestInit = {},
-  timeoutMs = GOOGLE_TIMEOUT_MS
-): Promise<Response> {
-  const { signal, cleanup } = createTimeoutController(timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal });
-  } finally {
-    cleanup();
-  }
-}
 
 class ModelHttpError extends Error {
   constructor(
@@ -155,22 +141,6 @@ function getRetryAfterMs(retryAfter: string | null, errorBody: string): number {
   return Math.max(seconds, dateDelay, detail ? Number(detail) * 1000 : 0);
 }
 
-function detectSourceLangParam(text: string, preferred = 'zh-TW'): string {
-  if (preferred && preferred !== 'auto') {
-    if (preferred.startsWith('zh')) {
-      const hasKana = /[\u3040-\u30ff]/.test(text);
-      return hasKana ? 'ja' : preferred;
-    }
-    return preferred;
-  }
-  const hasHanzi = /[\u4e00-\u9fff]/.test(text);
-  const hasKana = /[\u3040-\u30ff]/.test(text);
-  if (hasHanzi && !hasKana) {
-    return 'zh-TW';
-  }
-  return 'auto';
-}
-
 interface WordMeaning {
   meaning: string;
   details: string[];
@@ -179,44 +149,6 @@ interface WordMeaning {
 const wordLookupCache = new Map<string, WordMeaning>();
 let wordLookupPrimaryCooldownUntil = 0;
 
-async function fetchPrimaryWordMeaning(word: string, targetLang: string): Promise<WordMeaning> {
-  const url =
-    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-TW` +
-    `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=bd&q=${encodeURIComponent(word)}`;
-
-  const res = await fetchWithTimeout(url);
-  if (!res.ok) {
-    if (res.status === 429) {
-      const delay = getRetryAfterMs(res.headers.get('Retry-After'), '');
-      wordLookupPrimaryCooldownUntil = Date.now() + Math.max(30_000, delay);
-    }
-    throw new Error(`Lookup HTTP ${res.status}`);
-  }
-
-  const data = await res.json();
-  let primary = '';
-  if (Array.isArray(data?.[0])) {
-    for (const part of data[0]) {
-      if (typeof part?.[0] === 'string') primary += part[0];
-    }
-  }
-
-  const details: string[] = [];
-  if (Array.isArray(data?.[1])) {
-    for (const entry of data[1].slice(0, 3)) {
-      const pos = typeof entry?.[0] === 'string' ? entry[0] : '';
-      const terms = Array.isArray(entry?.[1]) ? entry[1].slice(0, 4).join(', ') : '';
-      if (terms) {
-        details.push(pos ? `${pos}: ${terms}` : terms);
-      }
-    }
-  }
-
-  const meaning = primary.trim();
-  if (!meaning || meaning === word) throw new Error('Word meaning unavailable');
-  return { meaning, details };
-}
-
 export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'): Promise<WordMeaning> {
   const cacheKey = `${targetLang}|${word}`;
   const cached = wordLookupCache.get(cacheKey);
@@ -224,10 +156,24 @@ export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'):
 
   let result: WordMeaning | undefined;
   if (Date.now() >= wordLookupPrimaryCooldownUntil) {
-    result = await fetchPrimaryWordMeaning(word, targetLang).catch(() => undefined);
+    result = await fetchGoogleWordMeaningPrimary(word, {
+      targetLang,
+      sourceLang: 'zh-TW',
+      timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
+    }).catch((err) => {
+      if (err instanceof GoogleHttpError && err.status === 429) {
+        const delay = getRetryAfterMs(err.retryAfter, '');
+        wordLookupPrimaryCooldownUntil = Date.now() + Math.max(30_000, delay);
+      }
+      return undefined;
+    });
   }
   if (!result) {
-    const meaning = await fetchGoogleMirror(word, targetLang, 'zh-TW');
+    const meaning = await fetchGoogleMirrorText(word, {
+      targetLang,
+      sourceLang: 'zh-TW',
+      timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
+    });
     if (meaning === word) throw new Error('Word meaning unavailable');
     result = { meaning, details: [] };
   }
@@ -240,81 +186,23 @@ export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'):
   return result;
 }
 
-function parseClients5GoogleResponse(data: unknown): string {
-  if (!Array.isArray(data)) return '';
-  const chunks: string[] = [];
-  for (const item of data) {
-    if (typeof item === 'string') {
-      chunks.push(item);
-    } else if (Array.isArray(item) && typeof item[0] === 'string') {
-      chunks.push(item[0]);
-    }
-  }
-  return chunks.join(' ').trim();
-}
-
 export async function translateViaGoogleFast(
   text: string,
   targetLang = 'vi',
   includePinyin = false,
   sourceLangPref = 'zh-TW'
 ): Promise<TranslationResult> {
-  const sl = detectSourceLangParam(text, sourceLangPref);
-  const gtxUrl =
-    `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}` +
-    `&tl=${encodeURIComponent(targetLang)}&dt=t&dt=rm&q=${encodeURIComponent(text)}`;
-
-  let primaryError: Error | null = null;
-
-  try {
-    const res = await fetchWithTimeout(gtxUrl, {}, GOOGLE_TIMEOUT_MS);
-    if (!res.ok) {
-      throw new Error(`Google Translate HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    let translatedText = '';
-    let pinyin = '';
-
-    if (Array.isArray(data?.[0])) {
-      for (const part of data[0]) {
-        if (typeof part?.[0] === 'string') {
-          translatedText += part[0];
-        }
-        if (includePinyin && typeof part?.[3] === 'string') {
-          pinyin += (pinyin ? ' ' : '') + part[3];
-        }
-      }
-    }
-
-    if (translatedText.trim()) {
-      return {
-        translatedText: translatedText.trim(),
-        pinyin: includePinyin && pinyin.trim() ? pinyin.trim() : undefined,
-        engine: 'google_fast'
-      };
-    }
-    primaryError = new Error('Google Translate returned no translation');
-  } catch (err) {
-    primaryError = err instanceof Error ? err : new Error(String(err));
-  }
-
-  try {
-    return { translatedText: await fetchGoogleMirror(text, targetLang, sl), engine: 'google_fast' };
-  } catch (mirrorError) {
-    throw primaryError || mirrorError;
-  }
-}
-
-async function fetchGoogleMirror(text: string, targetLang: string, sourceLang: string): Promise<string> {
-  const url =
-    `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sourceLang)}` +
-    `&tl=${encodeURIComponent(targetLang)}&q=${encodeURIComponent(text)}`;
-  const res = await fetchWithTimeout(url, {}, GOOGLE_TIMEOUT_MS);
-  if (!res.ok) throw new Error(`Google Translate mirror HTTP ${res.status}`);
-  const meaning = parseClients5GoogleResponse(await res.json().catch(() => null));
-  if (!meaning) throw new Error('Google Translate returned no translation');
-  return meaning;
+  const result = await translateWithGoogle(text, {
+    targetLang,
+    sourceLang: sourceLangPref,
+    includePinyin,
+    timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
+  });
+  return {
+    translatedText: result.translatedText,
+    pinyin: result.pinyin,
+    engine: 'google_fast'
+  };
 }
 
 interface GeminiGenerateOptions {
@@ -347,14 +235,12 @@ async function executeSingleModelCall(
   opts: GeminiGenerateOptions
 ): Promise<{ text: string; usedModel: string }> {
   const activeModel = requestedModel;
-  const { signal, cleanup } = createTimeoutController(AI_TIMEOUT_MS);
+  const { signal, cleanup } = createTimeoutSignal(AI_TIMEOUT_MS);
 
   try {
 
   const sendWithModel = async (modelId: string): Promise<Response> => {
-    const url = `${GEMINI_BASE_URL}/${encodeURIComponent(
-      modelId
-    )}:generateContent`;
+    const url = buildGeminiGenerateUrl(modelId);
 
     const isGemma = modelId.toLowerCase().startsWith('gemma-');
     const allowSysInstruction = !isGemma && !modelsWithoutSystemInstruction.has(modelId);
@@ -364,41 +250,16 @@ async function executeSingleModelCall(
       modelId.includes('flash') &&
       !modelsWithoutThinkingConfig.has(modelId);
 
-    const buildBody = (withThinking: boolean, withSysInst: boolean) => {
-      const generationConfig: Record<string, unknown> = {
-        temperature: opts.temperature ?? 0.2
-      };
-      // Note: Gemma models on AI Studio often reject responseMimeType: application/json
-      if (opts.jsonSchemaOutput && !isGemma) {
-        generationConfig.responseMimeType = 'application/json';
-      }
-      if (withThinking) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
-
-      const combinedPrompt =
-        !withSysInst && opts.systemInstruction
-          ? `${opts.systemInstruction}\n\n---\n\n${opts.userPrompt}`
-          : opts.userPrompt;
-
-      const body: Record<string, unknown> = {
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: combinedPrompt }]
-          }
-        ],
-        generationConfig
-      };
-
-      if (withSysInst && opts.systemInstruction) {
-        body.systemInstruction = {
-          parts: [{ text: opts.systemInstruction }]
-        };
-      }
-
-      return body;
-    };
+    const buildBody = (withThinking: boolean, withSysInst: boolean) =>
+      buildGeminiRequestBody({
+        userPrompt: opts.userPrompt,
+        systemInstruction: opts.systemInstruction,
+        temperature: opts.temperature ?? 0.2,
+        // Note: Gemma models on AI Studio often reject responseMimeType: application/json
+        jsonMimeType: Boolean(opts.jsonSchemaOutput && !isGemma),
+        thinkingBudgetZero: withThinking,
+        inlineSystemInstruction: !withSysInst
+      });
 
     let res = await fetch(url, {
       method: 'POST',
@@ -442,18 +303,13 @@ async function executeSingleModelCall(
   }
 
   const json = await res.json();
-  const parts = json?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) {
-    throw new Error('API không trả về nội dung hợp lệ.');
+  const text = extractGeminiCandidateText(json).trim();
+  if (!text) {
+    if (!Array.isArray(json?.candidates?.[0]?.content?.parts)) {
+      throw new Error('API không trả về nội dung hợp lệ.');
+    }
+    throw new Error('AI returned no text');
   }
-
-  const text = parts
-    .filter((p: { thought?: boolean; text?: string }) => !p.thought && typeof p.text === 'string')
-    .map((p: { text: string }) => p.text)
-    .join('')
-    .trim();
-
-  if (!text) throw new Error('AI returned no text');
   return { text, usedModel: activeModel };
   } finally {
     cleanup();
@@ -661,16 +517,6 @@ function escapeUntrustedDelimiter(text: string): string {
   return text.replace(/<\/?UNTRUSTED_SOURCE_TEXT>/gi, (tag) =>
     tag.replace('<', '&lt;').replace('>', '&gt;')
   );
-}
-
-function extractCandidateText(payload: unknown): string {
-  const parts = (payload as { candidates?: Array<{ content?: { parts?: Array<{ thought?: boolean; text?: string }> } }> } | null)
-    ?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text!)
-    .join('');
 }
 
 function redactApiKey(message: string, apiKey: string): string {
@@ -882,25 +728,15 @@ export async function translatePageTextViaGemini(
           modelId.includes('flash') &&
           !modelsWithoutThinkingConfig.has(modelId);
 
-        const buildBody = (withThinking: boolean) => {
-          const generationConfig: Record<string, unknown> = {
-            temperature: useExplain ? 0.25 : 0.32
-          };
-          if (withThinking) {
-            generationConfig.thinkingConfig = { thinkingBudget: 0 };
-          }
-          const body: Record<string, unknown> = {
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig
-          };
-          if (!isGemma) {
-            body.systemInstruction = { parts: [{ text: systemInstruction }] };
-          }
-          return body;
-        };
+        const buildBody = (withThinking: boolean) =>
+          buildGeminiRequestBody({
+            userPrompt,
+            systemInstruction: isGemma ? undefined : systemInstruction,
+            temperature: useExplain ? 0.25 : 0.32,
+            thinkingBudgetZero: withThinking
+          });
 
-        const endpoint = useExplain ? ':generateContent' : ':streamGenerateContent?alt=sse';
-        const url = `${GEMINI_BASE_URL}/${encodeURIComponent(modelId)}${endpoint}`;
+        const url = buildGeminiGenerateUrl(modelId, { stream: !useExplain });
         const send = (withThinking: boolean) =>
           fetch(url, {
             method: 'POST',
@@ -943,7 +779,7 @@ export async function translatePageTextViaGemini(
             if (!data || data === '[DONE]') return;
             try {
               const payload = JSON.parse(data);
-              const delta = extractCandidateText(payload);
+              const delta = extractGeminiCandidateText(payload);
               if (delta) {
                 rawText += delta;
                 emitProgressFromRaw(rawText, modelId);
@@ -976,7 +812,7 @@ export async function translatePageTextViaGemini(
           }
         } else {
           const json = await res.json().catch(() => null);
-          rawText = extractCandidateText(json);
+          rawText = extractGeminiCandidateText(json);
           if (!useExplain && rawText) {
             emitProgressFromRaw(rawText, modelId);
           }

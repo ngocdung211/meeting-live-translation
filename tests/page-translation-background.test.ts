@@ -430,6 +430,10 @@ it.each([
   ['local_only', ['Local']]
 ] as const)('honors %s through provider failures', async (mode, expected) => {
   const calls: string[] = [];
+  const recordCall = (url: RequestInfo | URL) => {
+    const label = /translate\.googleapis\.com|clients5\.google\.com/.test(String(url)) ? 'Google' : 'AI';
+    if (calls.at(-1) !== label) calls.push(label);
+  };
   const harness = await createBackgroundHarness({
     initialSettings: { pageTranslationMode: mode, pageOnlineConsent: true, geminiApiKey: 'fake' },
     sidePanelOpen: true,
@@ -438,7 +442,7 @@ it.each([
       return { ok: false, code: 'LOCAL_UNAVAILABLE' };
     },
     fetchImpl: async url => {
-      calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+      recordCall(url);
       return new Response('', { status: 400 });
     }
   });
@@ -448,6 +452,10 @@ it.each([
 
 it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent is missing or site is local-only', async () => {
   const calls: string[] = [];
+  const recordCall = (url: RequestInfo | URL) => {
+    const label = /translate\.googleapis\.com|clients5\.google\.com/.test(String(url)) ? 'Google' : 'AI';
+    if (calls.at(-1) !== label) calls.push(label);
+  };
   const harness = await createBackgroundHarness({
     initialSettings: { pageTranslationMode: 'auto_local', pageOnlineConsent: true, geminiApiKey: 'fake' },
     sidePanelOpen: true,
@@ -456,7 +464,7 @@ it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent i
       return { ok: false, code: 'LOCAL_UNAVAILABLE' };
     },
     fetchImpl: async url => {
-      calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+      recordCall(url);
       return new Response('', { status: 400 });
     }
   });
@@ -477,7 +485,7 @@ it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent i
         return { ok: false, code: 'LOCAL_UNAVAILABLE' };
       },
       fetchImpl: async url => {
-        calls.push(String(url).includes('translate.googleapis') ? 'Google' : 'AI');
+        recordCall(url);
         return new Response('', { status: 400 });
       }
     });
@@ -487,6 +495,100 @@ it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent i
     );
     expect(calls).toEqual(['Local']);
   }
+});
+
+it('falls back to clients5.google.com mirror for Google stage in Page Translation', async () => {
+  const hosts: string[] = [];
+  const harness = await createBackgroundHarness({
+    initialSettings: { pageTranslationMode: 'google_first', pageOnlineConsent: true },
+    fetchImpl: async (input) => {
+      const url = new URL(String(input));
+      hosts.push(url.hostname);
+      if (url.hostname === 'translate.googleapis.com') {
+        return new Response('', { status: 429 });
+      }
+      return Response.json(['Xin chào qua mirror']);
+    }
+  });
+
+  const res = await harness.sendToBg<{ ok: boolean; provider?: string; translatedText?: string }>({
+    type: 'TRANSLATE_PAGE_TEXT',
+    requestId: 'google-mirror',
+    text: '你好'
+  });
+  expect(res).toMatchObject({
+    ok: true,
+    provider: 'google',
+    translatedText: 'Xin chào qua mirror'
+  });
+  expect(hosts).toEqual(['translate.googleapis.com', 'clients5.google.com']);
+});
+
+it('commits local download translations through coordinator with matching includeStudy + contextHash cache keys and rejects non-SidePanel origins', async () => {
+  const harness = await createBackgroundHarness({
+    initialSettings: {
+      pageTranslationCacheEnabled: true,
+      pageTranslationIncludeStudy: true,
+      pageTranslationContext: 'Giọng văn tự nhiên',
+      localOnlySites: []
+    },
+    sidePanelOpen: true,
+    sidePanelLocalHandler: vi.fn(() => {
+      throw new Error('Should hit coordinator cache from COMMIT_LOCAL_PAGE_TRANSLATION');
+    })
+  });
+  harness.store.translationHistoryEnabled = true;
+
+  const rejected = await harness.sendToBg<{ ok: boolean }>(
+    {
+      type: 'COMMIT_LOCAL_PAGE_TRANSLATION',
+      sourceText: '你好世界',
+      translatedText: 'Không hợp lệ',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi',
+      manual: true
+    },
+    { url: 'https://evil.example/page', tab: { id: 7 } as chrome.tabs.Tab }
+  );
+  expect(rejected).toEqual({ ok: false });
+  expect(await getTranslationCacheCount()).toBe(0);
+
+  const committed = await harness.sendToBg<{ ok: boolean }>(
+    {
+      type: 'COMMIT_LOCAL_PAGE_TRANSLATION',
+      sourceText: '你好世界',
+      translatedText: 'Xin chào thế giới',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi',
+      restricted: false,
+      manual: true
+    },
+    { url: 'chrome-extension://test/sidepanel.html' }
+  );
+  expect(committed).toEqual({ ok: true });
+  expect(await getTranslationCacheCount()).toBe(1);
+
+  const { readHistory } = await import('../src/shared/translation-history');
+  expect((await readHistory())[0]).toMatchObject({
+    source: '你好世界',
+    result: 'Xin chào thế giới',
+    localOnly: false,
+    manual: true
+  });
+
+  const hit = await harness.sendToBg<{ ok: boolean; fromCache?: boolean; translatedText?: string }>(
+    {
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: 'hit-after-commit',
+      text: '你好世界'
+    },
+    { url: 'chrome-extension://test/sidepanel.html' }
+  );
+  expect(hit).toMatchObject({
+    ok: true,
+    fromCache: true,
+    translatedText: 'Xin chào thế giới'
+  });
 });
 
 it.each([{localOnlySites: ['wikipedia.org']}, {siteBlacklist: ['wikipedia.org']}, {pageOnlineConsent: false}])(

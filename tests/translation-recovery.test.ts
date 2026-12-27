@@ -201,4 +201,134 @@ describe('Live translation recovery', () => {
     expect(worker.calls).toContain('gemma-4-31b-it');
   });
 
+  it('triggers live language switch on sourceLang/targetLang storage updates and aborts stale requests', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const SETTINGS_KEY_LOCAL = 'mbt_settings_v1';
+    const updates: TranscriptSegment[] = [];
+    const fetchEvents: Array<{ url: URL; signal?: AbortSignal | null }> = [];
+    const storageListeners: Array<
+      (changes: Record<string, chrome.storage.StorageChange>, area: string) => void
+    > = [];
+    const storage: Record<string, unknown> = {
+      [SETTINGS_KEY_LOCAL]: {
+        translationMode: 'google_free',
+        sourceLang: 'en',
+        targetLang: 'vi',
+        geminiApiKey: ''
+      },
+      mbt_gemma4_clean_v10: true
+    };
+    let listener: (message: RuntimeMessage, sender: object, reply: (result: unknown) => void) => void;
+    const write = async (fields: Record<string, unknown>) => {
+      const changes: Record<string, chrome.storage.StorageChange> = {};
+      for (const [key, value] of Object.entries(fields)) {
+        changes[key] = { oldValue: structuredClone(storage[key]), newValue: structuredClone(value) };
+        storage[key] = structuredClone(value);
+      }
+      for (const fn of storageListeners) fn(changes, 'local');
+    };
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) =>
+            Object.fromEntries([keys].flat().map((key) => [key, structuredClone(storage[key])])),
+          set: write
+        },
+        onChanged: {
+          addListener: (fn: (typeof storageListeners)[number]) => storageListeners.push(fn)
+        }
+      },
+      sidePanel: { setPanelBehavior: async () => {} },
+      tabs: { query: async () => [] },
+      runtime: {
+        onMessage: {
+          addListener: (fn: typeof listener) => {
+            listener = fn;
+          }
+        },
+        sendMessage: async (message: RuntimeMessage) => {
+          if (message.type === 'SEGMENT_TRANSLATED') updates.push(structuredClone(message.segment));
+        }
+      }
+    });
+
+    let resolveViInFlight!: (res: Response) => void;
+    let markViStarted!: () => void;
+    const viStarted = new Promise<void>((resolve) => {
+      markViStarted = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        fetchEvents.push({ url, signal: init?.signal });
+        if (url.searchParams.get('tl') === 'vi' && url.searchParams.get('q') === 'Wait here.') {
+          markViStarted();
+          return new Promise<Response>((resolve) => {
+            resolveViInFlight = resolve;
+          });
+        }
+        return Promise.resolve(
+          Response.json([[[`[${url.searchParams.get('tl')}] ${url.searchParams.get('q')}`]]])
+        );
+      })
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await import('../src/background/index');
+    const send = (message: RuntimeMessage) =>
+      new Promise((resolve) => listener(message, {}, resolve));
+    const latest = (id: string) => updates.filter((s) => s.id === id).at(-1);
+
+    await send({
+      type: 'CAPTION_SEGMENT_UPSERT',
+      segment: {
+        id: 'done-seg',
+        sourceText: 'Finished line.',
+        meetingCode,
+        timestamp: Date.now(),
+        speaker: 'Host',
+        isFinal: true
+      }
+    });
+    expect(latest('done-seg')).toMatchObject({ status: 'done', translatedText: '[vi] Finished line.' });
+
+    const inflight = send({
+      type: 'CAPTION_SEGMENT_UPSERT',
+      segment: {
+        id: 'inflight-seg',
+        sourceText: 'Wait here.',
+        meetingCode,
+        timestamp: Date.now(),
+        speaker: 'Host',
+        isFinal: true
+      }
+    });
+    await viStarted;
+    const viSignal = fetchEvents.at(-1)?.signal;
+
+    await write({
+      [SETTINGS_KEY_LOCAL]: {
+        ...(storage[SETTINGS_KEY_LOCAL] as Record<string, unknown>),
+        targetLang: 'zh-TW'
+      }
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => {
+      expect(latest('inflight-seg')).toMatchObject({
+        status: 'done',
+        translatedText: '[zh-TW] Wait here.'
+      });
+    });
+
+    expect(viSignal?.aborted).toBe(true);
+    resolveViInFlight(Response.json([[['[vi] STALE']]]));
+    await inflight;
+
+    expect(latest('done-seg')?.translatedText).toBe('[vi] Finished line.');
+    expect(latest('inflight-seg')?.translatedText).toBe('[zh-TW] Wait here.');
+  });
+
 });

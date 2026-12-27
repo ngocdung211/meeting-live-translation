@@ -12,6 +12,7 @@ import {
   saveSettings
 } from '../shared/storage';
 import {
+  getHtmlLangTag,
   isValidNotebookLMUrl,
   type MeetingSession,
   normalizeNotebookLMUrl,
@@ -31,6 +32,9 @@ export interface ReadingBlock {
   translatedText: string;
   segments: TranscriptSegment[];
 }
+
+const CJK_TRANS_END_RE = /[\u4e00-\u9fff\u3040-\u30ff\u3000-\u303f\uff00-\uffef]$/;
+const CJK_TRANS_START_RE = /^[\u4e00-\u9fff\u3040-\u30ff]/;
 
 export async function safeCopyText(text: string): Promise<boolean> {
   try {
@@ -79,9 +83,14 @@ export function groupSegmentsForReading(segments: TranscriptSegment[]): ReadingB
       prev.sourceText = `${prev.sourceText}${srcJoiner}${seg.sourceText}`.trim();
       const nextTrans = seg.translatedText?.trim() || '';
       if (nextTrans) {
-        prev.translatedText = prev.translatedText
-          ? `${prev.translatedText} ${nextTrans}`
-          : nextTrans;
+        const prevTrans = prev.translatedText.trim();
+        if (!prevTrans) {
+          prev.translatedText = nextTrans;
+        } else {
+          const transJoiner =
+            CJK_TRANS_END_RE.test(prevTrans) || CJK_TRANS_START_RE.test(nextTrans) ? '' : ' ';
+          prev.translatedText = `${prevTrans}${transJoiner}${nextTrans}`;
+        }
       }
       prev.segments.push(seg);
     } else {
@@ -375,12 +384,21 @@ export function createLiveCaptionsTab(
   };
 
   const updateBlockTranslation = (translationEl: HTMLElement, block: ReadingBlock): void => {
-    translationEl.classList.toggle('hidden', store.getSettings().showSentenceTranslation === false);
+    const settings = store.getSettings();
+    const hasError = !block.translatedText && block.segments.some((seg) => seg.status === 'error');
+    const langTag = block.translatedText
+      ? getHtmlLangTag(settings.targetLang)
+      : hasError
+        ? store.getLocale()
+        : '';
+    if (langTag) {
+      translationEl.setAttribute('lang', langTag);
+    } else {
+      translationEl.removeAttribute('lang');
+    }
+    translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
     translationEl.textContent =
-      block.translatedText ||
-      (block.segments.some((seg) => seg.status === 'error')
-        ? store.t('translationUnavailable')
-        : '...');
+      block.translatedText || (hasError ? store.t('translationUnavailable') : '...');
   };
 
   const renderBlockBodyContent = (bodyEl: HTMLElement, block: ReadingBlock): void => {
@@ -402,8 +420,11 @@ export function createLiveCaptionsTab(
     updateBlockTranslation(translation, block);
   };
 
+  const getBlockContentSig = (block: ReadingBlock): string =>
+    `${store.getSettings().targetLang || ''}||${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+
   const patchReadingBlockCard = (card: HTMLElement, block: ReadingBlock): void => {
-    const sig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+    const sig = getBlockContentSig(block);
     if (card.dataset.contentSig !== sig) {
       const bodyEl = card.querySelector<HTMLElement>('.seg-body');
       if (bodyEl && card.dataset.copySource !== block.sourceText) {
@@ -440,7 +461,7 @@ export function createLiveCaptionsTab(
     const card = document.createElement('div');
     card.className = 'seg-card';
     card.dataset.groupId = block.groupId;
-    card.dataset.contentSig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+    card.dataset.contentSig = getBlockContentSig(block);
     card.dataset.copySource = block.sourceText;
     card.dataset.copyTrans = block.translatedText;
 

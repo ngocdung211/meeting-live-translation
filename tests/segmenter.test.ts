@@ -40,6 +40,19 @@ describe('splitIntoSentences (Smart 2+ Sentence Grouping)', () => {
     expect(sentences).toHaveLength(1);
     expect(sentences[0]).toContain('95.5%');
   });
+
+  it('protects common English abbreviations from premature sentence breaks', () => {
+    const line1 =
+      'Dr. Smith and Mr. Lee and Mrs. Chen and Ms. Lin and Prof. Wang met Sr. Diaz and Jr. Park on St. Patrick Rd.';
+    expect(splitIntoSentences(line1, { minSentences: 1, minUnits: 4 }).sentences).toEqual([line1]);
+
+    const line2 =
+      'Compare U.S. vs. U.K. standards (e.g. No. 5 and Fig. 2 and i.e. specs etc. for Acme Inc. and Beta Ltd. or Gamma Corp. teams). Next sentence starts here.';
+    expect(splitIntoSentences(line2, { minSentences: 1, minUnits: 4 }).sentences).toEqual([
+      'Compare U.S. vs. U.K. standards (e.g. No. 5 and Fig. 2 and i.e. specs etc. for Acme Inc. and Beta Ltd. or Gamma Corp. teams).',
+      'Next sentence starts here.'
+    ]);
+  });
 });
 
 describe('RollingCaptionProcessor', () => {

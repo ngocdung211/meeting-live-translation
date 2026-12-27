@@ -138,6 +138,18 @@ export function getLanguagePromptName(code: string): string {
 }
 
 /**
+ * Maps an extension language code to a BCP-47 HTML `lang` attribute value
+ * so browsers apply script-matched CJK font fallback (`zh-Hant` vs `zh-Hans`).
+ */
+export function getHtmlLangTag(code?: string): string {
+  const clean = (code || '').trim();
+  if (!clean || clean === 'auto') return '';
+  if (/^zh-(?:TW|HK|MO|Hant)(?:$|[-_])/i.test(clean)) return 'zh-Hant';
+  if (/^zh-(?:CN|SG|Hans)(?:$|[-_])/i.test(clean)) return 'zh-Hans';
+  return clean;
+}
+
+/**
  * Validates and normalizes both `notebook.google.com` and `notebooklm.google.com`
  * notebook URLs (including multi-account `/u/0/` paths and query params).
  */

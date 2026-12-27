@@ -12,7 +12,8 @@ import {
   loadConfig,
   resetUserscriptForTests,
   saveConfig,
-  toPinyinArray
+  toPinyinArray,
+  translateText
 } from '../src/userscript/index';
 
 describe('Threads iOS Safari Userscript', () => {
@@ -215,5 +216,141 @@ describe('Threads iOS Safari Userscript', () => {
     expect(remountedHost).toBe(initialHost);
     expect(remountedHost?.parentElement).toBe(document.documentElement);
     expect(post.querySelectorAll('ruby[data-mbt-us-ruby="1"]').length).toBe(3);
+  });
+
+  it('reuses shared Google Translate parser with clients5 mirror fallback over GM.xmlHttpRequest', async () => {
+    const requestedUrls: string[] = [];
+    const xmlHttpRequest = vi.fn(async (details: { url: string }) => {
+      requestedUrls.push(details.url);
+      if (details.url.includes('translate.googleapis.com')) {
+        return { status: 429, responseText: 'Too Many Requests' };
+      }
+      if (details.url.includes('clients5.google.com')) {
+        return { status: 200, responseText: JSON.stringify([['Xin chào từ mirror', 'zh-TW']]) };
+      }
+      return { status: 500, responseText: '' };
+    });
+
+    vi.stubGlobal('GM', { xmlHttpRequest });
+
+    const cfg = {
+      pinyinEnabled: true,
+      tapTranslateEnabled: false,
+      provider: 'google' as const,
+      geminiApiKey: '',
+      geminiModel: 'gemini-2.5-flash',
+      targetLang: 'vi'
+    };
+
+    const first = await translateText('你好世界', cfg);
+    expect(first).toBe('Xin chào từ mirror');
+    expect(requestedUrls.some((u) => u.includes('translate.googleapis.com'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('clients5.google.com'))).toBe(true);
+
+    // Subsequent call hits LRU cache without issuing more network requests
+    const cached = await translateText('你好世界', cfg);
+    expect(cached).toBe('Xin chào từ mirror');
+    expect(xmlHttpRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses shared Gemini HTTP protocol over GM.xmlHttpRequest with x-goog-api-key header', async () => {
+    const xmlHttpRequest = vi.fn(async () => ({
+      status: 200,
+      responseText: JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { thought: true, text: 'internal reasoning' },
+                { text: 'Bản dịch tự nhiên từ Gemini' }
+              ]
+            }
+          }
+        ]
+      })
+    }));
+
+    vi.stubGlobal('GM', { xmlHttpRequest });
+
+    const cfg = {
+      pinyinEnabled: true,
+      tapTranslateEnabled: false,
+      provider: 'gemini' as const,
+      geminiApiKey: 'AIzaSharedTestKey',
+      geminiModel: 'gemini-2.5-flash',
+      targetLang: 'vi'
+    };
+
+    const translated = await translateText('這篇貼文很有趣', cfg);
+    expect(translated).toBe('Bản dịch tự nhiên từ Gemini');
+    expect(xmlHttpRequest).toHaveBeenCalledTimes(1);
+
+    const callDetails = (xmlHttpRequest.mock.calls[0] as unknown as [{ url: string; headers?: Record<string, string>; method: string }])[0];
+    expect(callDetails.method).toBe('POST');
+    expect(callDetails.url).toContain('generativelanguage.googleapis.com');
+    expect(callDetails.url).not.toContain('AIzaSharedTestKey');
+    expect(callDetails.headers?.['x-goog-api-key']).toBe('AIzaSharedTestKey');
+  });
+
+  it('rejects empty Gemini API key before issuing a network request', async () => {
+    const xmlHttpRequest = vi.fn();
+    vi.stubGlobal('GM', { xmlHttpRequest });
+
+    await expect(
+      translateText('你好', {
+        pinyinEnabled: true,
+        tapTranslateEnabled: false,
+        provider: 'gemini',
+        geminiApiKey: '   ',
+        geminiModel: 'gemini-2.5-flash',
+        targetLang: 'vi'
+      })
+    ).rejects.toThrow('Chưa nhập Gemini API key');
+    expect(xmlHttpRequest).not.toHaveBeenCalled();
+  });
+
+  it('shows selection translation pill and card with stripped Pinyin text', async () => {
+    vi.stubGlobal('GM', {
+      getValue: vi.fn(async () =>
+        JSON.stringify({
+          pinyinEnabled: true,
+          tapTranslateEnabled: false,
+          provider: 'google',
+          geminiApiKey: '',
+          geminiModel: 'gemini-2.5-flash',
+          targetLang: 'vi'
+        })
+      ),
+      setValue: vi.fn(async () => {}),
+      xmlHttpRequest: vi.fn(async () => ({
+        status: 200,
+        responseText: JSON.stringify([[['Rất vui được gặp bạn', '很高興認識你']]])
+      }))
+    });
+
+    document.body.innerHTML = '<article><div dir="auto">很高興認識你</div></article>';
+    await init();
+    vi.advanceTimersByTime(400);
+
+    const postDiv = document.querySelector('div[dir="auto"]') as HTMLElement;
+    const range = document.createRange();
+    range.selectNodeContents(postDiv);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    document.dispatchEvent(new Event('selectionchange'));
+
+    const shadow = document.getElementById('mbt-us-ui-host')?.shadowRoot;
+    const selBtn = shadow?.querySelector('.mbt-us-sel-btn') as HTMLButtonElement;
+    expect(selBtn.style.display).toBe('block');
+
+    selBtn.click();
+    await vi.advanceTimersByTimeAsync(50);
+
+    const card = shadow?.querySelector('.mbt-us-card') as HTMLElement;
+    expect(card.style.display).toBe('block');
+    expect(card.querySelector('.mbt-us-orig')?.textContent).toBe('很高興認識你');
+    expect(card.querySelector('.mbt-us-res')?.textContent).toBe('Rất vui được gặp bạn');
   });
 });

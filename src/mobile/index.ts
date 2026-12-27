@@ -203,12 +203,10 @@ function getResolvedTitle(s: MeetingSession): string {
 
 function applyTypographyCss(): void {
   const zhSize = settings.zhFontSize || 20;
+  const glossSize = settings.glossFontSize || 11;
   document.documentElement.style.setProperty('--zh-size', `${zhSize}px`);
   document.documentElement.style.setProperty('--py-size', `${Math.max(11, Math.round(zhSize * 0.64))}px`);
-  document.documentElement.style.setProperty(
-    '--gloss-size',
-    `${Math.max(10, Math.min(14, Math.round(zhSize * 0.56)))}px`
-  );
+  document.documentElement.style.setProperty('--gloss-size', `${glossSize}px`);
   document.documentElement.style.setProperty('--vi-size', `${Math.max(14, Math.round(zhSize * 0.82))}px`);
 }
 
@@ -1182,7 +1180,8 @@ function populateSettingsUI(): void {
   (document.getElementById('sel-stt-mode') as HTMLSelectElement).value = sttMode;
   const chkRawMic = document.getElementById('chk-raw-mic') as HTMLInputElement | null;
   if (chkRawMic) chkRawMic.checked = rawMicEnabled;
-  (document.getElementById('sel-trans-mode') as HTMLSelectElement).value = settings.translationMode;
+  (document.getElementById('sel-trans-mode') as HTMLSelectElement).value =
+    settings.translationMode === 'gemini_only' ? 'hybrid' : settings.translationMode;
   (document.getElementById('inp-api-key') as HTMLInputElement).value = settings.geminiApiKey || '';
 
   const needsKey = settings.translationMode !== 'google_free' || sttMode === 'gemini_audio';
@@ -1200,6 +1199,14 @@ function populateSettingsUI(): void {
   if (selGlossHide) selGlossHide.value = String(settings.hideLookupThreshold ?? 150);
   document
     .getElementById('row-hsk-gloss-hide')
+    ?.classList.toggle('hidden', settings.showInlineGloss === false);
+  const glossSize = settings.glossFontSize || 11;
+  const rngGlossSize = document.getElementById('rng-gloss-font-size') as HTMLInputElement | null;
+  if (rngGlossSize) rngGlossSize.value = String(glossSize);
+  const lblGlossSize = document.getElementById('lbl-gloss-font-size') as HTMLSpanElement | null;
+  if (lblGlossSize) lblGlossSize.textContent = String(glossSize);
+  document
+    .getElementById('row-gloss-font-size')
     ?.classList.toggle('hidden', settings.showInlineGloss === false);
   (document.getElementById('chk-high-color') as HTMLInputElement).checked =
     settings.enableLevelColor !== false;
@@ -1375,6 +1382,12 @@ function setupEventListeners(): void {
     const fontSize = Number((document.getElementById('rng-font-size') as HTMLInputElement).value || 20);
     (document.getElementById('lbl-font-size') as HTMLSpanElement).textContent = String(fontSize);
 
+    const glossFontSize = Number(
+      (document.getElementById('rng-gloss-font-size') as HTMLInputElement | null)?.value || 11
+    );
+    const lblGlossSize = document.getElementById('lbl-gloss-font-size') as HTMLSpanElement | null;
+    if (lblGlossSize) lblGlossSize.textContent = String(glossFontSize);
+
     const showSentenceTranslation =
       (document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null)?.checked ?? true;
     const showInlineGloss =
@@ -1386,6 +1399,9 @@ function setupEventListeners(): void {
     );
     document
       .getElementById('row-hsk-gloss-hide')
+      ?.classList.toggle('hidden', !showInlineGloss);
+    document
+      .getElementById('row-gloss-font-size')
       ?.classList.toggle('hidden', !showInlineGloss);
     captionLookup?.close();
 
@@ -1403,6 +1419,7 @@ function setupEventListeners(): void {
       hideLookupThreshold,
       enableLevelColor: (document.getElementById('chk-high-color') as HTMLInputElement).checked,
       zhFontSize: fontSize,
+      glossFontSize,
       liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value,
       fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value,
       meetingContext: (document.getElementById('inp-context') as HTMLInputElement).value.trim(),
@@ -1439,6 +1456,7 @@ function setupEventListeners(): void {
     'chk-show-sentence-trans',
     'chk-show-inline-gloss',
     'sel-hsk-gloss-hide',
+    'rng-gloss-font-size',
     'chk-high-color',
     'rng-font-size',
     'sel-live-model',

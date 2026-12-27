@@ -1,5 +1,3 @@
-import * as OpenCCCN2T from 'opencc-js/cn2t';
-
 export const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 export const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 export const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo';
@@ -25,8 +23,9 @@ const HALLUCINATION_PHRASES = [
 
 let toTraditionalFn: ((text: string) => string) | null = null;
 
-function convertToTraditional(text: string): string {
+async function convertToTraditional(text: string): Promise<string> {
   if (!toTraditionalFn) {
+    const OpenCCCN2T = await import('opencc-js/cn2t');
     toTraditionalFn = OpenCCCN2T.Converter({ from: 'cn', to: 'twp' });
   }
   return toTraditionalFn(text);
@@ -197,8 +196,7 @@ export async function transcribeWithGroqWhisper(
           : 'Groq rate limit exceeded (HTTP 429)'
       );
     }
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Groq HTTP ${res.status}${errText ? `: ${errText.slice(0, 160)}` : ''}`);
+    throw new Error(`Groq HTTP ${res.status}`);
   }
 
   const data = (await res.json()) as {
@@ -212,7 +210,7 @@ export async function transcribeWithGroqWhisper(
   }
 
   const finalText =
-    options.sourceLang === 'zh-TW' ? convertToTraditional(rawText).trim() : rawText;
+    options.sourceLang === 'zh-TW' ? (await convertToTraditional(rawText)).trim() : rawText;
 
   return { text: finalText, filtered: false };
 }
@@ -264,7 +262,7 @@ export async function testGroqApiKey(
   } catch (err) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : String(err)
+      message: (err instanceof Error ? err.message : String(err)).split(cleanKey).join('[REDACTED]')
     };
   } finally {
     clearTimeout(timer);

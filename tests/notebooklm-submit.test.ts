@@ -7,32 +7,8 @@ import {
 } from '../src/content-notebooklm/index';
 import { isValidNotebookLMUrl, PendingNotebookLMPayload } from '../src/shared/types';
 
-// Mock chrome.storage.local for content script tests
-const mockStore: Record<string, unknown> = {};
-(globalThis as unknown as { chrome: unknown }).chrome = {
-  storage: {
-    local: {
-      get: vi.fn(async (key: string | string[]) => {
-        if (Array.isArray(key)) {
-          const out: Record<string, unknown> = {};
-          for (const k of key) out[k] = mockStore[k];
-          return out;
-        }
-        return { [key]: mockStore[key] };
-      }),
-      set: vi.fn(async (obj: Record<string, unknown>) => {
-        Object.assign(mockStore, obj);
-      }),
-      remove: vi.fn(async (key: string) => {
-        delete mockStore[key];
-      })
-    },
-    onChanged: {
-      addListener: vi.fn(),
-      removeListener: vi.fn()
-    }
-  }
-};
+const sendMessage = vi.fn(async () => ({ ok: true }));
+vi.stubGlobal('chrome', { runtime: { sendMessage } });
 
 describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
   let clipboardText = '';
@@ -72,7 +48,7 @@ describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
       createdAt: Date.now()
     };
 
-    mockStore.mbt_notebooklm_payload_v1 = payload;
+
 
     // Mount card by triggering storage listener or simulating empty page without Add Source button (fast timeout check)
     vi.useFakeTimers();
@@ -150,7 +126,7 @@ describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
       targetNotebookUrl: 'https://notebook.google.com/notebook/788cffdf-80f4-4141-8ec5-1899df6b8ded',
       createdAt: Date.now()
     };
-    mockStore.mbt_notebooklm_payload_v1 = payload;
+
 
     vi.useFakeTimers();
     const p = runAutoFlowWithFallback(payload);
@@ -201,7 +177,7 @@ describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
       targetNotebookUrl: 'https://notebook.google.com/notebook/788cffdf-80f4-4141-8ec5-1899df6b8ded',
       createdAt: Date.now()
     };
-    mockStore.mbt_notebooklm_payload_v1 = payload;
+
 
     vi.useFakeTimers();
     mountNotebookLMCard(payload);
@@ -211,6 +187,7 @@ describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
     await vi.advanceTimersByTimeAsync(2500);
     await p;
 
+    expect(sendMessage).toHaveBeenCalledWith({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
     // Popup shows success right after insert
     expect(document.getElementById('mbt-notebooklm-helper-host')).not.toBeNull();
 

@@ -1,7 +1,18 @@
-import type { ExtensionSettings, WordLookupMode } from './types';
-
+import type { CaptionSettings } from './content-settings';
+import type { WordLookupMode } from './types';
 import type { CaptionMeaning } from './dictionary-types';
-import { renderDictionaryEntry } from './dictionary-popup';
+import {
+  LookupPopup,
+  snapshotRect,
+  type LookupDetailsPayload,
+  type LookupPopupCallbacks,
+  type LookupVocabularyPayload,
+  type RectSnapshot
+} from './dictionary-popup';
+import { defaultLearningRuntimeClient } from './learning-runtime-client';
+
+export type { LookupDetailsPayload, LookupPopupCallbacks, LookupVocabularyPayload };
+export { LookupPopup };
 
 interface LookupChoice {
   word: string;
@@ -11,26 +22,6 @@ interface LookupChoice {
   tokens: HTMLElement[];
   tokenWords: string[];
   anchorOffset: number;
-}
-
-interface RectSnapshot {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  width: number;
-  height: number;
-}
-
-function snapshotRect(rect: DOMRect | RectSnapshot): RectSnapshot {
-  return {
-    left: rect.left,
-    top: rect.top,
-    right: rect.right,
-    bottom: rect.bottom,
-    width: rect.width,
-    height: rect.height
-  };
 }
 
 const TOKEN = '[data-lookup-word]';
@@ -43,73 +34,6 @@ const tokenWord = (node: HTMLElement | null): string =>
 
 const tokenPinyin = (node: HTMLElement | null): string =>
   node?.dataset.lookupPinyin ?? node?.dataset.captionPinyin ?? '';
-
-const popupStyles = `
-  [data-lookup-word] { cursor: help; }
-  [data-lookup-word]:focus-visible, [data-lookup-active] {
-    outline: 2px solid #38bdf8;
-    outline-offset: 2px;
-    border-radius: 3px;
-  }
-  .mbt-lookup {
-    all: initial;
-    box-sizing: border-box;
-    position: fixed;
-    z-index: 2147483647;
-    width: min(360px, calc(100vw - 16px));
-    max-height: calc(100vh - 16px);
-    overflow: auto;
-    overscroll-behavior: contain;
-    padding: 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    background: #fff;
-    color: #0f172a;
-    box-shadow: 0 10px 30px #02061745;
-    font: 14px/1.45 system-ui, sans-serif;
-    user-select: text;
-  }
-  .mbt-lookup[hidden] { display: none; }
-  .mbt-lookup header { display: flex; align-items: flex-start; gap: 8px; }
-  .mbt-lookup strong { font-size: 21px; overflow-wrap: anywhere; }
-  .mbt-lookup button {
-    color: #0f172a;
-    background: #f1f5f9;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 2px 7px;
-    font: inherit;
-    cursor: pointer;
-  }
-  .mbt-lookup button:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
-  .mbt-lookup button[aria-pressed="true"] { border-color: #0369a1; background: #e0f2fe; }
-  .mbt-lookup .mbt-lookup-close { margin-inline-start: auto; }
-  .mbt-lookup .mbt-lookup-pinyin { color: #475569; }
-  .mbt-lookup .mbt-lookup-options { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
-  .mbt-lookup .mbt-lookup-result { margin-top: 6px; overflow-wrap: anywhere; }
-  .mbt-lookup :is(ul, ol) { margin: 4px 0 0; padding-inline-start: 22px; }
-  .mbt-lookup li { margin-block: 3px; }
-  .mbt-lookup :is(h3, h4) { margin: 9px 0 0; }
-  .mbt-lookup h3 { font-size: 13px; color: #475569; }
-  .mbt-lookup h4 { font-size: 15px; color: #075985; }
-  .mbt-lookup .mbt-lookup-example { display: block; color: #475569; }
-  .mbt-lookup .mbt-lookup-tag {
-    color: #334155;
-    background: #e2e8f0;
-    border-radius: 4px;
-    padding-inline: 4px;
-    font: 11px/1.5 system-ui, sans-serif;
-  }
-  .mbt-lookup .mbt-lookup-translate { margin-top: 5px; }
-  .mbt-lookup .mbt-lookup-context {
-    background: #e0f2fe;
-    border-radius: 6px;
-    padding: 6px 8px;
-    margin-block: 6px;
-  }
-  .mbt-lookup :is(footer, summary) { margin-top: 6px; color: #475569; font-size: 12px; }
-  .mbt-lookup :is(summary, a) { cursor: pointer; color: #075985; }
-`;
 
 export function markLookupToken(
   node: HTMLElement,
@@ -136,12 +60,7 @@ async function requestMeaning(
   candidates?: string[],
   targetLang = 'vi'
 ): Promise<CaptionMeaning> {
-  const response = await chrome.runtime.sendMessage({
-    type: 'LOOKUP_WORD', word, targetLang, ...(candidates?.length ? { candidates } : {})
-  });
-  if (response?.ok && Array.isArray(response.readings) && response.readings.length) return response;
-  if (response?.ok && typeof response.meaning === 'string' && response.meaning.trim()) return response;
-  throw new Error('Lookup unavailable');
+  return defaultLearningRuntimeClient.lookupWord(word, { candidates, targetLang });
 }
 
 function nextWordContext(token: HTMLElement, direction: 'previous' | 'next'): string {
@@ -154,9 +73,7 @@ function nextWordContext(token: HTMLElement, direction: 'previous' | 'next'): st
 }
 
 async function translateReading(word: string, pinyin: string): Promise<string[]> {
-  const response = await chrome.runtime.sendMessage({ type: 'TRANSLATE_DICTIONARY_SENSES', word, pinyin });
-  if (!response?.ok || !Array.isArray(response.senses)) throw new Error('Translation unavailable');
-  return response.senses;
+  return defaultLearningRuntimeClient.translateDictionarySenses(word, pinyin);
 }
 
 function lookupChoices(anchor: HTMLElement): LookupChoice[] {
@@ -195,31 +112,21 @@ function lookupChoices(anchor: HTMLElement): LookupChoice[] {
 }
 
 export class CaptionLookup {
-  private readonly popup: HTMLElement;
-  private readonly style: HTMLStyleElement;
-  private readonly headword: HTMLElement;
-  private readonly pinyin: HTMLElement;
-  private readonly options: HTMLElement;
-  private readonly result: HTMLElement;
-  private readonly closeButton: HTMLButtonElement;
+  private readonly popup: LookupPopup;
   private readonly observer: MutationObserver;
-  private readonly popupResize: ResizeObserver;
   private readonly win: Window;
   private readonly listeners = new AbortController();
-  private isOpen = false;
   private anchor: HTMLElement | null = null;
   private anchorItem: HTMLElement | null = null;
   private anchorItemKey: { attr: 'data-seg-id' | 'data-group-id'; value: string } | null = null;
   private anchorWord = '';
   private anchorTokenIndex = -1;
   private lastAnchorRect: RectSnapshot | null = null;
-  private popupHovering = false;
+  private openedByClick = false;
   private choices: LookupChoice[] = [];
   private selected?: LookupChoice;
-  private request = 0;
   private hoverTimer?: number;
   private closeTimer?: number;
-  private pinned = false;
 
   private readonly lookup: (word: string, candidates?: string[]) => Promise<CaptionMeaning>;
   private readonly translateSenses: (word: string, pinyin: string) => Promise<string[]>;
@@ -227,63 +134,35 @@ export class CaptionLookup {
   constructor(
     private readonly captions: HTMLElement,
     mount: HTMLElement | ShadowRoot,
-    private readonly settings: () => ExtensionSettings,
+    private readonly settings: () => CaptionSettings,
     lookup?: (word: string, candidates?: string[]) => Promise<CaptionMeaning>,
-    translateSenses?: (word: string, pinyin: string) => Promise<string[]>
+    translateSenses?: (word: string, pinyin: string) => Promise<string[]>,
+    callbacks?: LookupPopupCallbacks
   ) {
     this.lookup =
       lookup ?? ((word, candidates) => requestMeaning(word, candidates, this.settings().targetLang || 'vi'));
     this.translateSenses = translateSenses ?? translateReading;
     const doc = mount.ownerDocument;
     this.win = doc.defaultView!;
-    this.style = doc.createElement('style');
-    this.style.textContent = popupStyles;
-    this.popup = doc.createElement('section');
-    this.popup.className = 'mbt-lookup';
-    this.popup.hidden = true;
-    this.popup.setAttribute('role', 'region');
-    const header = doc.createElement('header');
-    this.headword = doc.createElement('strong');
-    this.closeButton = doc.createElement('button');
-    this.closeButton.type = 'button';
-    this.closeButton.className = 'mbt-lookup-close';
-    this.closeButton.textContent = '×';
-    this.closeButton.addEventListener('click', () => this.close(true));
-    header.append(this.headword, this.closeButton);
 
-    this.pinyin = doc.createElement('div');
-    this.pinyin.className = 'mbt-lookup-pinyin';
-    this.options = doc.createElement('div');
-    this.options.className = 'mbt-lookup-options';
-    this.result = doc.createElement('div');
-    this.result.className = 'mbt-lookup-result';
-    this.result.setAttribute('role', 'status');
-    this.popup.append(header, this.pinyin, this.options, this.result);
-    mount.append(this.style, this.popup);
+    this.popup = new LookupPopup(mount, settings, callbacks, {
+      isEventInsideTarget: (event) => {
+        const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+        return path.some((node) => this.token(node)) || Boolean(this.token(event.target));
+      },
+      getAnchorRect: () => this.resolveAnchorRect(),
+      onMouseEnterPopup: () => this.win.clearTimeout(this.closeTimer),
+      onMouseLeavePopup: () => this.scheduleClose(),
+      onClosed: (restoreFocus) => this.resetState(restoreFocus)
+    });
 
     this.observer = new MutationObserver(this.onCaptionsMutated);
-    this.popupResize = new ResizeObserver(this.position);
-    this.popupResize.observe(this.popup);
     const signal = this.listeners.signal;
     captions.addEventListener('mouseover', this.onOver, { signal });
     captions.addEventListener('mouseout', this.onOut, { signal });
     captions.addEventListener('click', this.onClick, { signal });
     captions.addEventListener('keydown', this.onKey, { signal });
-    captions.addEventListener('scroll', this.position, { signal });
-    this.popup.addEventListener('mouseenter', () => {
-      this.popupHovering = true;
-      this.win.clearTimeout(this.closeTimer);
-    }, { signal });
-    this.popup.addEventListener('mouseleave', () => {
-      this.popupHovering = false;
-      this.scheduleClose();
-    }, { signal });
-    this.popup.addEventListener('keydown', this.onKey, { signal });
-    this.win.addEventListener('resize', this.position, { signal });
-    this.win.addEventListener('pointerdown', this.onOutsidePress, { signal });
-    this.win.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.isOpen) this.close();
-    }, { signal });
+    captions.addEventListener('scroll', () => this.popup.reposition(), { signal, passive: true });
   }
 
   private token(target: EventTarget | null): HTMLElement | null {
@@ -293,18 +172,22 @@ export class CaptionLookup {
 
   private readonly onOver = (event: MouseEvent): void => {
     const word = this.token(event.target);
-    if (!word || word === this.token(event.relatedTarget) || this.settings().wordLookupMode !== 'hover') return;
+    const canHover = () => this.settings().wordLookupMode === 'hover' ||
+      (event.altKey && this.settings().wordLookupMode === 'click');
+    if (!word || word === this.token(event.relatedTarget) || !canHover()) return;
     this.win.clearTimeout(this.hoverTimer);
     this.win.clearTimeout(this.closeTimer);
-    if (word === this.anchor || this.pinned) return;
+    if (word === this.anchor || this.popup.isPinned()) return;
     this.hoverTimer = this.win.setTimeout(() => {
-      if (this.captions.contains(word) && this.settings().wordLookupMode === 'hover') this.open(word);
+      if (this.captions.contains(word) && canHover()) {
+        this.open(word, false);
+      }
     }, HOVER_DELAY_MS);
   };
 
   private readonly scheduleClose = (): void => {
     this.win.clearTimeout(this.closeTimer);
-    if (this.isOpen && !this.pinned) {
+    if (this.popup.isOpen() && !this.popup.isPinned() && !this.openedByClick && !this.popup.isHovering()) {
       this.closeTimer = this.win.setTimeout(() => this.close(), CLOSE_DELAY_MS);
     }
   };
@@ -313,7 +196,7 @@ export class CaptionLookup {
     const word = this.token(event.target);
     if (!word || word === this.token(event.relatedTarget)) return;
     this.win.clearTimeout(this.hoverTimer);
-    if (!this.popup.contains(event.relatedTarget as Node | null)) this.scheduleClose();
+    if (!this.popup.element.contains(event.relatedTarget as Node | null)) this.scheduleClose();
   };
 
   private readonly onClick = (event: MouseEvent): void => {
@@ -324,9 +207,11 @@ export class CaptionLookup {
   };
 
   private readonly onKey = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && this.isOpen) {
-      event.stopPropagation();
-      this.close(true);
+    if (event.key === 'Escape' && this.popup.isOpen()) {
+      if (!this.popup.isPinned()) {
+        event.stopPropagation();
+        this.close(true);
+      }
       return;
     }
     const word = this.token(event.target);
@@ -334,13 +219,7 @@ export class CaptionLookup {
     event.preventDefault();
     event.stopPropagation();
     this.open(word, true);
-    this.closeButton.focus();
-  };
-
-  private readonly onOutsidePress = (event: PointerEvent): void => {
-    if (!this.isOpen) return;
-    const path = event.composedPath();
-    if (!path.includes(this.popup) && !path.some((node) => this.token(node))) this.close();
+    this.popup.closeButton.focus();
   };
 
   private clearActiveHighlights(): void {
@@ -387,14 +266,14 @@ export class CaptionLookup {
   }
 
   private readonly onCaptionsMutated = (): void => {
-    if (!this.isOpen) return;
+    if (!this.popup.isOpen()) return;
     if (!this.captions.isConnected) {
       this.close();
       return;
     }
     if (this.anchor && this.captions.contains(this.anchor)) {
       // Keep the popup open even if adjacent live tokens change; just update positioning.
-      this.position();
+      this.popup.reposition();
       return;
     }
 
@@ -427,11 +306,11 @@ export class CaptionLookup {
       this.anchorTokenIndex = bestIndex;
       this.rebindChoices(contextTokens, contextTokens.indexOf(bestToken));
       this.applyActiveHighlights();
-      this.position();
+      this.popup.reposition();
       return;
     }
 
-    if (!this.pinned && !this.popupHovering) {
+    if (!this.popup.isPinned() && !this.popup.isHovering() && !this.openedByClick) {
       this.close();
       return;
     }
@@ -440,17 +319,48 @@ export class CaptionLookup {
       return;
     }
 
-    // Keep pinned/hovered popups open at the last anchor position if ASR edits or merges the clicked word.
+    // Keep clicked/pinned/hovered popups open at the last anchor position if ASR edits or merges the clicked word.
     this.clearActiveHighlights();
     this.anchor = null;
-    this.position();
+    this.popup.reposition();
   };
 
-  private open(anchor: HTMLElement, pinned = false): void {
+  private resolveAnchorRect(): RectSnapshot | null {
+    if (this.anchor && this.captions.contains(this.anchor)) {
+      const liveRect = this.anchor.getBoundingClientRect();
+      const clip = this.captions.getBoundingClientRect();
+      if (clip.height && (liveRect.bottom <= clip.top || liveRect.top >= clip.bottom)) {
+        if (!this.popup.isPinned()) {
+          this.close();
+          return null;
+        }
+        return this.lastAnchorRect;
+      }
+      this.lastAnchorRect = snapshotRect(liveRect);
+      return this.lastAnchorRect;
+    }
+    return this.lastAnchorRect;
+  }
+
+  private buildContextSentence(choice: LookupChoice): string {
+    const scope = this.resolveAnchorItem();
+    const explicitSource = scope?.dataset.sourceText || scope?.dataset.copySource;
+    if (explicitSource?.trim()) {
+      return explicitSource.trim();
+    }
+    if (scope) {
+      const tokens = Array.from(scope.querySelectorAll<HTMLElement>(CONTEXT_TOKEN))
+        .map((node) => tokenWord(node))
+        .filter(Boolean);
+      if (tokens.length > 0) return tokens.join('');
+    }
+    return `${choice.before}${choice.word}${choice.after}`;
+  }
+
+  private open(anchor: HTMLElement, openedByClick: boolean): void {
     this.close();
-    this.isOpen = true;
     this.anchor = anchor;
-    this.pinned = pinned;
+    this.openedByClick = openedByClick;
     this.anchorWord = anchor.dataset.lookupWord ?? '';
     const item = anchor.closest<HTMLElement>('[data-seg-id], [data-group-id]');
     if (item && this.captions.contains(item)) {
@@ -465,11 +375,8 @@ export class CaptionLookup {
     this.anchorTokenIndex = scopeTokens.indexOf(anchor);
     this.lastAnchorRect = snapshotRect(anchor.getBoundingClientRect());
     this.choices = lookupChoices(anchor);
-    const en = this.settings().uiLocale === 'en';
-    this.popup.setAttribute('aria-label', en ? 'Chinese word lookup' : 'Tra nghĩa tiếng Trung');
-    this.closeButton.setAttribute('aria-label', en ? 'Close' : 'Đóng');
-    this.options.replaceChildren();
-    this.popup.hidden = false;
+
+    this.popup.openShell(this.lastAnchorRect, false);
     this.observer.observe(this.captions, { childList: true, subtree: true });
     void this.showMeaning(this.choices[this.choices.length - 1], true);
   }
@@ -478,17 +385,19 @@ export class CaptionLookup {
     this.clearActiveHighlights();
     this.selected = choice;
     this.applyActiveHighlights();
-    this.headword.textContent = choice.word;
-    this.pinyin.textContent = choice.pinyin;
+    this.popup.setHeadword(choice.word, choice.pinyin, this.buildContextSentence(choice));
   }
 
   private renderChoices(preferred: LookupChoice): void {
     const en = this.settings().uiLocale === 'en';
+    this.popup.optionsContainer.replaceChildren();
     for (const count of [1, 2, 3]) {
-      const choice = preferred.tokens.length === count ? preferred :
-        this.choices.find(({ tokens }) => tokens.length === count);
+      const choice =
+        preferred.tokens.length === count
+          ? preferred
+          : this.choices.find(({ tokens }) => tokens.length === count);
       if (!choice || this.choices.length === 1) continue;
-      const button = this.popup.ownerDocument.createElement('button');
+      const button = this.popup.element.ownerDocument.createElement('button');
       button.type = 'button';
       button.dataset.count = String(count);
       const label = en ? `${count} ${count === 1 ? 'word' : 'words'}` : `${count} từ`;
@@ -497,126 +406,90 @@ export class CaptionLookup {
       button.addEventListener('click', () => {
         if (choice !== this.selected) void this.showMeaning(choice);
       });
-      this.options.append(button);
+      this.popup.optionsContainer.append(button);
     }
   }
 
   private async showMeaning(choice: LookupChoice, auto = false): Promise<void> {
-    const request = ++this.request;
+    const requestId = this.popup.nextRequestId();
     const en = this.settings().uiLocale === 'en';
     this.selectChoice(choice);
     if (auto) this.renderChoices(choice);
-    this.options.querySelectorAll('button').forEach((button) => {
+    this.popup.optionsContainer.querySelectorAll('button').forEach((button) => {
       button.setAttribute('aria-pressed', String(Number(button.dataset.count) === choice.tokens.length));
     });
-    this.result.textContent = en ? 'Looking up…' : 'Đang tra nghĩa…';
-    this.position();
+    this.popup.showLoading(en);
 
     try {
-      const candidates = auto ? this.choices.filter((candidate) => candidate !== choice).map(({ word }) => word) : [];
-      const meaning = candidates.length ? await this.lookup(choice.word, candidates) : await this.lookup(choice.word);
-      if (request !== this.request || !this.isOpen) return;
+      const candidates = auto
+        ? this.choices.filter((candidate) => candidate !== choice).map(({ word }) => word)
+        : [];
+      const meaning = candidates.length
+        ? await this.lookup(choice.word, candidates)
+        : await this.lookup(choice.word);
+      if (!this.popup.isCurrentRequest(requestId)) return;
+
       if ('readings' in meaning) {
         const matched = auto ? this.choices.find(({ word }) => word === meaning.word) ?? choice : choice;
         this.selectChoice(matched);
-        const pinyin = this.pinyin.textContent ?? '';
-        this.pinyin.textContent = '';
         const firstToken = matched.tokens[0];
         const lastToken = matched.tokens[matched.tokens.length - 1];
-        const before = firstToken && this.captions.contains(firstToken)
-          ? nextWordContext(firstToken, 'previous')
-          : matched.before;
-        const after = lastToken && this.captions.contains(lastToken)
-          ? nextWordContext(lastToken, 'next')
-          : matched.after;
-        renderDictionaryEntry(this.result, meaning, { before, after, pinyin }, en,
-          (reading) => this.translateSenses(meaning.word, reading));
+        const before =
+          firstToken && this.captions.contains(firstToken)
+            ? nextWordContext(firstToken, 'previous')
+            : matched.before;
+        const after =
+          lastToken && this.captions.contains(lastToken)
+            ? nextWordContext(lastToken, 'next')
+            : matched.after;
+        this.popup.showDictionaryEntry(
+          meaning,
+          { before, after, pinyin: matched.pinyin },
+          en,
+          (reading) => this.translateSenses(meaning.word, reading)
+        );
         if (matched !== choice) {
-          this.options.replaceChildren();
           this.renderChoices(matched);
         }
       } else {
-        this.renderMachineMeaning(meaning, choice.tokens.length, en);
+        this.popup.showMachineMeaning(meaning, choice.tokens.length, en);
       }
     } catch {
-      if (request !== this.request || !this.isOpen) return;
-      this.result.textContent = en ? 'Meaning unavailable. Try again.' : 'Chưa tra được nghĩa. Hãy thử lại.';
+      if (!this.popup.isCurrentRequest(requestId)) return;
+      this.popup.showError(en);
     }
-    this.position();
   }
 
-  private renderMachineMeaning(
-    meaning: Exclude<CaptionMeaning, { readings: unknown }>, count: number, en: boolean
-  ): void {
-    const document = this.popup.ownerDocument;
-    const label = document.createElement('h3');
-    label.textContent = en ? (count > 1 ? 'Phrase translation' : 'Machine translation') :
-      (count > 1 ? 'Bản dịch cụm' : 'Bản dịch máy');
-    this.result.replaceChildren(label, document.createTextNode(meaning.meaning));
-    if (!meaning.details?.length) return;
-    const list = document.createElement('ul');
-    for (const detail of meaning.details) {
-      const item = document.createElement('li');
-      item.textContent = detail;
-      list.append(item);
-    }
-    this.result.append(list);
-  }
-
-  private readonly position = (): void => {
-    if (!this.isOpen) return;
-    let rect: RectSnapshot;
-    if (this.anchor && this.captions.contains(this.anchor)) {
-      const liveRect = this.anchor.getBoundingClientRect();
-      const clip = this.captions.getBoundingClientRect();
-      if (clip.height && (liveRect.bottom <= clip.top || liveRect.top >= clip.bottom)) {
-        this.close();
-        return;
-      }
-      rect = snapshotRect(liveRect);
-      this.lastAnchorRect = rect;
-    } else if (this.lastAnchorRect) {
-      rect = this.lastAnchorRect;
-    } else {
-      return;
-    }
-    const gap = 8;
-    const width = this.popup.offsetWidth;
-    const height = this.popup.offsetHeight;
-    const bottom = rect.bottom + gap;
-    const above = rect.top - gap - height;
-    const preferredTop = bottom + height <= this.win.innerHeight - gap || above < gap
-      ? bottom : above;
-    this.popup.style.left = `${Math.max(gap, Math.min(rect.left, this.win.innerWidth - width - gap))}px`;
-    this.popup.style.top = `${Math.max(gap, Math.min(preferredTop, this.win.innerHeight - height - gap))}px`;
-  };
-
-  close(restoreFocus = false): void {
+  private resetState(restoreFocus: boolean): void {
     this.win.clearTimeout(this.hoverTimer);
     this.win.clearTimeout(this.closeTimer);
     this.observer.disconnect();
-    this.request += 1;
-    if (restoreFocus && this.anchor && this.captions.contains(this.anchor)) this.anchor.focus();
+    if (restoreFocus && this.anchor && this.captions.contains(this.anchor)) {
+      this.anchor.focus();
+    }
     this.clearActiveHighlights();
-    this.isOpen = false;
     this.anchor = null;
     this.anchorItem = null;
     this.anchorItemKey = null;
     this.anchorWord = '';
     this.anchorTokenIndex = -1;
     this.lastAnchorRect = null;
-    this.popupHovering = false;
-    this.pinned = false;
+    this.openedByClick = false;
     this.selected = undefined;
     this.choices = [];
-    this.popup.hidden = true;
+  }
+
+  close(restoreFocus = false): void {
+    if (this.popup.isOpen()) {
+      this.popup.close(restoreFocus);
+    } else {
+      this.resetState(false);
+    }
   }
 
   dispose(): void {
     this.close();
     this.listeners.abort();
-    this.popupResize.disconnect();
-    this.popup.remove();
-    this.style.remove();
+    this.popup.dispose();
   }
 }

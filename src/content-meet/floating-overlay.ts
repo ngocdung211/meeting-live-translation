@@ -1,20 +1,18 @@
-import {
-  AnalyzedToken,
-  analyzeChineseSentence,
-  evaluateTokenVisualStyle
-} from '../shared/chinese-nlp';
-import { CaptionLookup, markLookupToken } from '../shared/caption-lookup';
-import { glossItemKey, InlineGlossClient } from '../shared/inline-gloss';
-import { saveSettings } from '../shared/storage';
+import { normalizeForMatch } from '../shared/segmenter';
+import { CaptionLookup } from '../shared/caption-lookup';
+import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
+import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
+import { type CaptionSettings, saveSettings } from '../shared/content-settings';
 import {
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_OVERLAY_WIDTH,
-  ExtensionSettings,
   TranscriptSegment
 } from '../shared/types';
 
 export interface OverlayCallbacks {
   onToggleMeetCC?: () => void;
+  platformName?: string;
+  playerStyle?: string;
 }
 
 declare global {
@@ -37,9 +35,41 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const EMPTY_SET = new Set<string>();
-const CLAUSE_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
 const CLAUSE_TEXT_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
+const NON_CONTAINER_FULLSCREEN_TAGS = new Set([
+  'VIDEO',
+  'IFRAME',
+  'IMG',
+  'CANVAS',
+  'SVG',
+  'AUDIO'
+]);
+
+type PopoverCapableElement = HTMLDivElement & {
+  showPopover?: () => void;
+  hidePopover?: () => void;
+};
+
+type DocumentWithFullscreen = Document & {
+  webkitFullscreenElement?: Element | null;
+};
+
+function getFullscreenElement(doc: Document = document): Element | null {
+  let current: Element | null =
+    doc.fullscreenElement ?? (doc as DocumentWithFullscreen).webkitFullscreenElement ?? null;
+  while (current?.shadowRoot?.fullscreenElement) {
+    current = current.shadowRoot.fullscreenElement;
+  }
+  return current;
+}
+
+function canMountOverlayInside(el: Element): el is HTMLElement {
+  return (
+    el instanceof HTMLElement &&
+    !NON_CONTAINER_FULLSCREEN_TAGS.has(el.tagName) &&
+    !el.shadowRoot
+  );
+}
 
 export function clampBoxPosition(
   left: number,
@@ -319,8 +349,12 @@ const SHARED_SUBTITLE_CSS = `
 `;
 
 export class FloatingSubtitleOverlay {
-  private hostEl: HTMLDivElement;
+  private static activeInstance: FloatingSubtitleOverlay | null = null;
+
+  private hostEl: PopoverCapableElement;
   private shadow: ShadowRoot;
+  private disposed = false;
+  private popoverActive = false;
   private boxEl!: HTMLDivElement;
   private dragZoneEl!: HTMLDivElement;
   private resetPosBtnEl!: HTMLButtonElement;
@@ -336,21 +370,23 @@ export class FloatingSubtitleOverlay {
   // Picture-in-Picture window state
   private pipWindow: Window | null = null;
   private pipRootEl: HTMLDivElement | null = null;
+  private pendingPipScroll: HTMLDivElement | null = null;
   private pipScrollEl: HTMLDivElement | null = null;
   private pipJumpBtnEl: HTMLButtonElement | null = null;
   private pipAutoScroll = true;
   private readonly captionLookup: CaptionLookup;
   private pipCaptionLookup: CaptionLookup | null = null;
-  private readonly inlineGloss = new InlineGlossClient();
+  private readonly captionSentenceTranslator: CaptionSentenceTranslator;
+  private pipCaptionSentenceTranslator: CaptionSentenceTranslator | null = null;
+  private readonly tokenRenderer = new CaptionTokenRenderer({ prefix: 'mbt' });
 
-  private settings: ExtensionSettings;
+  private settings: CaptionSettings;
   private callbacks: OverlayCallbacks;
   private segments: TranscriptSegment[] = [];
   private autoScroll = true;
   private inActiveRoom = true;
   private captionDetected = false;
   private visualSettingsKey = '';
-  private tokenCache = new Map<string, AnalyzedToken[]>();
 
   // Dragging state
   private isDragging = false;
@@ -358,7 +394,26 @@ export class FloatingSubtitleOverlay {
   private dragOffsetY = 0;
   private customPos: { left: number; top: number } | null = null;
 
-  constructor(initialSettings: ExtensionSettings, callbacks: OverlayCallbacks = {}) {
+  private readonly handleWindowResize = (): void => {
+    if (!this.disposed) {
+      this.clampCurrentPositionToViewport();
+    }
+  };
+
+  private readonly handleFullscreenChange = (): void => {
+    if (this.disposed) return;
+    this.syncHostMount(true);
+    this.captionLookup.close();
+    this.clampCurrentPositionToViewport();
+    // Chrome may finalize fullscreen viewport dimensions on the next animation frame.
+    requestAnimationFrame(() => {
+      if (!this.disposed) {
+        this.clampCurrentPositionToViewport();
+      }
+    });
+  };
+
+  constructor(initialSettings: CaptionSettings, callbacks: OverlayCallbacks = {}) {
     this.settings = initialSettings;
     this.callbacks = callbacks;
 
@@ -372,23 +427,160 @@ export class FloatingSubtitleOverlay {
       };
     }
 
+    FloatingSubtitleOverlay.activeInstance?.dispose();
     const existing = document.getElementById('mbt-overlay-host');
     if (existing) existing.remove();
+    FloatingSubtitleOverlay.activeInstance = this;
 
-    this.hostEl = document.createElement('div');
+    this.hostEl = document.createElement('div') as PopoverCapableElement;
     this.hostEl.id = 'mbt-overlay-host';
+    this.applyHostResetStyles();
+    // Isolate click/dblclick inside the shadow host from parent fullscreen players (e.g. YouTube #movie_player).
+    this.hostEl.addEventListener('click', (e) => e.stopPropagation());
+    this.hostEl.addEventListener('dblclick', (e) => e.stopPropagation());
     this.shadow = this.hostEl.attachShadow({ mode: 'open' });
     this.buildDOM();
-    this.captionLookup = new CaptionLookup(this.scrollEl, this.shadow, () => this.settings);
-    document.documentElement.appendChild(this.hostEl);
+    this.captionLookup = new CaptionLookup(
+      this.scrollEl,
+      this.shadow,
+      () => this.settings,
+      undefined,
+      undefined,
+      { getSourceUrl: () => window.location.href }
+    );
+    this.captionSentenceTranslator = new CaptionSentenceTranslator(
+      this.scrollEl,
+      this.shadow,
+      () => this.settings,
+      { getSourceUrl: () => window.location.href }
+    );
+    this.syncHostMount();
+    document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', this.handleFullscreenChange);
     this.applySettings(initialSettings);
   }
 
-  private computeVisualSettingsKey(s: ExtensionSettings): string {
+  private applyHostResetStyles(): void {
+    // Keep the host out of Meet's flex/grid flow and suppress UA [popover] chrome when used as Top Layer fallback.
+    Object.assign(this.hostEl.style, {
+      position: 'fixed',
+      inset: 'auto',
+      top: '0px',
+      left: '0px',
+      width: '0px',
+      height: '0px',
+      margin: '0px',
+      padding: '0px',
+      border: '0px',
+      overflow: 'visible',
+      background: 'transparent',
+      zIndex: '2147483646'
+    });
+  }
+
+  private deactivatePopover(): void {
+    if (!this.popoverActive && !this.hostEl.hasAttribute('popover')) {
+      return;
+    }
+    try {
+      this.hostEl.hidePopover?.();
+    } catch {
+      // Ignore if element is already detached or not in an open popover state.
+    }
+    this.hostEl.removeAttribute('popover');
+    this.popoverActive = false;
+  }
+
+  private activatePopover(forceReenter: boolean): void {
+    if (typeof this.hostEl.showPopover !== 'function') {
+      return;
+    }
+    this.hostEl.setAttribute('popover', 'manual');
+    if (forceReenter && this.popoverActive) {
+      try {
+        this.hostEl.hidePopover?.();
+      } catch {
+        // Ignore if already closed.
+      }
+      this.popoverActive = false;
+    }
+    try {
+      this.hostEl.showPopover();
+      this.popoverActive = true;
+    } catch {
+      this.popoverActive = false;
+    }
+  }
+
+  private syncHostMount(forceTopLayerReenter = false): void {
+    if (this.disposed) return;
+
+    if (this.callbacks.playerStyle) {
+      const player = document.getElementById('movie_player');
+      if (!player) {
+        this.hostEl.remove();
+        return;
+      }
+      if (this.hostEl.parentElement !== player) {
+        Object.assign(this.hostEl.style, {
+          position: 'absolute', inset: '0', width: '100%', height: '100%', zIndex: '40'
+        });
+        player.appendChild(this.hostEl);
+      }
+      return;
+    }
+    const fs = getFullscreenElement(document);
+    const usePopoverFallback = Boolean(fs && !canMountOverlayInside(fs));
+    const targetParent: HTMLElement =
+      fs && canMountOverlayInside(fs) ? fs : document.documentElement;
+
+    if (!usePopoverFallback) {
+      this.deactivatePopover();
+    }
+
+    if (this.hostEl.parentNode !== targetParent) {
+      // Reparenting resets scrollTop on scrollable descendants; preserve or re-pin it cleanly.
+      const prevScrollTop = this.scrollEl.scrollTop;
+      if (usePopoverFallback && this.popoverActive) {
+        this.deactivatePopover();
+      }
+      targetParent.appendChild(this.hostEl);
+      this.scrollEl.scrollTop = this.autoScroll ? this.scrollEl.scrollHeight : prevScrollTop;
+    }
+
+    if (usePopoverFallback) {
+      this.activatePopover(forceTopLayerReenter || !this.popoverActive);
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.noticeTimer) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+    document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+    document.removeEventListener('webkitfullscreenchange', this.handleFullscreenChange);
+    window.removeEventListener('resize', this.handleWindowResize);
+    this.deactivatePopover();
+    this.captionLookup.dispose();
+    this.captionSentenceTranslator.dispose();
+    this.pipCaptionSentenceTranslator?.dispose();
+    this.pipCaptionSentenceTranslator = null;
+    this.hostEl.remove();
+    if (FloatingSubtitleOverlay.activeInstance === this) {
+      FloatingSubtitleOverlay.activeInstance = null;
+    }
+  }
+
+  private computeVisualSettingsKey(s: CaptionSettings): string {
     return [
       s.sourceLang,
       s.targetLang,
       s.showPinyin,
+      s.zhFontSize,
+      JSON.stringify(s.readingAppearance),
       s.showSentenceTranslation,
       s.showInlineGloss,
       s.wordLookupMode,
@@ -406,6 +598,18 @@ export class FloatingSubtitleOverlay {
     style.textContent = `
       :host {
         all: initial;
+        position: fixed;
+        inset: auto;
+        top: 0;
+        left: 0;
+        width: 0;
+        height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: visible;
+        background: transparent;
+        z-index: 2147483646;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
       }
       .mbt-box {
@@ -568,10 +772,13 @@ export class FloatingSubtitleOverlay {
         display: none;
       }
       ${SHARED_SUBTITLE_CSS}
+      ${this.callbacks.playerStyle ?? ''}
     `;
 
     this.boxEl = document.createElement('div');
     this.boxEl.className = 'mbt-box';
+    // Prevent double-clicking inside the subtitle box from toggling Google Meet's fullscreen container.
+    this.boxEl.addEventListener('dblclick', (e) => e.stopPropagation());
 
     this.dragZoneEl = document.createElement('div');
     this.dragZoneEl.className = 'mbt-top-strip';
@@ -648,7 +855,7 @@ export class FloatingSubtitleOverlay {
     this.scrollEl.appendChild(this.emptyEl);
     this.boxEl.append(this.dragZoneEl, this.noticeEl, this.scrollEl, this.jumpBtnEl);
     this.setupResizers();
-    window.addEventListener('resize', () => this.clampCurrentPositionToViewport());
+    window.addEventListener('resize', this.handleWindowResize);
     this.shadow.append(style, this.boxEl);
   }
 
@@ -870,16 +1077,27 @@ export class FloatingSubtitleOverlay {
    * Opens or closes an Always-on-Top Document Picture-in-Picture window
    * so subtitles stay visible even when switching to Notion, Docs, Figma, or VS Code!
    */
+  private resetPipState(closeWindow: boolean): void {
+    this.pipCaptionLookup?.dispose();
+    this.pipCaptionLookup = null;
+    this.pipCaptionSentenceTranslator?.dispose();
+    this.pipCaptionSentenceTranslator = null;
+    const pipWin = this.pipWindow;
+    this.pipWindow = null;
+    this.pipRootEl = null;
+    this.pendingPipScroll = null;
+    this.pipScrollEl = null;
+    this.pipJumpBtnEl = null;
+    if (closeWindow && pipWin && !pipWin.closed) {
+      pipWin.close();
+    }
+    this.syncBoxVisibility();
+    this.renderSegmentsFull();
+  }
+
   public async togglePictureInPicture(): Promise<boolean> {
     if (this.pipWindow && !this.pipWindow.closed) {
-      this.pipCaptionLookup?.dispose();
-      this.pipCaptionLookup = null;
-      this.pipWindow.close();
-      this.pipWindow = null;
-      this.pipRootEl = null;
-      this.pipScrollEl = null;
-      this.pipJumpBtnEl = null;
-      this.syncBoxVisibility();
+      this.resetPipState(true);
       return false;
     }
 
@@ -950,17 +1168,24 @@ export class FloatingSubtitleOverlay {
     this.pipScrollEl = scroll;
     this.pipJumpBtnEl = pipJump;
 
-    const lookup = new CaptionLookup(scroll, pipWin.document.body, () => this.settings);
+    const lookup = new CaptionLookup(
+      scroll,
+      pipWin.document.body,
+      () => this.settings,
+      undefined,
+      undefined,
+      { getSourceUrl: () => window.location.href }
+    );
     this.pipCaptionLookup = lookup;
+    this.pipCaptionSentenceTranslator = new CaptionSentenceTranslator(
+      scroll,
+      pipWin.document.body,
+      () => this.settings,
+      { getSourceUrl: () => window.location.href }
+    );
     pipWin.addEventListener('pagehide', () => {
       if (this.pipCaptionLookup !== lookup) return;
-      lookup.dispose();
-      this.pipCaptionLookup = null;
-      this.pipWindow = null;
-      this.pipRootEl = null;
-      this.pipScrollEl = null;
-      this.pipJumpBtnEl = null;
-      this.syncBoxVisibility();
+      this.resetPipState(false);
     });
 
     this.applyCssVars(root);
@@ -968,6 +1193,20 @@ export class FloatingSubtitleOverlay {
     this.rebuildAllInContainer(scroll, this.pipAutoScroll);
     this.syncJumpButtonVisibility();
     return true;
+  }
+
+  public syncVideoCue(cue: string): boolean {
+    this.syncHostMount();
+    const latest = this.segments[this.segments.length - 1];
+    const source = normalizeForMatch(latest?.sourceText ?? '');
+    const current = normalizeForMatch(cue);
+    // Rolling captions can include the previous line or just the newest suffix.
+    const active = Boolean(source && current && latest.translatedText &&
+      (latest.status === 'done' || latest.status === 'draft') &&
+      (source.endsWith(current) || current.endsWith(source)));
+    this.setInActiveRoom(active);
+    return this.hostEl.isConnected && !this.boxEl.classList.contains('hidden') &&
+      this.segments.length > 0;
   }
 
   public setInActiveRoom(inRoom: boolean): void {
@@ -978,6 +1217,7 @@ export class FloatingSubtitleOverlay {
   }
 
   public setCaptionContainerDetected(detected: boolean, customMessage?: string): void {
+    this.syncHostMount();
     this.captionDetected = detected;
     if (this.segments.length > 0) return;
 
@@ -993,11 +1233,12 @@ export class FloatingSubtitleOverlay {
     }
 
     if (!detected && this.inActiveRoom) {
+      const platform = this.callbacks.platformName || 'Meet';
       this.emptyTextEl.textContent = '';
       this.emptyTextEl.classList.add('hidden');
       this.emptyActionBtnEl.textContent = isEn
-        ? 'Turn on Meet captions (or press C)'
-        : 'Chưa bật phụ đề trên Meet — Nhấn vào đây hoặc phím C để bật';
+        ? `Turn on ${platform} captions (or press C)`
+        : `Chưa bật phụ đề trên ${platform} — Nhấn vào đây hoặc phím C để bật`;
       this.emptyActionBtnEl.classList.remove('hidden');
     } else {
       this.emptyActionBtnEl.classList.add('hidden');
@@ -1007,9 +1248,11 @@ export class FloatingSubtitleOverlay {
   }
 
   private syncBoxVisibility(): void {
+    this.syncHostMount();
     const pipActive = Boolean(this.pipWindow && !this.pipWindow.closed);
     if (!this.settings.showFloatingBox || !this.inActiveRoom || pipActive) {
       this.captionLookup.close();
+      this.captionSentenceTranslator.close();
       this.boxEl.classList.add('hidden');
     } else {
       this.boxEl.classList.remove('hidden');
@@ -1031,10 +1274,7 @@ export class FloatingSubtitleOverlay {
     target.style.setProperty('--mbt-zh-size', `${s.zhFontSize}px`);
     target.style.setProperty('--mbt-pinyin-size', `${s.pinyinFontSize || 12}px`);
     target.style.setProperty('--mbt-pinyin-color', s.pinyinColor || 'inherit');
-    target.style.setProperty(
-      '--mbt-gloss-size',
-      `${Math.max(10, Math.min(14, Math.round((s.viFontSize || 15) * 0.73)))}px`
-    );
+    target.style.setProperty('--mbt-gloss-size', `${s.glossFontSize || 11}px`);
     target.style.setProperty('--mbt-vi-size', `${s.viFontSize}px`);
     target.style.setProperty('--mbt-zh-color', s.zhColor || '#ffffff');
     target.style.setProperty('--mbt-high-color', s.highLevelColor || '#fbbf24');
@@ -1053,7 +1293,10 @@ export class FloatingSubtitleOverlay {
     }
   }
 
-  public applySettings(settings: ExtensionSettings): void {
+  public applySettings(settings: CaptionSettings): void {
+    void this.tokenRenderer.refreshReadings(settings.readingAppearance, () => {
+      if (!this.disposed) this.renderSegmentsFull();
+    });
     const prevVisualKey = this.visualSettingsKey;
     const nextVisualKey = this.computeVisualSettingsKey(settings);
     this.settings = settings;
@@ -1066,11 +1309,18 @@ export class FloatingSubtitleOverlay {
     }
 
     this.applyCssVars(this.boxEl);
+    if (this.callbacks.playerStyle) {
+      this.hostEl.toggleAttribute('data-pair', settings.youtube?.lines === 2);
+      this.boxEl.style.setProperty('--player-bottom', (settings.youtube?.bottom ?? 5) + '%');
+      this.boxEl.style.setProperty('--player-opacity', String((settings.youtube?.opacity ?? 50) / 100));
+    }
     if (this.pipRootEl && this.pipWindow && !this.pipWindow.closed) {
       this.applyCssVars(this.pipRootEl);
       this.pipWindow.document.body.style.background = settings.overlayBgColor || '#0f172a';
     }
     this.setCaptionContainerDetected(this.captionDetected);
+    this.captionSentenceTranslator.applyAppearance();
+    this.pipCaptionSentenceTranslator?.applyAppearance();
     this.syncBoxVisibility();
     this.syncJumpButtonVisibility();
 
@@ -1088,6 +1338,7 @@ export class FloatingSubtitleOverlay {
   }
 
   public upsertSegment(seg: TranscriptSegment): void {
+    this.syncHostMount();
     const idx = this.segments.findIndex((s) => s.id === seg.id);
     if (idx >= 0) {
       const prev = this.segments[idx];
@@ -1108,167 +1359,21 @@ export class FloatingSubtitleOverlay {
       }
     }
 
-    this.patchSegmentInContainer(this.scrollEl, seg, this.autoScroll, this.emptyEl);
     if (this.pipScrollEl && this.pipWindow && !this.pipWindow.closed) {
       this.patchSegmentInContainer(this.pipScrollEl, seg, this.pipAutoScroll);
+    } else {
+      this.patchSegmentInContainer(this.scrollEl, seg, this.autoScroll, this.emptyEl);
     }
     this.syncJumpButtonVisibility();
   }
 
-  private getTokensCached(text: string): AnalyzedToken[] {
-    const existing = this.tokenCache.get(text);
-    if (existing) return existing;
-    const computed = analyzeChineseSentence(text);
-    this.tokenCache.set(text, computed);
-    if (this.tokenCache.size > 600) {
-      const firstKey = this.tokenCache.keys().next().value;
-      if (firstKey) this.tokenCache.delete(firstKey);
-    }
-    return computed;
-  }
-
-  private shouldRenderChineseRuby(text: string): boolean {
-    const src = this.settings.sourceLang || 'zh-TW';
-    if (!src.startsWith('zh') && src !== 'auto') {
-      return false;
-    }
-    return /[\u4e00-\u9fff]/.test(text) && !/[\u3040-\u30ff]/.test(text);
-  }
-
   private populateSourceWrap(srcWrap: HTMLElement, sourceText: string): void {
-    const doc = srcWrap.ownerDocument || document;
-    const previousChild = srcWrap.firstElementChild as HTMLElement | null;
-
-    if (this.shouldRenderChineseRuby(sourceText)) {
-      const zhLine = doc.createElement('div');
-      zhLine.className = `mbt-zh-line ${
-        this.settings.pinyinPosition === 'below' ? 'pinyin-below' : ''
-      }`;
-      const targetLang = this.settings.targetLang || 'vi';
-      let lineHasGloss = false;
-
-      const tokens = this.getTokensCached(sourceText);
-      tokens.forEach((tok, tIdx) => {
-        if (!tok.isChineseWord) {
-          const punct = doc.createElement('span');
-          const isClausePunct = CLAUSE_PUNCT_RE.test(tok.surface.trim());
-          const isLastToken = tIdx === tokens.length - 1;
-          punct.className = isClausePunct
-            ? `mbt-punct ${isLastToken ? 'is-last' : ''}`
-            : 'mbt-word';
-          punct.textContent = tok.surface;
-          zhLine.appendChild(punct);
-          return;
-        }
-
-        const styleInfo = evaluateTokenVisualStyle(tok, this.settings, EMPTY_SET, EMPTY_SET);
-        const wordEl = doc.createElement('span');
-        wordEl.className = `mbt-word ${styleInfo.colorType === 'high' ? 'tier-high' : ''}`;
-
-        if (styleInfo.showPinyin && tok.pinyin) {
-          const py = doc.createElement('span');
-          py.className = 'mbt-py';
-          py.textContent = tok.pinyin;
-          wordEl.appendChild(py);
-        }
-
-        markLookupToken(
-          wordEl,
-          tok.surface,
-          tok.pinyin,
-          this.settings.wordLookupMode,
-          styleInfo.showLookup
-        );
-        const hz = doc.createElement('span');
-        hz.className = 'mbt-hz';
-        hz.textContent = tok.surface;
-        wordEl.appendChild(hz);
-
-        if (styleInfo.showInlineGloss) {
-          lineHasGloss = true;
-          wordEl.classList.add('has-word-gloss');
-          const gKey = glossItemKey(tok.surface, tok.pinyin);
-          wordEl.dataset.glossKey = gKey;
-          const glossEl = doc.createElement('span');
-          glossEl.className = 'mbt-gloss';
-          const cached = this.inlineGloss.getCached(tok.surface, tok.pinyin, targetLang);
-          if (cached !== undefined) {
-            glossEl.textContent = cached;
-          } else {
-            this.inlineGloss.request(tok.surface, tok.pinyin, targetLang, (gloss) => {
-              this.applyResolvedGloss(gKey, gloss);
-            });
-          }
-          wordEl.appendChild(glossEl);
-        }
-
-        zhLine.appendChild(wordEl);
-      });
-
-      if (lineHasGloss) {
-        zhLine.classList.add('has-gloss');
-      }
-
-      if (previousChild?.classList.contains('mbt-zh-line')) {
-        // Preserve unchanged prefix token nodes during live speech updates so open lookup popups and focus do not drop.
-        previousChild.className = zhLine.className;
-        const previousTokens = Array.from(previousChild.children) as HTMLElement[];
-        const nextTokens = Array.from(zhLine.children) as HTMLElement[];
-        let prefix = 0;
-        while (prefix < previousTokens.length && prefix < nextTokens.length) {
-          const oldToken = previousTokens[prefix];
-          const newToken = nextTokens[prefix];
-          const oldHz = oldToken.querySelector('.mbt-hz');
-          const newHz = newToken.querySelector('.mbt-hz');
-          if (!oldHz && !newHz) {
-            if (oldToken.className !== newToken.className || oldToken.textContent !== newToken.textContent) {
-              break;
-            }
-          } else if (
-            oldToken.className !== newToken.className ||
-            oldHz?.textContent !== newHz?.textContent ||
-            oldToken.querySelector('.mbt-py')?.textContent !== newToken.querySelector('.mbt-py')?.textContent ||
-            oldToken.dataset.lookupWord !== newToken.dataset.lookupWord ||
-            oldToken.dataset.lookupPinyin !== newToken.dataset.lookupPinyin ||
-            oldToken.dataset.captionWord !== newToken.dataset.captionWord ||
-            oldToken.dataset.glossKey !== newToken.dataset.glossKey
-          ) {
-            break;
-          } else {
-            const oldGloss = oldToken.querySelector<HTMLElement>('.mbt-gloss');
-            const newGloss = newToken.querySelector<HTMLElement>('.mbt-gloss');
-            if (oldGloss && newGloss && !oldGloss.textContent && newGloss.textContent) {
-              oldGloss.textContent = newGloss.textContent;
-            }
-          }
-          prefix += 1;
-        }
-        previousTokens.slice(prefix).forEach((token) => token.remove());
-        previousChild.append(...nextTokens.slice(prefix));
-      } else {
-        srcWrap.replaceChildren(zhLine);
-      }
-    } else {
+    this.tokenRenderer.render(srcWrap, sourceText, this.settings, (doc, text) => {
       const srcEl = doc.createElement('div');
       srcEl.className = 'mbt-plain-src';
-      appendTextWithClauseGaps(srcEl, sourceText);
-      srcWrap.replaceChildren(srcEl);
-    }
-  }
-
-  private applyResolvedGloss(glossKey: string, gloss: string): void {
-    const containers: Array<HTMLDivElement | null> = [
-      this.scrollEl,
-      this.pipScrollEl && this.pipWindow && !this.pipWindow.closed ? this.pipScrollEl : null
-    ];
-    for (const container of containers) {
-      if (!container) continue;
-      container.querySelectorAll<HTMLElement>('.mbt-word[data-gloss-key]').forEach((wordEl) => {
-        if (wordEl.dataset.glossKey !== glossKey) return;
-        const glossEl = wordEl.querySelector<HTMLElement>('.mbt-gloss');
-        if (glossEl) glossEl.textContent = gloss;
-      });
-    }
+      appendTextWithClauseGaps(srcEl, text);
+      return srcEl;
+    });
   }
 
   private populateTranslationEl(viEl: HTMLElement, seg: TranscriptSegment): void {
@@ -1290,6 +1395,7 @@ export class FloatingSubtitleOverlay {
     const item = document.createElement('div');
     item.className = 'mbt-item';
     item.dataset.segId = seg.id;
+    item.dataset.sourceText = seg.sourceText;
 
     const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
     item.dataset.srcSig = `${spkSig}||${seg.sourceText}`;
@@ -1316,6 +1422,17 @@ export class FloatingSubtitleOverlay {
     return item;
   }
 
+  private containerItemMaps = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
+
+  private getItemMap(container: HTMLElement): Map<string, HTMLElement> {
+    let map = this.containerItemMaps.get(container);
+    if (!map) {
+      map = new Map();
+      this.containerItemMaps.set(container, map);
+    }
+    return map;
+  }
+
   private patchSegmentInContainer(
     container: HTMLDivElement,
     seg: TranscriptSegment,
@@ -1328,13 +1445,11 @@ export class FloatingSubtitleOverlay {
       emptyNode.classList.add('hidden');
     }
 
-    let existing: HTMLElement | null = null;
-    const items = container.querySelectorAll<HTMLElement>('.mbt-item');
-    for (let i = items.length - 1; i >= 0; i--) {
-      if (items[i].dataset.segId === seg.id) {
-        existing = items[i];
-        break;
-      }
+    const itemMap = this.getItemMap(container);
+    let existing = itemMap.get(seg.id) ?? null;
+    if (existing && existing.parentNode !== container) {
+      itemMap.delete(seg.id);
+      existing = null;
     }
 
     const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
@@ -1345,6 +1460,7 @@ export class FloatingSubtitleOverlay {
       // Only touch source/Pinyin DOM if sourceText actually changed!
       if (existing.dataset.srcSig !== nextSrcSig) {
         existing.dataset.srcSig = nextSrcSig;
+        existing.dataset.sourceText = seg.sourceText;
         const spkEl = existing.querySelector<HTMLElement>('.mbt-speaker');
         if (spkEl) {
           spkEl.textContent = spkSig;
@@ -1364,14 +1480,29 @@ export class FloatingSubtitleOverlay {
         }
       }
     } else {
-      container.appendChild(this.buildSegmentItemNode(seg));
-      const allItems = container.querySelectorAll<HTMLElement>('.mbt-item');
-      if (allItems.length > 300) {
-        allItems[0].remove();
+      const node = this.buildSegmentItemNode(seg);
+      itemMap.set(seg.id, node);
+      container.appendChild(node);
+      while (itemMap.size > 300) {
+        const oldestKey = itemMap.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestNode = itemMap.get(oldestKey);
+        itemMap.delete(oldestKey);
+        oldestNode?.remove();
       }
     }
 
-    if (stickBottom) {
+    if (stickBottom && container === this.pipScrollEl && this.pipWindow) {
+      // One layout read per PiP frame, even when multiple translations arrive together.
+      if (this.pendingPipScroll !== container) {
+        this.pendingPipScroll = container;
+        this.pipWindow.requestAnimationFrame(() => {
+          if (this.pendingPipScroll !== container) return;
+          this.pendingPipScroll = null;
+          if (this.pipAutoScroll && !this.disposed) container.scrollTop = container.scrollHeight;
+        });
+      }
+    } else if (stickBottom) {
       container.scrollTop = container.scrollHeight;
     } else if (anchor && container.contains(anchor.el)) {
       const containerTop = container.getBoundingClientRect().top;
@@ -1394,6 +1525,8 @@ export class FloatingSubtitleOverlay {
     const anchorOffset = anchor?.offset ?? 0;
 
     container.innerHTML = '';
+    const itemMap = this.getItemMap(container);
+    itemMap.clear();
 
     if (this.segments.length === 0) {
       if (emptyNode) {
@@ -1408,6 +1541,7 @@ export class FloatingSubtitleOverlay {
     let restoredAnchorEl: HTMLElement | null = null;
     for (const seg of this.segments) {
       const node = this.buildSegmentItemNode(seg);
+      itemMap.set(seg.id, node);
       if (anchorSegId && seg.id === anchorSegId) {
         restoredAnchorEl = node;
       }
@@ -1427,9 +1561,10 @@ export class FloatingSubtitleOverlay {
   }
 
   private renderSegmentsFull(): void {
-    this.rebuildAllInContainer(this.scrollEl, this.autoScroll, this.emptyEl);
     if (this.pipScrollEl && this.pipWindow && !this.pipWindow.closed) {
       this.rebuildAllInContainer(this.pipScrollEl, this.pipAutoScroll);
+    } else {
+      this.rebuildAllInContainer(this.scrollEl, this.autoScroll, this.emptyEl);
     }
     this.syncJumpButtonVisibility();
   }

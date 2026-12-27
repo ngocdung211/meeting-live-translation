@@ -375,6 +375,21 @@ export class RollingCaptionProcessor {
     return emitted;
   }
 
+  /**
+   * Immediately finalizes any active live tail segments (used on seek, navigation, or topic switch).
+   */
+  public flushAll(now = Date.now()): EmittedSegment[] {
+    return this.flushIdle(now, 0, 0);
+  }
+
+  /**
+   * Clears tracked speaker blocks and recent duplicate history across video/room transitions.
+   */
+  public reset(): void {
+    this.blocks.clear();
+    this.recentCommittedBySpeaker.clear();
+  }
+
   private isRecentlyCommittedDuplicate(speaker: string, norm: string, now: number): boolean {
     const list = this.recentCommittedBySpeaker.get(speaker);
     if (!list) return false;

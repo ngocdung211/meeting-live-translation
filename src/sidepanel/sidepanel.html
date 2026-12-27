@@ -7,19 +7,155 @@
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" role="tab" aria-selected="true" data-tab="transcript">
-        <span data-i18n="tabTranscript">Phụ đề</span>
-        <span id="badge-count" class="badge">0</span>
+    <header class="site-bar" aria-label="Trang web hiện tại">
+      <div class="site-bar-top">
+        <div class="site-host-wrap">
+          <span class="site-label" data-i18n="siteLabel">Trang:</span>
+          <span id="current-site-host" class="site-host">—</span>
+        </div>
+        <div class="site-bar-utils">
+          <button
+            id="btn-site-blacklist"
+            type="button"
+            class="site-blacklist-btn"
+            aria-pressed="false"
+            data-i18n="btnBlacklistSite"
+            disabled
+          >
+            Chặn trang
+          </button>
+          <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
+        </div>
+      </div>
+      <div id="site-access-banner" class="site-access-banner" hidden>
+        <span id="site-access-label" class="site-access-label" data-i18n="siteAccessPrompt">Chưa cấp quyền đọc & dịch trên trang này</span>
+        <div class="site-access-actions">
+          <button id="btn-grant-site-access" type="button" class="btn btn-xs btn-primary" data-i18n="btnGrantThisSite">+ Trang này</button>
+          <button id="btn-grant-all-sites" type="button" class="btn btn-xs" data-i18n="btnGrantAllSites">Tất cả trang web</button>
+        </div>
+      </div>
+      <details class="site-bar-reading">
+        <summary id="lbl-site-reading-mode" class="site-reading-label">
+          <span data-i18n="lblReadingMode">Chế độ đọc</span>
+          <strong id="current-reading-mode"></strong>
+        </summary>
+        <div
+          id="site-reading-mode-group"
+          class="site-reading-group"
+          role="group"
+          aria-labelledby="lbl-site-reading-mode"
+        >
+          <button
+            type="button"
+            class="site-mode-btn active"
+            data-reading-mode="off"
+            aria-pressed="true"
+            data-i18n="readingOff"
+            disabled
+          >
+            Tắt
+          </button>
+          <button
+            type="button"
+            class="site-mode-btn"
+            data-reading-mode="pinyin"
+            aria-pressed="false"
+            disabled
+          >
+            Pinyin
+          </button>
+          <button
+            type="button"
+            class="site-mode-btn"
+            data-reading-mode="han_viet"
+            aria-pressed="false"
+            data-i18n="readingHanViet"
+            disabled
+          >
+            Hán Việt
+          </button>
+          <button type="button" class="site-mode-btn" data-reading-mode="both"
+            aria-pressed="false" data-i18n="readingBoth" disabled>Cả hai</button>
+          <button type="button" class="site-mode-btn" id="site-character-mode"
+            aria-pressed="false" data-i18n="readingCharacters" disabled>Từng chữ</button>
+        </div>
+      </details>
+    </header>
+
+    <nav class="top-tabs" role="tablist" aria-label="Workspace">
+      <button
+        id="top-tab-live"
+        type="button"
+        class="top-tab active"
+        role="tab"
+        aria-selected="true"
+        aria-controls="top-panel-live"
+        tabindex="0"
+        data-top-tab="live"
+        data-i18n="topTabLive"
+      >
+        Phụ đề trực tiếp
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="settings" data-i18n="tabSettings">
-        Cài đặt
+      <button
+        id="top-tab-dictionary"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-dictionary"
+        tabindex="-1"
+        data-top-tab="dictionary"
+        data-i18n="topTabDictionary"
+      >
+        Từ điển
       </button>
-      <button class="tab" role="tab" aria-selected="false" data-tab="export" data-i18n="tabExport">
-        NotebookLM
+      <button
+        id="top-tab-translate"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-translate"
+        tabindex="-1"
+        data-top-tab="translate"
+        data-i18n="topTabTranslate"
+      >
+        Dịch trang
       </button>
-      <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
+      <button
+        id="top-tab-vocabulary"
+        type="button"
+        class="top-tab"
+        role="tab"
+        aria-selected="false"
+        aria-controls="top-panel-vocabulary"
+        tabindex="-1"
+        data-top-tab="vocabulary"
+        data-i18n="topTabVocabulary"
+      >
+        Từ vựng
+      </button>
+      <button id="top-tab-settings" type="button" class="top-tab" role="tab"
+        aria-selected="false" aria-controls="top-panel-settings" tabindex="-1"
+        data-top-tab="settings" data-i18n="tabSettings">Cài đặt</button>
     </nav>
+
+    <!-- TOP PANEL 1: LIVE CAPTIONS -->
+    <section
+      id="top-panel-live"
+      class="top-panel active"
+      role="tabpanel"
+      aria-labelledby="top-tab-live"
+    >
+      <nav class="tabs" role="tablist">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="transcript">
+          <span data-i18n="tabTranscript">Phụ đề</span>
+          <span id="badge-count" class="badge">0</span>
+        </button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="export" data-i18n="tabExport">
+          NotebookLM
+        </button>
+      </nav>
 
     <!-- TAB 1 (DEFAULT): MULTI-SESSION TRANSCRIPT & FIRST-RUN QUICK START -->
     <main id="tab-transcript" class="tab-panel active">
@@ -37,7 +173,7 @@
           <button id="btn-retry-translation" type="button" class="btn btn-xs hidden" data-i18n="btnRetry">
             Thử lại
           </button>
-          <button id="btn-mic-listen" type="button" class="btn btn-xs" data-i18n="btnMicStart">
+          <button id="btn-mic-listen" type="button" class="btn btn-xs hidden" data-i18n="btnMicStart">
             🎤 Nghe Mic
           </button>
           <button id="btn-start-meet-cc" type="button" class="btn btn-primary btn-xs" data-i18n="btnToggleMeetCC">
@@ -91,13 +227,13 @@
       <div id="transcript-list" class="transcript-list">
         <div id="transcript-empty-state" class="empty-state">
           <p id="transcript-empty-text" data-i18n="emptyTranscript">
-            Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet hoặc thử đoạn mẫu ngay bên dưới.
+            Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet, Teams Web hoặc Zoom Web, hoặc thử đoạn mẫu bên dưới.
           </p>
           <div class="empty-actions">
-            <button id="btn-empty-mic-listen" type="button" class="btn btn-primary btn-sm" data-i18n="btnMicStart">
+            <button id="btn-empty-mic-listen" type="button" class="btn btn-primary btn-sm hidden" data-i18n="btnMicStart">
               🎤 Nghe Mic
             </button>
-            <button id="btn-empty-toggle-cc" type="button" class="btn btn-sm" data-i18n="btnToggleMeetCC">
+            <button id="btn-empty-toggle-cc" type="button" class="btn btn-primary btn-sm" data-i18n="btnToggleMeetCC">
               Bật phụ đề Meet
             </button>
             <button id="btn-try-sample" type="button" class="btn btn-sm" data-i18n="btnTrySample">
@@ -112,403 +248,7 @@
       </button>
     </main>
 
-    <!-- TAB 2: CLEAN BASIC SETTINGS + COLLAPSIBLE ADVANCED -->
-    <main id="tab-settings" class="tab-panel">
-      <!-- Preview + Dark/Light Presets -->
-      <div class="group">
-        <div class="group-header">
-          <span class="group-title" data-i18n="secPreview">XEM TRƯỚC</span>
-          <div class="preset-group">
-            <button id="btn-preset-dark" type="button" class="chip-btn" data-i18n="presetDark">
-              Tối
-            </button>
-            <button id="btn-preset-light" type="button" class="chip-btn" data-i18n="presetLight">
-              Sáng
-            </button>
-          </div>
-        </div>
-        <div id="live-preview-box" class="live-preview-box"></div>
-      </div>
-
-      <!-- Group 1: Languages & Engine -->
-      <div class="group">
-        <div class="group-title" data-i18n="secLang">NGÔN NGỮ & DỊCH</div>
-        <section class="card">
-          <div class="row-item">
-            <label class="row-label" for="sel-source-lang" data-i18n="lblSourceLang">
-              Ngôn ngữ họp
-            </label>
-            <select id="sel-source-lang" class="row-select"></select>
-          </div>
-
-          <div class="row-item">
-            <label class="row-label" for="sel-target-lang" data-i18n="lblTargetLang">
-              Dịch sang
-            </label>
-            <select id="sel-target-lang" class="row-select"></select>
-          </div>
-
-          <div class="row-item">
-            <label class="row-label" for="sel-translation-mode" data-i18n="lblEngine">
-              Nguồn dịch
-            </label>
-            <select id="sel-translation-mode" class="row-select">
-              <option value="google_free">Google Translate</option>
-              <option value="hybrid">Google + AI (Gemma / Gemini)</option>
-              <option value="gemini_only">AI (Gemma / Gemini)</option>
-            </select>
-          </div>
-
-          <p id="engine-save-status" class="inline-status hidden" role="status"></p>
-
-          <div id="gemini-config-group" class="sub-box hidden">
-            <label class="sr-only" for="inp-api-key">API Key</label>
-            <div class="input-group">
-              <input
-                id="inp-api-key"
-                type="password"
-                placeholder="Google AI Studio API Key (AIza...)"
-                autocomplete="off"
-              />
-              <button id="btn-toggle-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
-                Hiện
-              </button>
-              <button id="btn-test-key" type="button" class="btn btn-sm" data-i18n="btnTestKey">
-                Test
-              </button>
-            </div>
-            <div id="key-test-result" class="inline-status"></div>
-          </div>
-        </section>
-      </div>
-
-      <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
-      <div class="group">
-        <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
-        <section class="card">
-          <div class="sub-box no-border">
-            <label class="row-label" for="inp-groq-api-key" data-i18n="lblGroqKey">Groq API Key</label>
-            <div class="input-group">
-              <input
-                id="inp-groq-api-key"
-                type="password"
-                placeholder="Groq API Key (gsk_...)"
-                autocomplete="off"
-              />
-              <button id="btn-toggle-groq-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
-                Hiện
-              </button>
-              <button id="btn-test-groq-key" type="button" class="btn btn-sm" data-i18n="btnTestKey">
-                Test
-              </button>
-            </div>
-            <div id="groq-key-test-result" class="inline-status"></div>
-            <p class="model-hint" data-i18n="groqKeyHint">
-              Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.
-            </p>
-          </div>
-        </section>
-      </div>
-
-      <!-- Group 2: Essential Display Toggles -->
-      <div class="group">
-        <div class="group-title" data-i18n="secDisplay">HIỂN THỊ TRÊN GOOGLE MEET</div>
-        <section class="card">
-          <label class="row-item clickable" for="chk-show-floating">
-            <span class="row-label" data-i18n="lblShowBox">Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)</span>
-            <input type="checkbox" id="chk-show-floating" />
-          </label>
-
-          <label class="row-item clickable" for="chk-hide-native">
-            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của Meet</span>
-            <input type="checkbox" id="chk-hide-native" />
-          </label>
-
-          <label id="row-show-pinyin" class="row-item clickable" for="chk-show-pinyin">
-            <span class="row-label" data-i18n="lblShowPinyin">Hiện Pinyin</span>
-            <input type="checkbox" id="chk-show-pinyin" />
-          </label>
-
-          <label id="row-show-sentence-trans" class="row-item clickable" for="chk-show-sentence-trans">
-            <span class="row-label" data-i18n="lblShowSentenceTrans">Hiện bản dịch cả câu</span>
-            <input type="checkbox" id="chk-show-sentence-trans" checked />
-          </label>
-
-          <label id="row-show-inline-gloss" class="row-item clickable" for="chk-show-inline-gloss">
-            <span class="row-label" data-i18n="lblShowInlineGloss">Hiện nghĩa ngắn dưới từ khó</span>
-            <input type="checkbox" id="chk-show-inline-gloss" checked />
-          </label>
-
-          <label class="row-item" for="sel-word-lookup">
-            <span class="row-label" data-i18n="lblWordLookup">Tra nghĩa tiếng Trung</span>
-            <select id="sel-word-lookup" class="row-select">
-              <option value="click" data-i18n="lookupClick">Bấm</option>
-              <option value="hover" data-i18n="lookupHover">Di chuột</option>
-              <option value="off" data-i18n="lookupOff">Tắt</option>
-            </select>
-          </label>
-
-          <div class="row-item">
-            <span class="row-label" data-i18n="lblOverlayPos">Vị trí khung phụ đề</span>
-            <button id="btn-reset-overlay-pos" type="button" class="btn btn-sm" data-i18n="btnResetPos">
-              Đặt lại vị trí
-            </button>
-          </div>
-
-          <div class="pip-tip" data-i18n="pipTip">
-            Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.
-          </div>
-        </section>
-      </div>
-
-      <div class="group">
-        <div class="group-title" data-i18n="secCaptionText">CHỮ PHỤ ĐỀ</div>
-        <section class="card">
-          <div class="row-item caption-style-row">
-            <span id="font-label-zh" class="row-label" data-i18n="szSrc">Gốc</span>
-            <div id="font-levels-zh" class="font-levels" role="group" aria-labelledby="font-label-zh"></div>
-            <label class="sr-only" for="inp-zh-color" data-i18n="colDefault">Màu nguyên văn</label>
-            <span class="color-dot"><input id="inp-zh-color" type="color" value="#ffffff" /></span>
-          </div>
-          <div class="row-item caption-style-row">
-            <span id="font-label-pinyin" class="row-label">Pinyin</span>
-            <div id="font-levels-pinyin" class="font-levels" role="group" aria-labelledby="font-label-pinyin"></div>
-            <label class="sr-only" for="inp-pinyin-color" data-i18n="colPinyin">Màu Pinyin</label>
-            <span class="color-dot"><input id="inp-pinyin-color" type="color" value="#ffffff" /></span>
-          </div>
-          <div class="row-item caption-style-row">
-            <span id="font-label-vi" class="row-label" data-i18n="szTrans">Bản dịch</span>
-            <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
-            <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
-            <span class="color-dot"><input id="inp-vi-color" type="color" value="#cbd5e1" /></span>
-          </div>
-        </section>
-      </div>
-
-      <!-- Group 3: Collapsible Advanced Settings -->
-      <details id="advanced-settings" class="advanced-details">
-        <summary class="advanced-summary" data-i18n="secAdvanced">
-          Tuỳ chỉnh nâng cao
-        </summary>
-
-        <div class="advanced-body">
-          <!-- Advanced AI Models -->
-          <div id="advanced-ai-group" class="group hidden">
-            <div class="group-title" data-i18n="secAiModels">MODEL AI & NGỮ CẢNH</div>
-            <section class="card">
-              <div class="row-item">
-                <label class="row-label" for="sel-live-model" data-i18n="lblLiveModel">
-                  Model dịch chính
-                </label>
-                <select id="sel-live-model" class="row-select">
-                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                </select>
-              </div>
-
-              <div class="row-item">
-                <label class="row-label" for="sel-fallback-model" data-i18n="lblFallbackModel">
-                  Model dự phòng
-                </label>
-                <select id="sel-fallback-model" class="row-select">
-                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
-                  <option value="none">Chỉ Google Translate</option>
-                </select>
-              </div>
-
-              <div class="sub-box">
-                <label class="sr-only" for="inp-meeting-context" data-i18n="lblMeetingContext">
-                  Chủ đề họp / thuật ngữ
-                </label>
-                <input
-                  id="inp-meeting-context"
-                  type="text"
-                  placeholder="Chủ đề họp / từ chuyên ngành (tuỳ chọn)"
-                />
-                <div class="model-hint" data-i18n="modelQuotaHint">
-                  Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <!-- Advanced Segmentation & Layout -->
-          <div class="group">
-            <div class="group-title" data-i18n="secSegmentation">NGẮT ĐOẠN & KHOẢNG CÁCH</div>
-            <section class="card">
-              <label class="row-item clickable" for="chk-show-speaker">
-                <span class="row-label" data-i18n="lblShowSpeaker">Hiện tên người nói</span>
-                <input type="checkbox" id="chk-show-speaker" />
-              </label>
-
-              <div class="row-item">
-                <label class="row-label" for="sel-sentences-per-block" data-i18n="lblSentencesPerBlock">
-                  Số câu mỗi đoạn
-                </label>
-                <select id="sel-sentences-per-block" class="row-select">
-                  <option value="1">1 câu</option>
-                  <option value="2">2 câu (Hợp lý)</option>
-                  <option value="3">3 câu</option>
-                  <option value="4">4 câu</option>
-                </select>
-              </div>
-
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="rng-min-units" data-i18n="lblMinBlockUnits">
-                    Độ dài câu tối thiểu (chữ)
-                  </label>
-                </div>
-                <div class="slider-with-num">
-                  <input id="rng-min-units" type="range" min="5" max="60" step="1" value="12" />
-                  <label class="sr-only" for="inp-min-units">Min units</label>
-                  <input id="inp-min-units" type="number" min="5" max="80" step="1" value="12" />
-                </div>
-              </div>
-
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="rng-clause-gap" data-i18n="lblClauseGap">
-                    Khoảng trống sau dấu chấm, phẩy
-                  </label>
-                  <span class="val-pill"><span id="lbl-clause-gap">22</span> px</span>
-                </div>
-                <input id="rng-clause-gap" type="range" min="0" max="48" step="2" value="22" />
-              </div>
-            </section>
-          </div>
-
-          <!-- Advanced Chinese & Pinyin -->
-          <div id="chinese-settings-group" class="group">
-            <div class="group-title" data-i18n="secChinese">TIẾNG TRUNG & PINYIN</div>
-            <section class="card">
-              <div class="row-item">
-                <label class="row-label" for="sel-pinyin-pos" data-i18n="lblPinyinPos">
-                  Vị trí Pinyin
-                </label>
-                <select id="sel-pinyin-pos" class="row-select">
-                  <option value="above" data-i18n="posAbove">Trên chữ</option>
-                  <option value="below" data-i18n="posBelow">Dưới chữ</option>
-                </select>
-              </div>
-
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="rng-word-gap" data-i18n="lblWordGap">
-                    Khoảng cách cụm từ
-                  </label>
-                  <span class="val-pill"><span id="lbl-word-gap">11</span> px</span>
-                </div>
-                <input id="rng-word-gap" type="range" min="0" max="28" step="1" value="11" />
-              </div>
-
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="sel-hide-pinyin-preset" data-i18n="lblHideFamiliar">
-                    Ẩn Pinyin từ quen
-                  </label>
-                  <select id="sel-hide-pinyin-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
-                    <option value="150">HSK 1 (150)</option>
-                    <option value="300">HSK 2 (300)</option>
-                    <option value="600">HSK 3 (600)</option>
-                    <option value="1200">HSK 4 (1,200)</option>
-                    <option value="2500">HSK 5 (2,500)</option>
-                    <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </div>
-                <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-pinyin">Hide Pinyin threshold</label>
-                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
-                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
-                </div>
-              </div>
-
-              <div id="hide-lookup-threshold-block" class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="sel-hide-lookup-preset" data-i18n="lblHideLookupFamiliar">
-                    Ẩn nghĩa ngắn từ quen
-                  </label>
-                  <select id="sel-hide-lookup-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
-                    <option value="150">HSK 1 (150)</option>
-                    <option value="300">HSK 2 (300)</option>
-                    <option value="600">HSK 3 (600)</option>
-                    <option value="1200">HSK 4 (1,200)</option>
-                    <option value="2500">HSK 5 (2,500)</option>
-                    <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                </div>
-                <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
-                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
-                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
-                </div>
-              </div>
-
-              <div class="slider-block">
-                <label class="row-item no-border clickable" for="chk-enable-level-color">
-                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
-                  <input type="checkbox" id="chk-enable-level-color" />
-                </label>
-                <div id="high-level-threshold-wrap" class="slider-with-num">
-                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
-                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
-                  <label class="sr-only" for="inp-high-level">Hard word number</label>
-                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
-                </div>
-              </div>
-            </section>
-          </div>
-
-          <!-- Advanced Custom Colors & Sizes -->
-          <div class="group">
-            <div class="group-title" data-i18n="secStyle">MÀU SẮC & KÍCH THƯỚC</div>
-            <section class="card">
-              <div id="row-high-color" class="row-item">
-                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
-                  Màu từ khó
-                </label>
-                <span class="color-dot">
-                  <input id="inp-high-color" type="color" value="#fbbf24" />
-                </span>
-              </div>
-
-              <div class="row-item">
-                <label class="row-label" for="inp-bg-color" data-i18n="colBg">
-                  Màu nền khung
-                </label>
-                <span class="color-dot">
-                  <input id="inp-bg-color" type="color" value="#0f172a" />
-                </span>
-              </div>
-
-              <div class="slider-block">
-                <div class="row-item no-border">
-                  <label class="row-label" for="inp-opacity" data-i18n="lblOpacity">
-                    Độ đậm nền
-                  </label>
-                  <span id="lbl-opacity" class="val-pill">88%</span>
-                </div>
-                <input id="inp-opacity" type="range" min="0.3" max="1" step="0.02" value="0.88" />
-              </div>
-
-              <div class="row-item">
-                <label class="row-label" for="inp-box-height" data-i18n="szHeight">Chiều cao khung</label>
-                <input id="inp-box-height" class="box-height-field" type="number" min="90" max="600" value="306" />
-              </div>
-            </section>
-          </div>
-        </div>
-      </details>
-    </main>
-
-    <!-- TAB 3: NOTEBOOKLM & EXPORT -->
+    <!-- NOTEBOOKLM & EXPORT -->
     <main id="tab-export" class="tab-panel">
       <div class="group">
         <div class="group-title">GOOGLE NOTEBOOKLM</div>
@@ -596,6 +336,896 @@
         </section>
       </div>
     </main>
+    </section>
+
+
+    <main id="top-panel-settings" class="top-panel" role="tabpanel" aria-labelledby="top-tab-settings" hidden>
+      <div id="tab-settings">
+      <input type="search" id="settings-search" />
+      <p hidden role="status" id="settings-empty" data-i18n="settingsEmpty"></p>
+      <details id="translation-settings" data-basic open>
+        <summary data-i18n="translationGroup"></summary>
+        <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-source-lang" data-i18n="lblSourceLang">
+              Ngôn ngữ họp
+            </label>
+            <select id="sel-source-lang" class="row-select"></select>
+          </div>
+
+          <div class="row-item">
+            <label class="row-label" for="sel-target-lang" data-i18n="lblTargetLang">
+              Dịch sang
+            </label>
+            <select id="sel-target-lang" class="row-select"></select>
+          </div>
+
+          <div class="row-item">
+            <label class="row-label" for="sel-translation-mode" data-i18n="lblEngine">
+              Nguồn dịch
+            </label>
+            <select id="sel-translation-mode" class="row-select">
+              <option value="google_free">Google Translate</option>
+              <option value="hybrid">Google + AI (Gemma / Gemini)</option>
+            </select>
+          </div>
+
+          <p id="engine-save-status" class="inline-status hidden" role="status"></p>
+          <div class="row-item" id="page-translation-settings-group">
+            <label class="row-label" for="sel-page-translation-mode" data-i18n="lblPageTranslationMode">
+              Chế độ dịch trang
+            </label>
+            <select id="sel-page-translation-mode" class="row-select">
+              <option value="ai_first">AI First · AI → Google → Local</option>
+              <option value="google_first">Google First · Google → AI</option>
+              <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị (+ Gemini từ xa khi cần)</option>
+              <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
+            </select>
+            <label class="checkbox-row page-online-consent-row" for="page-online-consent">
+              <input type="checkbox" id="page-online-consent" />
+              <span data-i18n="pageOnlineConsent"></span>
+            </label>
+            <p id="page-online-consent-warning" class="inline-status page-consent-warning hidden" role="status" data-i18n="pageOnlineConsentWarning">
+              Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.
+            </p>
+          </div>
+          <label class="row-item clickable" for="chk-page-translation-include-study">
+            <span class="row-label" data-i18n="lblPageTranslationIncludeStudy">Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI</span>
+            <input type="checkbox" id="chk-page-translation-include-study" checked />
+          </label>
+          <div class="sub-box page-translation-context-box">
+            <div class="page-context-header">
+              <label class="row-label" for="inp-page-translation-context" data-i18n="lblPageTranslationContext">Bối cảnh & Thuật ngữ dịch trang</label>
+              <span id="lbl-page-translation-context-count" class="translate-char-count">0 / 1.500</span>
+            </div>
+            <textarea
+              id="inp-page-translation-context"
+              class="page-translation-context-input"
+              rows="3"
+              maxlength="1500"
+              placeholder="Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền"
+            ></textarea>
+          </div>
+        </section>
+      </details>
+      <details id="shared-settings" data-basic open>
+        <summary data-i18n="quickGroup"></summary>
+        <section class="card">
+          <div class="row-item caption-style-row">
+            <span id="font-label-pinyin" class="row-label">Pinyin</span>
+            <div id="font-levels-pinyin" class="font-levels" role="group" aria-labelledby="font-label-pinyin"></div>
+            <span class="color-dot"><input type="color" aria-label="Pinyin" id="inp-pinyin-color" data-reading-pref="pinyinColor"></span>
+          </div>
+          <div class="row-item caption-style-row">
+            <span id="font-label-hanViet" class="row-label">Hán Việt</span>
+            <div id="font-levels-hanViet" class="font-levels" role="group" aria-labelledby="font-label-hanViet"></div>
+            <span class="color-dot"><input type="color" aria-label="Hán Việt" id="inp-hanViet-color" data-reading-pref="hanVietColor"></span>
+          </div>
+        </section>
+          <section class="card">
+              <div class="slider-block">
+                <label class="row-item no-border clickable" for="chk-enable-level-color">
+                  <span class="row-label" data-i18n="lblHighlightHigh">Đổi màu từ khó</span>
+                  <input type="checkbox" id="chk-enable-level-color" />
+                </label>
+                <div id="high-level-threshold-wrap" class="slider-with-num">
+                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
+                  <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
+                  <label class="sr-only" for="inp-high-level">Hard word number</label>
+                  <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
+                </div>
+              </div>
+              <div id="row-high-color" class="row-item">
+                <label class="row-label" for="inp-high-color" data-i18n="colHigh">
+                  Màu từ khó
+                </label>
+                <span class="color-dot">
+                  <input id="inp-high-color" type="color" value="#fbbf24" />
+                </span>
+              </div>
+        <label class="row-item"><span data-i18n="readingOpacity"></span>
+          <input type="number" data-reading-pref="highlightOpacity" min="0" max="100">
+        </label>
+      </section>
+      <section class="card">
+        <label class="row-item"><span data-i18n="hidepinyin"></span><input type="checkbox" data-reading-pref="filterPinyin"></label>
+        <label class="row-item"><span data-i18n="hidehanViet"></span><input type="checkbox" data-reading-pref="filterHanViet"></label>
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="sel-hide-pinyin-preset" data-i18n="lblHideFamiliar">
+                    Ẩn đến cấp
+                  </label>
+                  <select id="sel-hide-pinyin-preset" class="mini-select">
+                    <option value="0">0 (HSK 0)</option>
+                    <option value="150">HSK 1 (150)</option>
+                    <option value="300">HSK 2 (300)</option>
+                    <option value="600">HSK 3 (600)</option>
+                    <option value="1200">HSK 4 (1,200)</option>
+                    <option value="2500">HSK 5 (2,500)</option>
+                    <option value="5000">HSK 6 (5,000)</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="slider-with-num">
+                  <label class="sr-only" for="rng-hide-pinyin">Hide Pinyin threshold</label>
+                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
+                  <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
+                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
+                </div>
+              </div>
+          <label id="row-show-inline-gloss" class="row-item clickable" for="chk-show-inline-gloss">
+            <span class="row-label" data-i18n="lblShowInlineGloss">Hiện nghĩa ngắn dưới từ khó</span>
+            <input type="checkbox" id="chk-show-inline-gloss" checked />
+          </label>
+              <div id="hide-lookup-threshold-block" class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="sel-hide-lookup-preset" data-i18n="lblHideLookupFamiliar">
+                    Ẩn nghĩa ngắn từ quen
+                  </label>
+                  <select id="sel-hide-lookup-preset" class="mini-select">
+                    <option value="0">0 (HSK 0)</option>
+                    <option value="150">HSK 1 (150)</option>
+                    <option value="300">HSK 2 (300)</option>
+                    <option value="600">HSK 3 (600)</option>
+                    <option value="1200">HSK 4 (1,200)</option>
+                    <option value="2500">HSK 5 (2,500)</option>
+                    <option value="5000">HSK 6 (5,000)</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div class="slider-with-num">
+                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
+                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
+                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
+                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
+                </div>
+              </div>
+      </section>
+        <button type="button" class="btn btn-secondary" id="reset-annotations" data-i18n="resetAnnotations"></button>
+      </details>
+      <details id="quick-settings" data-basic open>
+        <summary data-i18n="viewGroup"></summary>
+      <section class="group" id="reading-appearance">
+        <div class="reading-tabs">
+          <button type="button" data-view="web" data-i18n="viewWeb">viewWeb</button>
+          <button type="button" data-view="card" data-i18n="cardReadings">cardReadings</button>
+          <button type="button" data-view="panel" data-i18n="viewPanel">viewPanel</button>
+          <button type="button" data-view="youtube" aria-label="YouTube">YouTube</button>
+          <button type="button" data-view="meet" data-i18n="viewMeet">viewMeet</button>
+        </div>
+        <div id="appearance-preview" lang="zh">
+          <span>xué xí</span>
+          <strong>學習</strong>
+          <span lang="vi">học tập</span>
+          <span lang="vi">Việc học</span>
+        </div>
+
+        <div class="reading-switches">
+          <label><input type="checkbox" id="view-py"> Pinyin</label>
+          <label><input type="checkbox" id="view-hv"> Hán Việt</label>
+        </div>
+        <p class="model-hint" id="view-note" aria-live="polite"></p>
+        <div data-settings-view="card">
+          <div class="row-item caption-style-row">
+            <span id="font-label-cardChineseSize" class="row-label" data-i18n="cardChineseSize">Chữ Hán</span>
+            <div id="font-levels-cardChineseSize" class="font-levels" role="group" aria-labelledby="font-label-cardChineseSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+          <div class="row-item caption-style-row">
+            <span id="font-label-cardVietnameseSize" class="row-label" data-i18n="cardVietnameseSize">Tiếng Việt</span>
+            <div id="font-levels-cardVietnameseSize" class="font-levels" role="group" aria-labelledby="font-label-cardVietnameseSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div data-settings-view="youtube">
+      <section class="card" id="youtube-options">
+        <label class="row-item"><span data-i18n="ytEnabled"></span><input type="checkbox" data-yt="enabled"></label>
+        <label class="row-item"><span data-i18n="ytNative"></span><input type="checkbox" data-yt="hideNative"></label>
+          <div class="row-item caption-style-row">
+            <span id="font-label-ytSize" class="row-label" data-i18n="ytSize">Cỡ chữ</span>
+            <div id="font-levels-ytSize" class="font-levels" role="group" aria-labelledby="font-label-ytSize"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+      </section>
+        </div>
+        <div data-settings-view="meet">
+          <label class="row-item clickable" for="chk-show-floating">
+            <span class="row-label" data-i18n="lblShowBox">Hiện khung phụ đề (Alt+S / Ctrl+Shift+S)</span>
+            <input type="checkbox" id="chk-show-floating" />
+          </label>
+
+          <label class="row-item clickable" for="chk-hide-native">
+            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của Meet</span>
+            <input type="checkbox" id="chk-hide-native" />
+          </label>
+          <div class="row-item caption-style-row">
+            <span id="font-label-zh" class="row-label" data-i18n="szSrc">Gốc</span>
+            <div id="font-levels-zh" class="font-levels" role="group" aria-labelledby="font-label-zh"></div>
+            <label class="sr-only" for="inp-zh-color" data-i18n="colDefault">Màu nguyên văn</label>
+            <span class="color-dot"><input id="inp-zh-color" type="color" value="#ffffff" /></span>
+          </div>
+          <div class="row-item caption-style-row">
+            <span id="font-label-vi" class="row-label" data-i18n="szTrans">Bản dịch</span>
+            <div id="font-levels-vi" class="font-levels" role="group" aria-labelledby="font-label-vi"></div>
+            <label class="sr-only" for="inp-vi-color" data-i18n="colTrans">Màu bản dịch</label>
+            <span class="color-dot"><input id="inp-vi-color" type="color" value="#cbd5e1" /></span>
+          </div>
+          <div id="row-gloss-font-size" class="row-item caption-style-row">
+            <span id="font-label-gloss" class="row-label" data-i18n="szGloss">Nghĩa ngắn</span>
+            <div id="font-levels-gloss" class="font-levels" role="group" aria-labelledby="font-label-gloss"></div>
+            <span class="color-dot-spacer" aria-hidden="true"></span>
+          </div>
+        </div>
+      </section>
+      <details id="advanced-settings" class="advanced-details">
+        <summary class="advanced-summary" data-i18n="secAdvanced">
+          Tuỳ chỉnh nâng cao
+        </summary>
+
+        <div class="advanced-body">
+        <div data-settings-view="card">
+          <div class="group-title" data-i18n="appearanceGroup"></div>
+        <section class="card">
+          <label class="row-item" for="cardWidth">
+            <span class="row-label" data-i18n="cardWidth">Chiều rộng thẻ (px)</span>
+            <input type="number" id="cardWidth" min="280" max="720" value="390" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardIconSize">
+            <span class="row-label" data-i18n="cardIconSize">Biểu tượng chọn (px)</span>
+            <input type="number" id="cardIconSize" min="24" max="56" value="34" style="width: 5em" />
+          </label>
+          <label class="row-item" for="cardTheme">
+            <span class="row-label" data-i18n="cardTheme">Giao diện thẻ</span>
+            <select id="cardTheme">
+              <option value="system" data-i18n="cardSystem">Hệ thống</option>
+              <option value="light" data-i18n="cardLight">Sáng</option>
+              <option value="dark" data-i18n="cardDark">Tối</option>
+            </select>
+          </label>
+        </section>
+        <button type="button" class="btn btn-secondary" id="reset-card" data-i18n="resetCard"></button>
+        </div>
+        <div data-settings-view="web">
+      <!-- Group 1c: Web Reading & Lookup Controls -->
+      <div id="web-reading-settings-group" class="group">
+        <div class="group-title" data-i18n="secWebReading">ĐỌC & TRA TỪ TRÊN TRANG WEB</div>
+        <section class="card">
+          <label class="row-item clickable" for="chk-web-learning-enabled">
+            <span class="row-label" data-i18n="lblWebLearningEnabled">Bật chế độ học & đọc trên web (Reading Mode)</span>
+            <input type="checkbox" id="chk-web-learning-enabled" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-web-hover-lookup">
+            <span class="row-label" data-i18n="lblWebHoverLookup">Tra từ khi giữ Alt/Option + di chuột</span>
+            <input type="checkbox" id="chk-web-hover-lookup" checked />
+          </label>
+
+          <label class="row-item clickable" for="chk-web-selection-lookup">
+            <span class="row-label" data-i18n="lblWebSelectionLookup">Hiện nút tra từ / dịch khi bôi đen văn bản</span>
+            <input type="checkbox" id="chk-web-selection-lookup" checked />
+          </label>
+
+        </section>
+      </div>
+      <!-- Group 1c0: Optional Host Permissions / Website Access -->
+      <div id="site-access-settings" class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secSiteAccess">QUYỀN TRUY CẬP TRANG WEB</span>
+        </div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <p id="site-access-status" class="helper-text" data-i18n="siteAccessNone">Chưa cấp quyền cho trang web nào. Mở Side Panel trên trang muốn đọc để thêm.</p>
+            <div class="site-access-actions" style="margin-top:8px;">
+              <button id="btn-settings-grant-all-sites" type="button" class="btn btn-xs btn-primary" data-i18n="btnGrantAllSites">Tất cả trang web</button>
+              <button id="btn-settings-revoke-all-sites" type="button" class="btn btn-xs hidden" data-i18n="btnRevokeAllSites">Thu hồi tất cả</button>
+            </div>
+            <div id="granted-sites-list" class="blacklist-list" style="margin-top:8px;"></div>
+          </div>
+        </section>
+      </div>
+      <!-- Group 1c1: Per-Site Reading Mode Defaults Management -->
+      <div id="site-reading-modes-group" class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secSiteReadingModes">CHẾ ĐỘ ĐỌC MẶC ĐỊNH THEO TRANG</span>
+          <button
+            id="btn-reset-all-reading-modes"
+            type="button"
+            class="btn btn-xs hidden"
+            data-i18n="btnResetAllReadingModes"
+          >
+            Đặt lại tất cả
+          </button>
+        </div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <div id="site-reading-modes-list" class="site-reading-list"></div>
+          </div>
+        </section>
+      </div>
+        </div>
+        <div data-settings-view="youtube">
+      <h4>YouTube</h4>
+        <section class="card">
+        <label class="row-item"><span data-i18n="ytBottom"></span><input type="range" min="0" max="60" data-yt="bottom"></label>
+        <label class="row-item"><span data-i18n="ytOpacity"></span><input type="range" min="0" max="100" data-yt="opacity"></label>
+        <label class="row-item"><span data-i18n="ytLines"></span><select data-yt="lines"><option>1</option><option>2</option></select></label>
+      </section>
+        </div>
+        <div data-settings-view="meet">
+      <!-- Preview + Dark/Light Presets -->
+      <div class="group">
+        <div class="group-header">
+          <span class="group-title" data-i18n="secPreview">XEM TRƯỚC</span>
+          <div class="preset-group">
+            <button id="btn-preset-dark" type="button" class="chip-btn" data-i18n="presetDark">
+              Tối
+            </button>
+            <button id="btn-preset-light" type="button" class="chip-btn" data-i18n="presetLight">
+              Sáng
+            </button>
+          </div>
+        </div>
+        <div id="live-preview-box" class="live-preview-box"></div>
+      </div>
+      <div class="group">
+        <div class="group-title" data-i18n="secDisplay">HIỂN THỊ TRÊN GOOGLE MEET</div>
+        <section class="card">
+          <label id="row-show-sentence-trans" class="row-item clickable" for="chk-show-sentence-trans">
+            <span class="row-label" data-i18n="lblShowSentenceTrans">Hiện bản dịch cả câu</span>
+            <input type="checkbox" id="chk-show-sentence-trans" checked />
+          </label>
+          <label class="row-item" for="sel-word-lookup">
+            <span class="row-label" data-i18n="lblWordLookup">Tra nghĩa tiếng Trung</span>
+            <select id="sel-word-lookup" class="row-select">
+              <option value="click" data-i18n="lookupClick">Bấm</option>
+              <option value="hover" data-i18n="lookupHover">Di chuột</option>
+              <option value="off" data-i18n="lookupOff">Tắt</option>
+            </select>
+          </label>
+
+          <div class="row-item">
+            <span class="row-label" data-i18n="lblOverlayPos">Vị trí khung phụ đề</span>
+            <button id="btn-reset-overlay-pos" type="button" class="btn btn-sm" data-i18n="btnResetPos">
+              Đặt lại vị trí
+            </button>
+          </div>
+
+          <div class="pip-tip" data-i18n="pipTip">
+            Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.
+          </div>
+        </section>
+      </div>
+          <!-- Advanced Chinese & Pinyin -->
+          <div id="chinese-settings-group" class="group">
+            <div class="group-title" data-i18n="secChinese">TIẾNG TRUNG & PINYIN</div>
+            <section class="card">
+              <div class="row-item">
+                <label class="row-label" for="sel-pinyin-pos" data-i18n="lblPinyinPos">
+                  Vị trí Pinyin
+                </label>
+                <select id="sel-pinyin-pos" class="row-select">
+                  <option value="above" data-i18n="posAbove">Trên chữ</option>
+                  <option value="below" data-i18n="posBelow">Dưới chữ</option>
+                </select>
+              </div>
+
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="rng-word-gap" data-i18n="lblWordGap">
+                    Khoảng cách cụm từ
+                  </label>
+                  <span class="val-pill"><span id="lbl-word-gap">11</span> px</span>
+                </div>
+                <input id="rng-word-gap" type="range" min="0" max="28" step="1" value="11" />
+              </div>
+
+            </section>
+          </div>
+
+          <!-- Advanced Custom Colors & Sizes -->
+          <div class="group">
+            <div class="group-title" data-i18n="secStyle">MÀU SẮC & KÍCH THƯỚC</div>
+            <section class="card">
+              <div class="row-item">
+                <label class="row-label" for="inp-bg-color" data-i18n="colBg">
+                  Màu nền khung
+                </label>
+                <span class="color-dot">
+                  <input id="inp-bg-color" type="color" value="#0f172a" />
+                </span>
+              </div>
+
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="inp-opacity" data-i18n="lblOpacity">
+                    Độ đậm nền
+                  </label>
+                  <span id="lbl-opacity" class="val-pill">88%</span>
+                </div>
+                <input id="inp-opacity" type="range" min="0.3" max="1" step="0.02" value="0.88" />
+              </div>
+
+              <div class="row-item">
+                <label class="row-label" for="inp-box-height" data-i18n="szHeight">Chiều cao khung</label>
+                <input id="inp-box-height" class="box-height-field" type="number" min="90" max="600" value="306" />
+              </div>
+            </section>
+          </div>
+        </div>
+          <!-- Advanced Segmentation & Layout -->
+          <div class="group">
+            <div class="group-title" data-i18n="secSegmentation">NGẮT ĐOẠN & KHOẢNG CÁCH</div>
+            <section class="card">
+              <label class="row-item clickable" for="chk-show-speaker">
+                <span class="row-label" data-i18n="lblShowSpeaker">Hiện tên người nói</span>
+                <input type="checkbox" id="chk-show-speaker" />
+              </label>
+
+              <div class="row-item">
+                <label class="row-label" for="sel-sentences-per-block" data-i18n="lblSentencesPerBlock">
+                  Số câu mỗi đoạn
+                </label>
+                <select id="sel-sentences-per-block" class="row-select">
+                  <option value="1">1 câu</option>
+                  <option value="2">2 câu (Hợp lý)</option>
+                  <option value="3">3 câu</option>
+                  <option value="4">4 câu</option>
+                </select>
+              </div>
+
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="rng-min-units" data-i18n="lblMinBlockUnits">
+                    Độ dài câu tối thiểu (chữ)
+                  </label>
+                </div>
+                <div class="slider-with-num">
+                  <input id="rng-min-units" type="range" min="5" max="60" step="1" value="12" />
+                  <label class="sr-only" for="inp-min-units">Min units</label>
+                  <input id="inp-min-units" type="number" min="5" max="80" step="1" value="12" />
+                </div>
+              </div>
+
+              <div class="slider-block">
+                <div class="row-item no-border">
+                  <label class="row-label" for="rng-clause-gap" data-i18n="lblClauseGap">
+                    Khoảng trống sau dấu chấm, phẩy
+                  </label>
+                  <span class="val-pill"><span id="lbl-clause-gap">22</span> px</span>
+                </div>
+                <input id="rng-clause-gap" type="range" min="0" max="48" step="2" value="22" />
+              </div>
+            </section>
+          </div>
+        </div>
+      </details>
+      </details>
+      <details>
+        <summary data-i18n="generalGroup"></summary>
+      <!-- Group 1d: Chinese Speech Settings -->
+      <div id="speech-settings-group" class="group">
+        <div class="group-title" data-i18n="secSpeech">PHÁT ÂM TIẾNG TRUNG</div>
+        <section class="card">
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-lang" data-i18n="lblSpeechLang">Giọng chuẩn</label>
+            <select id="sel-speech-lang" class="row-select">
+              <option value="zh-TW" data-i18n="speechLangTw">Đài Loan (zh-TW)</option>
+              <option value="zh-CN" data-i18n="speechLangCn">Đại lục (zh-CN)</option>
+            </select>
+          </div>
+
+          <div class="row-item">
+            <label class="row-label" for="sel-speech-voice" data-i18n="lblSpeechVoice">Giọng đọc</label>
+            <select id="sel-speech-voice" class="row-select">
+              <option value="">Tự động theo hệ thống</option>
+            </select>
+          </div>
+
+          <div class="slider-block">
+            <div class="row-item no-border">
+              <label class="row-label" for="rng-speech-rate" data-i18n="lblSpeechRate">Tốc độ đọc</label>
+              <span id="lbl-speech-rate" class="val-pill">1.0x</span>
+            </div>
+            <input id="rng-speech-rate" type="range" min="0.5" max="2" step="0.05" value="1" />
+          </div>
+
+          <p id="speech-voice-hint" class="model-hint sub-box hidden" data-i18n="speechVoiceMissingHint">
+            Chưa phát hiện giọng đọc tiếng Trung trên trình duyệt này; trình duyệt sẽ thử giọng mặc định khi phát âm.
+          </p>
+        </section>
+      </div>
+<h4 data-i18n="keyboardGroup"></h4>
+        <section class="card">
+          <label class="row-item" for="sentence-shortcut">
+            <span class="row-label" data-i18n="lblSentenceShortcut">Dịch câu khi di chuột</span>
+            <select id="sentence-shortcut">
+              <option value="alt_shift">Alt/Option + Shift</option>
+              <option value="ctrl_shift">Ctrl + Shift</option>
+              <option value="off" data-i18n="lblSentenceOff">Tắt</option>
+            </select>
+          </label>
+
+        </section>
+      <h4 data-i18n="privacyGroup"></h4>
+        <section class="card">
+          <label class="row-item clickable">
+            <span id="local-only-site-label"></span>
+            <input type="checkbox" id="local-only-site" />
+          </label>
+          <label class="row-item clickable" for="chk-page-translation-cache">
+            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
+            <input type="checkbox" id="chk-page-translation-cache" />
+          </label>
+          <div class="row-item">
+            <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>
+            <button id="btn-clear-translation-cache" type="button" class="btn btn-sm" data-i18n="btnClearTranslationCache">
+              Xoá đệm
+            </button>
+          </div>
+          <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
+          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
+            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
+          </p>
+          <label class="row-item clickable" for="chk-settings-vocab-capture-url">
+            <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
+            <input type="checkbox" id="chk-settings-vocab-capture-url" />
+          </label>
+        </section>
+        <button type="button" class="btn btn-secondary" id="manage-history" data-i18n="manageHistory"></button>
+      <!-- Group 1c2: Site Blacklist Management -->
+      <div id="site-blacklist-group" class="group">
+        <div class="group-title" data-i18n="secSiteBlacklist">DANH SÁCH CHẶN TRANG WEB (SITE BLACKLIST)</div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <label class="sr-only" for="inp-blacklist-host" data-i18n="lblBlacklistHost">
+              Tên miền cần chặn
+            </label>
+            <div class="input-group">
+              <input
+                id="inp-blacklist-host"
+                type="text"
+                placeholder="Nhập tên miền hoặc URL (vd: example.com)"
+                autocomplete="off"
+              />
+              <button id="btn-add-blacklist" type="button" class="btn btn-sm" data-i18n="btnAddBlacklist">
+                Chặn
+              </button>
+            </div>
+            <p id="blacklist-status" class="inline-status hidden" role="status"></p>
+            <div id="site-blacklist-list" class="blacklist-list"></div>
+          </div>
+        </section>
+      </div>
+      </details>
+      <details id="ai-settings">
+        <summary data-i18n="aiGroup"></summary>
+          <div id="gemini-config-group" class="sub-box">
+            <label class="sr-only" for="inp-api-key">API Key</label>
+            <div class="input-group">
+              <input
+                id="inp-api-key"
+                type="password"
+                placeholder="Google AI Studio API Key (AIza...)"
+                autocomplete="off"
+              />
+              <button id="btn-toggle-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
+                Hiện
+              </button>
+            </div>
+            <button id="btn-save-key" type="button" class="btn btn-sm">Add key</button>
+            <button id="btn-test-key" type="button" class="btn btn-sm">Test All</button>
+            <div id="model-warning" role="alert"></div>
+            <div id="key-list" aria-live="polite"></div>
+            <div id="key-test-result" class="inline-status"></div>
+          </div>
+          <div id="advanced-ai-group" class="group">
+            <div class="group-title" data-i18n="secAiModels">MODEL AI & NGỮ CẢNH</div>
+            <section class="card">
+              <div class="row-item">
+                <label class="row-label" for="sel-live-model" data-i18n="lblLiveModel">
+                  Model dịch chính
+                </label>
+                <select id="sel-live-model" class="row-select">
+                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                </select>
+              </div>
+
+              <div class="row-item">
+                <label class="row-label" for="sel-fallback-model" data-i18n="lblFallbackModel">
+                  Model dự phòng
+                </label>
+                <select id="sel-fallback-model" class="row-select">
+                  <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                  <option value="gemma-4-31b-it">gemma-4-31b-it</option>
+                  <option value="none">Chỉ Google Translate</option>
+                </select>
+              </div>
+
+              <div class="sub-box">
+                <label class="sr-only" for="inp-meeting-context" data-i18n="lblMeetingContext">
+                  Chủ đề họp / thuật ngữ
+                </label>
+                <input
+                  id="inp-meeting-context"
+                  type="text"
+                  placeholder="Chủ đề họp / từ chuyên ngành (tuỳ chọn)"
+                />
+                <div class="model-hint" data-i18n="modelQuotaHint">
+                  Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.
+                </div>
+              </div>
+            </section>
+          </div>
+
+      <!-- Group 1b: Computer Mic STT (Groq Whisper) -->
+      <div id="groq-stt-group" class="group hidden">
+        <div class="group-title" data-i18n="secMicStt">NHẬN GIỌNG NÓI (MIC MÁY TÍNH - GROQ WHISPER)</div>
+        <section class="card">
+          <div class="sub-box no-border">
+            <label class="row-label" for="inp-groq-api-key" data-i18n="lblGroqKey">Groq API Key</label>
+            <div class="input-group">
+              <input
+                id="inp-groq-api-key"
+                type="password"
+                placeholder="Groq API Key (gsk_...)"
+                autocomplete="off"
+              />
+              <button id="btn-toggle-groq-key" type="button" class="btn btn-sm" data-i18n="btnShowKey">
+                Hiện
+              </button>
+              <button id="btn-test-groq-key" type="button" class="btn btn-sm" data-i18n="btnTestKey">
+                Test
+              </button>
+            </div>
+            <button id="remove-groq" type="button" class="btn btn-sm">Remove Groq key</button>
+            <div id="groq-key-test-result" class="inline-status"></div>
+            <p class="model-hint" data-i18n="groqKeyHint">
+              Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.
+            </p>
+          </div>
+        </section>
+      </div>
+      </details>
+      </div>
+    </main>
+
+    <!-- TOP PANEL 2: DICTIONARY -->
+    <section
+      id="top-panel-dictionary"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-dictionary"
+      hidden
+    >
+      <form id="dict-search-form" class="dict-search-bar">
+        <label class="sr-only" for="inp-dict-search" data-i18n="lblDictSearch">
+          Tra từ điển tiếng Trung
+        </label>
+        <input
+          id="inp-dict-search"
+          type="search"
+          placeholder="Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)..."
+          autocomplete="off"
+        />
+        <button id="btn-dict-search" type="submit" class="btn btn-primary btn-sm" data-i18n="btnDictSearch">
+          Tra cứu
+        </button>
+      </form>
+      <div id="dict-speech-notice" class="dict-notice hidden" role="status"></div>
+      <div id="dict-details-container" class="dict-details-container">
+        <div id="dict-empty-state" class="empty-state">
+          <p data-i18n="dictEmptyHint">
+            Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- TOP PANEL 3: TRANSLATE -->
+    <section
+      id="top-panel-translate"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-translate"
+      hidden
+    >
+      <div class="translate-workspace">
+        <div class="translate-status-bar">
+          <span id="lbl-local-translator-status" class="translate-status-pill" data-availability="unknown">
+            Local Translator
+          </span>
+          <span id="lbl-translate-char-count" class="translate-char-count">0 / 5.000</span>
+        </div>
+
+        <label class="sr-only" for="inp-translate-source" data-i18n="lblTranslateSource">
+          Đoạn văn tiếng Trung cần dịch
+        </label>
+        <textarea
+          id="inp-translate-source"
+          class="translate-textarea"
+          rows="5"
+          placeholder="Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)..."
+        ></textarea>
+
+        <div class="translate-actions-row">
+          <button id="btn-translate-local" type="button" class="btn btn-primary btn-sm" data-i18n="btnTranslateLocal">
+            Dịch (Trên thiết bị)
+          </button>
+          <button id="btn-translate-remote" type="button" class="btn btn-sm" data-i18n="btnTranslateRemote">
+            Dịch Gemini (Từ xa)
+          </button>
+          <button id="btn-translate-clear" type="button" class="btn btn-sm" data-i18n="btnClear">
+            Xoá
+          </button>
+        </div>
+
+        <div id="translate-loading-row" class="translate-loading hidden" role="status">
+          <span id="lbl-translate-loading">Đang dịch…</span>
+          <button id="btn-translate-cancel" type="button" class="btn btn-xs" hidden data-i18n="btnCancel">
+            Huỷ
+          </button>
+        </div>
+
+        <div id="translate-download-prompt" class="translate-prompt hidden" role="region">
+          <p class="translate-prompt-text" data-i18n="translateDownloadDesc">
+            Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.
+          </p>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-download" type="button" class="btn btn-primary btn-sm" data-i18n="btnTranslateDownload">
+              Tải gói ngôn ngữ & Dịch
+            </button>
+            <span id="lbl-translate-download-progress" class="translate-progress-label hidden">0%</span>
+          </div>
+          <progress id="translate-download-progress" class="translate-progress hidden" value="0" max="100"></progress>
+        </div>
+
+        <div id="translate-remote-prompt" class="translate-prompt translate-prompt-warn hidden" role="region">
+          <p class="translate-prompt-text" data-i18n="translateRemoteConsentDesc">
+            Trình dịch trên thiết bị chưa sẵn sàng. Bạn có muốn gửi đoạn văn này tới Gemini API (sử dụng API Key đã cấu hình) không?
+          </p>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-remote-confirm" type="button" class="btn btn-sm" data-i18n="btnTranslateRemoteConfirm">
+              Cho phép dịch qua Gemini (Từ xa)
+            </button>
+          </div>
+        </div>
+
+        <div id="translate-error-box" class="status-note warn hidden" role="alert">
+          <div id="translate-error-text"></div>
+          <div class="translate-prompt-actions">
+            <button id="btn-translate-error-retry" type="button" class="btn btn-xs" hidden data-i18n="btnRetry">
+              Thử lại
+            </button>
+            <button id="btn-translate-open-settings" type="button" class="btn btn-xs" hidden data-i18n="btnOpenSettings">
+              Mở Cài đặt
+            </button>
+          </div>
+        </div>
+
+        <article id="translate-result-card" class="card translate-result-card hidden">
+          <div class="translate-result-head">
+            <span id="lbl-translate-provider" class="translate-provider-badge"></span>
+            <div class="translate-result-tools">
+              <button id="btn-translate-copy" type="button" class="btn btn-xs" data-i18n="btnCopy">
+                Copy
+              </button>
+              <button id="btn-translate-retry" type="button" class="btn btn-xs" data-i18n="btnRetry">
+                Thử lại
+              </button>
+            </div>
+          </div>
+          <div class="translate-result-block">
+            <div class="translate-block-label" data-i18n="lblTranslateOriginal">Văn bản gốc</div>
+            <div id="translate-source-preview" class="translate-source-preview"></div>
+          </div>
+          <div class="translate-result-block">
+            <div class="translate-block-label" data-i18n="lblTranslateOutput">Bản dịch tiếng Việt</div>
+            <div id="translate-output-text" class="translate-output-text"></div>
+          </div>
+          <div id="translate-vocab-section" class="translate-vocab-section hidden">
+            <div class="translate-block-label" data-i18n="lblTranslateVocab">Từ vựng nổi bật</div>
+            <ul id="translate-vocab-list" class="translate-vocab-list"></ul>
+          </div>
+          <div id="translate-nuance-section" class="translate-nuance-section hidden">
+            <div class="translate-nuance-label" data-i18n="lblTranslateNuance">Hàm ý</div>
+            <div id="translate-nuance-text" class="translate-nuance-text"></div>
+          </div>
+        </article>
+        <details id="translation-history">
+          <summary></summary>
+          <label><input id="history-enabled" type="checkbox" disabled /></label>
+          <div class="translate-actions-row">
+            <input id="history-search" type="search" />
+            <button id="history-clear" class="btn btn-xs" disabled></button>
+          </div>
+          <div role="status"></div>
+          <div id="history-list"></div>
+        </details>
+      </div>
+    </section>
+
+    <!-- TOP PANEL 4: VOCABULARY -->
+    <section
+      id="top-panel-vocabulary"
+      class="top-panel"
+      role="tabpanel"
+      aria-labelledby="top-tab-vocabulary"
+      hidden
+    >
+        <details id="known-settings">
+          <summary data-i18n="knownSettings"></summary>
+          <div id="known-settings-list"></div>
+        </details>
+      <div class="vocab-toolbar">
+        <label class="sr-only" for="inp-vocab-search" data-i18n="lblVocabSearch">
+          Tìm từ vựng đã lưu
+        </label>
+        <input
+          id="inp-vocab-search"
+          type="search"
+          placeholder="Tìm từ vựng (chữ Hán, Pinyin, Hán Việt, nghĩa)..."
+          autocomplete="off"
+        />
+        <span id="vocab-count-badge" class="badge">0</span>
+      </div>
+
+      <div class="vocab-controls-card card">
+        <div class="vocab-actions-bar">
+          <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
+            Xuất JSON
+          </button>
+          <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
+            Xuất CSV
+          </button>
+          <button id="btn-vocab-import-choose" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabImport">
+            Nhập JSON/CSV
+          </button>
+          <input
+            id="inp-vocab-import-file"
+            type="file"
+            accept=".json,.csv,application/json,text/csv"
+            class="sr-only"
+          />
+        </div>
+        <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
+          <input type="checkbox" id="chk-vocab-capture-url" />
+          <span data-i18n="lblVocabCaptureUrl">
+            Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
+          </span>
+        </label>
+      </div>
+
+      <div id="vocab-status-notice" class="vocab-notice hidden" role="status"></div>
+      <div
+        id="vocab-import-preview"
+        class="vocab-import-preview hidden"
+        role="region"
+        aria-label="Import preview"
+      ></div>
+
+      <div id="vocab-list" class="vocab-list"></div>
+    </section>
 
     <script type="module" src="sidepanel.js"></script>
   </body>

@@ -1,10 +1,5 @@
 import { buildNotebookLMSource } from '../shared/exporter';
-import {
-  getPendingNotebookLMPayload,
-  getSettings,
-  saveSettings,
-  setPendingNotebookLMPayload
-} from '../shared/storage';
+import { saveSettings } from '../shared/content-settings';
 import { PendingNotebookLMPayload, SavedNotebookInfo } from '../shared/types';
 
 const HOST_ID = 'mbt-notebooklm-helper-host';
@@ -29,7 +24,7 @@ function getCurrentNotebookCleanUrl(): string {
 async function initNotebookLMContent(): Promise<void> {
   scheduleNotebookDiscovery();
 
-  const payload = await getPendingNotebookLMPayload();
+  const { payload } = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
   if (!payload) return;
 
   mountNotebookLMCard(payload);
@@ -56,7 +51,7 @@ export async function runAutoFlowWithFallback(payload: PendingNotebookLMPayload)
       const inserted = await waitForNotebookAndInsert(payload, 9500);
       if (inserted.ok) {
         cardUI?.setSuccess(inserted.message);
-        await setPendingNotebookLMPayload(null);
+        await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
       } else {
         await safeWriteClipboard(payload.content);
         cardUI?.showManualPasteFallback(inserted.message);
@@ -131,7 +126,7 @@ function scheduleNotebookDiscovery(): void {
   const scan = async () => {
     const discovered = scanNotebooksOnPage();
     if (discovered.length === 0) return;
-    const settings = await getSettings();
+    const settings = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
     const map = new Map<string, SavedNotebookInfo>();
     for (const item of settings.savedNotebooks || []) {
       map.set(item.id, item);
@@ -198,79 +193,6 @@ export function scanNotebooksOnPage(): SavedNotebookInfo[] {
   }
 
   return Array.from(byId.values());
-}
-
-function triggerElementClick(el: HTMLElement): void {
-  const innerBtn =
-    el.tagName === 'BUTTON' || el.tagName === 'A'
-      ? el
-      : el.querySelector<HTMLElement>('button, a, [role="button"]');
-  const target = innerBtn || el;
-  target.focus?.();
-  target.click();
-}
-
-async function waitForCreateNewButton(timeoutMs: number): Promise<HTMLElement | null> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (isInsideNotebookPage()) return null;
-
-    // 1. Explicit class / aria-label selectors across NotebookLM builds
-    const direct = document.querySelector<HTMLElement>(
-      [
-        'button.create-new-button',
-        'button.create-notebook-button',
-        'project-button.create-new-action-button',
-        'mat-card.create-new-action-button',
-        '[class*="create-new"] button',
-        '[aria-label*="Create new" i]',
-        '[aria-label*="New notebook" i]',
-        '[aria-label*="Tạo sổ" i]',
-        '[aria-label*="Tạo mới" i]',
-        '[aria-label*="新增" i]',
-        '[aria-label*="新建" i]'
-      ].join(',')
-    );
-    if (direct && isVisible(direct)) return direct;
-
-    // 2. Innermost clickable matching English / Vietnamese / Chinese creation labels
-    const found = findInnermostClickable(
-      [
-        'create new',
-        'new notebook',
-        '+ create',
-        'tạo mới',
-        'tạo sổ',
-        'sổ ghi chép mới',
-        '+ tạo',
-        '新增',
-        '建立新的',
-        '新建'
-      ],
-      document,
-      'button, [role="button"], project-button, mat-card, a'
-    );
-    if (found) return found;
-
-    // 3. Fallback: prominent button/card on Home dashboard containing Material `add` icon
-    const icons = Array.from(
-      document.querySelectorAll<HTMLElement>('mat-icon, .google-symbols, .material-symbols-outlined')
-    );
-    for (const ic of icons) {
-      const iconTxt = (ic.textContent || '').trim();
-      if (iconTxt !== 'add') continue;
-      const clickable = ic.closest<HTMLElement>('button, [role="button"], project-button, mat-card');
-      if (clickable && !clickable.closest(`#${HOST_ID}`) && isVisible(clickable)) {
-        const rect = clickable.getBoundingClientRect();
-        if (rect.top > 48 && rect.top < 520) {
-          return clickable;
-        }
-      }
-    }
-
-    await waitMs(450);
-  }
-  return null;
 }
 
 function getOpenModalDialog(): HTMLElement | null {
@@ -946,7 +868,7 @@ export function mountNotebookLMCard(payload: PendingNotebookLMPayload): void {
   card.querySelector('.close')?.addEventListener('click', async () => {
     if (dismissTimer) clearTimeout(dismissTimer);
     cardUI = null;
-    await setPendingNotebookLMPayload(null);
+    await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
     host.remove();
   });
 
@@ -988,7 +910,7 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.storage) {
+if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   initNotebookLMContent().catch(() => {});
 
   let lastPath = window.location.pathname;
@@ -999,14 +921,10 @@ if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.sto
     }
   }, 800);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes.mbt_notebooklm_payload_v1?.newValue) {
-      const existing = document.getElementById(HOST_ID);
-      if (existing) existing.remove();
-      isAutomating = false;
-      const nextPayload = changes.mbt_notebooklm_payload_v1.newValue as PendingNotebookLMPayload;
-      mountNotebookLMCard(nextPayload);
-      runAutoFlowWithFallback(nextPayload).catch(() => {});
-    }
+  chrome.runtime.onMessage.addListener(message => {
+    if (message.type !== 'NOTEBOOK_PAYLOAD_UPDATED') return;
+    document.getElementById(HOST_ID)?.remove();
+    isAutomating = false;
+    initNotebookLMContent().catch(() => {});
   });
 }

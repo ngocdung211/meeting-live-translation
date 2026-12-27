@@ -2,11 +2,18 @@ import {
   DEFAULT_SETTINGS,
   ExtensionSettings,
   MeetingSession,
+  normalizeSiteHostname,
+  normalizeReadingAppearance,
+  PendingDictionaryDetails,
   PendingNotebookLMPayload,
+  PendingPageTranslation,
+  PendingSettingsFocusSection,
+  ReadingMode,
   SavedVocabItem,
   TranslationEngineMode
 } from './types';
 
+const SHARED_READING_KEY = 'mbt_shared_readings_v21';
 const SETTINGS_KEY = 'mbt_settings_v1';
 const TRANSLATION_MODE_KEY = 'mbt_translation_mode_v1';
 const OVERLAY_SIZE_MIGRATION_KEY = 'mbt_overlay_size_v2';
@@ -14,6 +21,9 @@ const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
+const PAGE_TRANSLATION_PENDING_KEY = 'mbt_pending_page_translation_v1';
+const SETTINGS_FOCUS_PENDING_KEY = 'mbt_pending_settings_focus_v1';
 const KNOWN_WORDS_KEY = 'mbt_known_words_v1';
 const SAVED_VOCAB_KEY = 'mbt_saved_vocab_v1';
 const MAX_ARCHIVED_SESSIONS = 20;
@@ -84,38 +94,40 @@ async function kvRemove(key: string): Promise<void> {
   }
 }
 
-const DEPRECATED_MODEL_MAP: Record<string, string> = {
-  'gemini-2.5-flash': 'gemma-4-31b-it',
-  'gemini-2.5-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-2.0-flash': 'gemma-4-31b-it',
-  'gemini-2.5-pro': 'gemini-3.1-flash-lite',
-  'gemini-3.8-flash': 'gemma-4-31b-it',
-  'gemini-3.8-flash-lite': 'gemini-3.1-flash-lite',
-  'gemini-3.8-pro': 'gemini-3.1-flash-lite'
-};
-
-function migrateLegacyModels(raw: Partial<ExtensionSettings>): Partial<ExtensionSettings> {
-  const patched = { ...raw };
-  if (patched.liveModel && DEPRECATED_MODEL_MAP[patched.liveModel]) {
-    patched.liveModel = DEPRECATED_MODEL_MAP[patched.liveModel];
-  }
-  if (patched.fallbackLiveModel && DEPRECATED_MODEL_MAP[patched.fallbackLiveModel]) {
-    patched.fallbackLiveModel = DEPRECATED_MODEL_MAP[patched.fallbackLiveModel];
-  }
-  if (Array.isArray(patched.availableModels)) {
-    patched.availableModels = patched.availableModels.filter(
-      (m) => !m.startsWith('gemini-3.8')
-    );
-  }
-  return patched;
-}
-
 export async function getSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
-    SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
+    SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
-  const stored = migrateLegacyModels(storedRaw);
+  const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
+  // Keep a stable opaque ID if multiple extension contexts upgrade at once.
+  const migrateKey = hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
+  if (migrateKey) {
+    stored.geminiKeys = [{ id: 'legacy', name: 'Key 1', apiKey: migrateKey, enabled: true }];
+  }
+  // v2.0 scaled each caption reading relative to the Pinyin font in pixels.
+  // Convert once to a percentage of the source font, including custom scales.
+  const migrateReading = hasChromeStorage() && !data[SHARED_READING_KEY];
+  if (migrateReading) {
+    const live = { ...DEFAULT_SETTINGS, ...stored };
+    const old = live.readingAppearance;
+    const ratio = live.pinyinFontSize / live.zhFontSize;
+    // The opt-in HSK filter took precedence over the older caption rank slider.
+    if ((old?.filterPinyin || old?.filterHanViet) && old.hsk !== undefined) {
+      stored.hidePinyinThreshold = [0, 150, 300, 600, 1200, 2500, 5000][old.hsk] ?? live.hidePinyinThreshold;
+    }
+    stored.readingAppearance = normalizeReadingAppearance({
+      ...old,
+      pinyinSize: ratio * (old?.captionPinyinSize ?? 100),
+      hanVietSize: ratio * (old?.captionHanVietSize ?? 100),
+      filterPinyin: old?.filterPinyin || live.hidePinyinThreshold > 0,
+      pinyinColor: live.pinyinColor,
+      highlightColor: live.highLevelColor
+    });
+    stored.youtube = { enabled: live.showFloatingBox, pinyin: live.showPinyin,
+      hideNative: live.hideNativeCaptions,
+      hanViet: old?.captionHanViet ?? false, ...stored.youtube };
+  }
   const explicitMode = data[TRANSLATION_MODE_KEY] as TranslationEngineMode | undefined;
   if (explicitMode) stored.translationMode = explicitMode;
   // The old default was saved with the settings even if the box was never resized.
@@ -123,25 +135,28 @@ export async function getSettings(): Promise<ExtensionSettings> {
     stored.overlayHeight === 175 && stored.overlayWidth === undefined;
   if (oldDefaultHeight) stored.overlayHeight = DEFAULT_SETTINGS.overlayHeight;
 
+  if (stored.readingAppearance) {
+    const live = { ...DEFAULT_SETTINGS, ...stored };
+    stored.readingAppearance = normalizeReadingAppearance({
+      ...stored.readingAppearance,
+      rankLimit: live.hidePinyinThreshold,
+      highlightRank: live.enableLevelColor ? live.highLevelThreshold : Number.MAX_SAFE_INTEGER,
+      pinyinColor: live.pinyinColor,
+      highlightColor: live.highLevelColor
+    });
+  }
+  const marker = migrateReading ? { [SHARED_READING_KEY]: true } : {};
   if (!data[GEMMA_FALLBACK_MIGRATION_KEY]) {
-    const mergedModels = Array.from(
-      new Set([
-        'gemma-4-31b-it',
-        'gemini-3.1-flash-lite',
-        ...(stored.availableModels || []).filter((m) => !m.startsWith('gemini-3.8')),
-        ...(DEFAULT_SETTINGS.availableModels || [])
-      ])
-    );
     const next: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
       ...stored,
       liveModel: stored.liveModel || 'gemma-4-31b-it',
       fallbackLiveModel: stored.fallbackLiveModel || 'gemini-3.1-flash-lite',
-      availableModels: mergedModels,
       sentencesPerBlock: stored.sentencesPerBlock ?? 2,
       minBlockUnits: stored.minBlockUnits ?? 12
     };
     await kvSet({
+      ...marker,
       [SETTINGS_KEY]: next,
       [GEMMA_FALLBACK_MIGRATION_KEY]: true,
       [OVERLAY_SIZE_MIGRATION_KEY]: true
@@ -149,15 +164,21 @@ export async function getSettings(): Promise<ExtensionSettings> {
     return next;
   }
 
-  if (!data[OVERLAY_SIZE_MIGRATION_KEY]) {
+  if (migrateReading || migrateKey || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
     await kvSet({
       [OVERLAY_SIZE_MIGRATION_KEY]: true,
-      ...(oldDefaultHeight ? { [SETTINGS_KEY]: { ...storedRaw, overlayHeight: stored.overlayHeight } } : {})
+      ...marker,
+      ...(migrateReading || migrateKey || oldDefaultHeight ? { [SETTINGS_KEY]: stored } : {})
     });
   }
   return {
     ...DEFAULT_SETTINGS,
-    ...stored
+    ...stored,
+    siteReadingModes:
+      stored.siteReadingModes && typeof stored.siteReadingModes === 'object'
+        ? stored.siteReadingModes
+        : {},
+    siteBlacklist: Array.isArray(stored.siteBlacklist) ? stored.siteBlacklist : []
   };
 }
 
@@ -167,6 +188,50 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
   const nextWrite = lastSettingsWrite.then(async () => {
     const current = await getSettings();
     const next = { ...current, ...partial };
+    if (partial.geminiKeys) {
+      next.geminiApiKey = partial.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
+    }
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const nextModes = { ...(current.siteReadingModes || {}) };
+    if (mode === 'off') {
+      delete nextModes[host];
+    } else {
+      nextModes[host] = mode;
+    }
+    const next = { ...current, siteReadingModes: nextModes };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const existing = (current.siteBlacklist || [])
+      .map((entry) => normalizeSiteHostname(entry))
+      .filter((entry): entry is string => Boolean(entry));
+    const set = new Set(existing);
+    if (blacklisted) {
+      set.add(host);
+    } else {
+      set.delete(host);
+    }
+    const next = { ...current, siteBlacklist: [...set] };
     await kvSet({ [SETTINGS_KEY]: next });
     return next;
   });
@@ -197,7 +262,7 @@ export function onSettingsChanged(cb: (settings: ExtensionSettings) => void): ()
     areaName: string
   ) => {
     if (areaName !== 'local' ||
-        (!changes[SETTINGS_KEY] && !changes[TRANSLATION_MODE_KEY])) return;
+        (!changes[SETTINGS_KEY] && !changes[TRANSLATION_MODE_KEY] && !changes[KNOWN_WORDS_KEY])) return;
     const requested = ++revision;
     getSettings().then((settings) => {
       if (requested === revision) cb(settings);
@@ -395,4 +460,104 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
     return null;
   }
   return payload;
+}
+
+export async function setPendingDictionaryDetails(
+  details: PendingDictionaryDetails | null
+): Promise<void> {
+  if (!details) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
+    return;
+  }
+  await kvSet({ [DICTIONARY_DETAILS_KEY]: details });
+}
+
+export async function getPendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const data = await kvGet(DICTIONARY_DETAILS_KEY);
+  const details = data[DICTIONARY_DETAILS_KEY] as PendingDictionaryDetails | undefined;
+  if (!details) return null;
+  if (Date.now() - details.createdAt > 15 * 60 * 1000) {
+    await kvRemove(DICTIONARY_DETAILS_KEY);
+    return null;
+  }
+  return details;
+}
+
+export async function consumePendingDictionaryDetails(): Promise<PendingDictionaryDetails | null> {
+  const details = await getPendingDictionaryDetails();
+  if (!details) return null;
+  await kvRemove(DICTIONARY_DETAILS_KEY);
+  return details;
+}
+
+export async function setPendingPageTranslation(
+  pending: PendingPageTranslation | null
+): Promise<void> {
+  if (!pending) {
+    await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+    return;
+  }
+  await kvSet({ [PAGE_TRANSLATION_PENDING_KEY]: pending });
+}
+
+export async function getPendingPageTranslation(): Promise<PendingPageTranslation | null> {
+  const data = await kvGet(PAGE_TRANSLATION_PENDING_KEY);
+  const pending = data[PAGE_TRANSLATION_PENDING_KEY] as PendingPageTranslation | undefined;
+  if (!pending) return null;
+  if (Date.now() - pending.createdAt > 15 * 60 * 1000) {
+    await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+    return null;
+  }
+  return pending;
+}
+
+export async function consumePendingPageTranslation(): Promise<PendingPageTranslation | null> {
+  const pending = await getPendingPageTranslation();
+  if (!pending) return null;
+  await kvRemove(PAGE_TRANSLATION_PENDING_KEY);
+  return pending;
+}
+
+export async function setPendingSettingsFocus(
+  section: PendingSettingsFocusSection | null
+): Promise<void> {
+  if (!section) {
+    await kvRemove(SETTINGS_FOCUS_PENDING_KEY);
+    return;
+  }
+  await kvSet({
+    [SETTINGS_FOCUS_PENDING_KEY]: { section, createdAt: Date.now() }
+  });
+}
+
+export async function consumePendingSettingsFocus(): Promise<PendingSettingsFocusSection | null> {
+  const data = await kvGet(SETTINGS_FOCUS_PENDING_KEY);
+  const pending = data[SETTINGS_FOCUS_PENDING_KEY] as
+    | { section?: unknown; createdAt?: number }
+    | undefined;
+  if (!pending) return null;
+  await kvRemove(SETTINGS_FOCUS_PENDING_KEY);
+  if (typeof pending.createdAt === 'number' && Date.now() - pending.createdAt > 15 * 60 * 1000) {
+    return null;
+  }
+  if (pending.section === 'page_translation' || pending.section === 'ai') {
+    return pending.section;
+  }
+  return null;
+}
+
+let lastKnownWrite: Promise<unknown> = Promise.resolve();
+
+export function setKnownWord(key: string, known: boolean): Promise<string[]> {
+  // Serialize edits from simultaneous tabs to avoid dropping another word.
+  const update = lastKnownWrite.then(async () => {
+    const words = new Set(await getKnownWords());
+    if (known) words.add(key);
+    else words.delete(key);
+    const next = [...words];
+    await kvSet({ [KNOWN_WORDS_KEY]: next });
+    return next;
+  });
+  lastKnownWrite = update.catch(() => {});
+  return update;
 }

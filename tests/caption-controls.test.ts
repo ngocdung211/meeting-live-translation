@@ -16,16 +16,32 @@ describe('Caption controls', () => {
     expect(root?.querySelector('style')?.textContent).toContain('min(1050px, 90vw)');
   });
 
-  it('exposes a size group and a color picker for each of the three caption rows', () => {
+  it('shares reading presets while retaining source and translation font controls', () => {
     const document = new DOMParser().parseFromString(
       captionHtml(),
       'text/html'
     );
-    for (const row of ['zh', 'pinyin', 'vi']) {
+    expect(document.querySelector('#shared-settings #chk-enable-level-color')).not.toBeNull();
+    expect(document.querySelectorAll('#shared-settings .font-levels')).toHaveLength(2);
+    expect(document.querySelectorAll('#inp-pinyin-color')).toHaveLength(1);
+    for (const row of ['zh', 'vi']) {
       expect(document.querySelector(`#font-levels-${row}[role="group"]`)).not.toBeNull();
       expect(document.querySelector(`#inp-${row}-color[type="color"]`)).not.toBeNull();
       expect(document.querySelector(`#inp-${row}-size[type="number"]`)).toBeNull();
     }
+    expect(document.querySelector('#font-levels-gloss[role="group"]')).not.toBeNull();
+    expect(document.querySelector('#groq-stt-group')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#btn-mic-listen')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#btn-empty-mic-listen')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#sel-translation-mode option[value="gemini_only"]')).toBeNull();
+  });
+
+  it('applies glossFontSize to --mbt-gloss-size on the floating overlay', () => {
+    const overlay = new FloatingSubtitleOverlay({ ...DEFAULT_SETTINGS, glossFontSize: 18 });
+    const box = document.getElementById('mbt-overlay-host')?.shadowRoot?.querySelector<HTMLElement>('.mbt-box');
+    expect(box?.style.getPropertyValue('--mbt-gloss-size')).toBe('18px');
+    overlay.applySettings({ ...DEFAULT_SETTINGS, glossFontSize: 14 });
+    expect(box?.style.getPropertyValue('--mbt-gloss-size')).toBe('14px');
   });
 
   it('sorts NotebookLM display titles alphabetically and preserves the saved order', () => {
@@ -126,6 +142,18 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     await import('../src/sidepanel/index');
     await vi.advanceTimersByTimeAsync(0);
 
+    for (const row of ['cardChineseSize', 'cardVietnameseSize', 'ytSize', 'pinyin', 'hanViet']) {
+      const buttons = document.querySelectorAll<HTMLButtonElement>(`#font-levels-${row} button`);
+      expect(buttons).toHaveLength(5);
+      buttons[3].click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(buttons[3].getAttribute('aria-pressed')).toBe('true');
+    }
+    expect(records.mbt_settings_v1).toMatchObject({
+      cardChineseSize: 24, cardVietnameseSize: 18, youtube: { fontSize: 28 },
+      readingAppearance: { pinyinSize: 120, hanVietSize: 120 }
+    });
+
     const sizes = document.querySelectorAll<HTMLButtonElement>('#font-levels-zh button');
     expect(sizes).toHaveLength(5);
     expect(sizes[2].getAttribute('aria-pressed')).toBe('true');
@@ -140,6 +168,16 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(records.mbt_settings_v1).toMatchObject({ zhFontSize: 32, pinyinColor: '#7298ff' });
     expect(records.mbt_translation_mode_v1).toBe('hybrid');
     expect(sizes[4].getAttribute('aria-pressed')).toBe('true');
+
+    const glossSizes = document.querySelectorAll<HTMLButtonElement>('#font-levels-gloss button');
+    expect(glossSizes).toHaveLength(5);
+    expect(glossSizes[2].getAttribute('aria-pressed')).toBe('true');
+    glossSizes[4].click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ glossFontSize: 18 });
+    expect(glossSizes[4].getAttribute('aria-pressed')).toBe('true');
+    expect(document.documentElement.style.getPropertyValue('--seg-gloss-size')).toBe('18px');
+    expect(document.querySelector<HTMLElement>('.pv-zh-line')?.style.getPropertyValue('--pv-gloss-size')).toBe('18px');
     const picker = document.querySelector<HTMLSelectElement>('#sel-saved-notebooks')!;
     expect([...picker.options].slice(1).map(option => option.textContent)).toEqual([
       'apple', 'Banana', 'Zebra'
@@ -193,7 +231,7 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(document.querySelector('[data-lookup-word]')).toBe(token);
     expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(false);
 
-    document.querySelector<HTMLButtonElement>('.tab[data-tab="settings"]')!.click();
+    document.querySelector<HTMLButtonElement>('#top-tab-settings')!.click();
     expect(document.querySelector<HTMLElement>('.mbt-lookup')?.hidden).toBe(true);
     document.querySelector<HTMLButtonElement>('.tab[data-tab="transcript"]')!.click();
 
@@ -230,20 +268,25 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     expect(document.querySelector('.seg-vi')?.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('[data-lookup-word="中文"] .seg-gloss')?.textContent).toBe('tiếng Trung');
 
-    // Toggle inline gloss off -> hides #hide-lookup-threshold-block and removes .seg-gloss
+    // Toggle inline gloss off -> hides #hide-lookup-threshold-block and #row-gloss-font-size, and removes .seg-gloss
     const chkInlineGloss = document.querySelector<HTMLInputElement>('#chk-show-inline-gloss')!;
     chkInlineGloss.checked = false;
     chkInlineGloss.dispatchEvent(new Event('change'));
     await vi.advanceTimersByTimeAsync(0);
     expect(records.mbt_settings_v1).toMatchObject({ showInlineGloss: false });
     expect(document.querySelector('#hide-lookup-threshold-block')?.classList.contains('hidden')).toBe(true);
+    expect(document.querySelector('#row-gloss-font-size')?.classList.contains('hidden')).toBe(true);
     expect(document.querySelector('.seg-gloss')).toBeNull();
   });
 
   it('automatically clicks the correct visible Meet confirmation once per appearance', async () => {
     vi.useFakeTimers();
     vi.resetModules();
-    mockChrome();
+    mockChrome({}, ({ type }) => type === 'GET_CAPTION_SETTINGS'
+      ? { ok: true, settings: { showFloatingBox: true, uiLocale: 'vi' } }
+      : { ok: true });
+    // Content scripts have no access to trusted local storage.
+    Reflect.deleteProperty(chrome, 'storage');
     window.history.replaceState({}, '', '/abc-defg-hij');
     document.body.innerHTML = '';
     await import('../src/content-meet/index');
@@ -266,5 +309,102 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     await vi.advanceTimersByTimeAsync(750);
     expect(onStay).toHaveBeenCalledTimes(2);
     dialog.remove();
+  });
+
+  it('renders the Side Panel transcript only once when readingAppearance settings change', async () => {
+    vi.useFakeTimers();
+    const store: Record<string, unknown> = {
+      mbt_settings_v1: { readingAppearance: { filterPinyin: false, hsk: 1 } },
+      mbt_gemma4_clean_v10: true
+    };
+    const listeners: Array<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void> = [];
+    vi.stubGlobal('chrome', {
+      storage: {
+        local: {
+          get: async (keys: string | string[]) =>
+            Object.fromEntries([keys].flat().map((k) => [k, structuredClone(store[k])])),
+          set: async (fields: Record<string, unknown>) => {
+            const changes: Record<string, chrome.storage.StorageChange> = {};
+            for (const [k, v] of Object.entries(fields)) {
+              changes[k] = { oldValue: store[k], newValue: structuredClone(v) };
+              store[k] = structuredClone(v);
+            }
+            for (const cb of listeners) cb(changes, 'local');
+          },
+          remove: async (key: string) => { delete store[key]; }
+        },
+        onChanged: {
+          addListener: (cb: (typeof listeners)[number]) => listeners.push(cb),
+          removeListener: () => {}
+        }
+      },
+      tabs: { onActivated: { addListener: () => {} }, onUpdated: { addListener: () => {} } },
+      runtime: {
+        getURL: (p: string) => 'chrome-extension://test/' + p,
+        onMessage: { addListener: () => {} },
+        sendMessage: async (msg: { type: string }) => {
+          if (msg.type === 'GET_SESSION_STATE') {
+            return {
+              ok: true,
+              session: {
+                id: 's1',
+                meetingCode: 'abc-defg-hij',
+                title: 'Meet',
+                startedAt: 1,
+                updatedAt: 1,
+                segments: [
+                  {
+                    id: 'seg-1',
+                    meetingCode: 'abc-defg-hij',
+                    speaker: 'A',
+                    sourceText: '它有呼吸中止症。',
+                    translatedText: 'Nó bị ngưng thở.',
+                    pinyin: '',
+                    status: 'done',
+                    engine: 'google',
+                    isFinal: true,
+                    timestamp: 1000
+                  }
+                ]
+              },
+              archive: []
+            };
+          }
+          if (msg.type === 'KNOWN_WORDS_LIST') {
+            return { ok: true, words: ['呼吸'] };
+          }
+          return { ok: true, archive: [] };
+        }
+      }
+    });
+
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    document.body.innerHTML = readFileSync(
+      resolve(__dirname, '../src/sidepanel/sidepanel.html'),
+      'utf8'
+    ).replace(/<link[^>]*>|<script[^>]*>[\s\S]*?<\/script>/g, '');
+
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    const listEl = document.getElementById('transcript-list')!;
+    const addedCards: Node[] = [];
+    const mo = new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (n instanceof HTMLElement && n.classList.contains('seg-card')) addedCards.push(n);
+        }
+      }
+    });
+    mo.observe(listEl, { childList: true });
+
+    await chrome.storage.local.set({
+      mbt_settings_v1: { readingAppearance: { filterPinyin: true, hsk: 1 } }
+    });
+    await vi.advanceTimersByTimeAsync(10);
+    mo.disconnect();
+
+    expect(addedCards).toHaveLength(1);
   });
 });

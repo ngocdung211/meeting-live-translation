@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { clampBoxPosition, FloatingSubtitleOverlay } from '../src/content-meet/floating-overlay';
 import { extractNotebookTitleFromElement } from '../src/content-notebooklm/index';
 import {
@@ -262,5 +262,162 @@ describe('UX, Accessibility, Clamping & Panel Reading Blocks', () => {
     jumpBtn.click();
     expect(scrollEl.scrollTop).toBe(600);
     expect(jumpBtn.classList.contains('hidden')).toBe(true);
+  });
+
+  it('reparents floating overlay into fullscreen presentation container, preserves scroll, and restores on exit', () => {
+    const meetShareStage = document.createElement('div');
+    meetShareStage.id = 'meet-share-stage';
+    document.body.appendChild(meetShareStage);
+
+    let mockFullscreenEl: Element | null = null;
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => mockFullscreenEl
+    });
+
+    const overlay = new FloatingSubtitleOverlay(DEFAULT_SETTINGS);
+    try {
+      overlay.upsertSegment({
+        id: 'seg-fs-1',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Presenter',
+        sourceText: '我們來看下一張投影片。',
+        translatedText: 'Chúng ta xem slide tiếp theo.',
+        isFinal: true,
+        status: 'done',
+        timestamp: Date.now()
+      });
+
+      const host = document.getElementById('mbt-overlay-host')!;
+      const scrollEl = host.shadowRoot!.querySelector<HTMLDivElement>('.mbt-scroll')!;
+      Object.defineProperty(scrollEl, 'scrollHeight', { value: 600, configurable: true });
+      Object.defineProperty(scrollEl, 'clientHeight', { value: 160, configurable: true });
+      scrollEl.scrollTop = 120;
+      scrollEl.dispatchEvent(new Event('scroll'));
+
+      // Simulate entering fullscreen on Meet's shared-screen container
+      mockFullscreenEl = meetShareStage;
+      document.dispatchEvent(new Event('fullscreenchange'));
+
+      expect(host.parentElement).toBe(meetShareStage);
+      expect(scrollEl.scrollTop).toBe(120);
+      expect(host.hasAttribute('popover')).toBe(false);
+
+      // Simulate exiting fullscreen back to normal Meet layout
+      mockFullscreenEl = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+
+      expect(host.parentElement).toBe(document.documentElement);
+      expect(scrollEl.scrollTop).toBe(120);
+    } finally {
+      overlay.dispose();
+      meetShareStage.remove();
+      if (origDesc) {
+        Object.defineProperty(document, 'fullscreenElement', origDesc);
+      } else {
+        delete (document as unknown as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+    }
+  });
+
+  it('uses manual Popover Top-Layer fallback when fullscreen element is a non-container video', () => {
+    const video1 = document.createElement('video');
+    const video2 = document.createElement('video');
+    document.body.append(video1, video2);
+
+    let mockFullscreenEl: Element | null = null;
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => mockFullscreenEl
+    });
+
+    const overlay = new FloatingSubtitleOverlay(DEFAULT_SETTINGS);
+    try {
+      const host = document.getElementById('mbt-overlay-host') as HTMLDivElement & {
+        showPopover?: () => void;
+        hidePopover?: () => void;
+      };
+      const showPopoverSpy = vi.fn();
+      const hidePopoverSpy = vi.fn();
+      host.showPopover = showPopoverSpy;
+      host.hidePopover = hidePopoverSpy;
+
+      // Enter fullscreen on <video>
+      mockFullscreenEl = video1;
+      document.dispatchEvent(new Event('fullscreenchange'));
+
+      expect(host.parentElement).toBe(document.documentElement);
+      expect(host.getAttribute('popover')).toBe('manual');
+      expect(showPopoverSpy).toHaveBeenCalledTimes(1);
+
+      // Switch fullscreen directly to a second <video> -> must re-enter Top Layer on top
+      mockFullscreenEl = video2;
+      document.dispatchEvent(new Event('fullscreenchange'));
+
+      expect(hidePopoverSpy).toHaveBeenCalledTimes(1);
+      expect(showPopoverSpy).toHaveBeenCalledTimes(2);
+
+      // Exit fullscreen -> hidePopover and clean up popover attribute
+      mockFullscreenEl = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+
+      expect(hidePopoverSpy).toHaveBeenCalledTimes(2);
+      expect(host.hasAttribute('popover')).toBe(false);
+    } finally {
+      overlay.dispose();
+      video1.remove();
+      video2.remove();
+      if (origDesc) {
+        Object.defineProperty(document, 'fullscreenElement', origDesc);
+      } else {
+        delete (document as unknown as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+    }
+  });
+
+  it('self-heals overlay attachment if Meet removes host from fullscreen container on re-render', () => {
+    const meetShareStage = document.createElement('div');
+    document.body.appendChild(meetShareStage);
+
+    let mockFullscreenEl: Element | null = meetShareStage;
+    const origDesc = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => mockFullscreenEl
+    });
+
+    const overlay = new FloatingSubtitleOverlay(DEFAULT_SETTINGS);
+    try {
+      const host = document.getElementById('mbt-overlay-host')!;
+      expect(host.parentElement).toBe(meetShareStage);
+
+      // Simulate Meet re-rendering the stage subtree and dropping #mbt-overlay-host
+      host.remove();
+      expect(host.isConnected).toBe(false);
+
+      overlay.upsertSegment({
+        id: 'seg-fs-recover',
+        meetingCode: 'abc-defg-hij',
+        speaker: 'Presenter',
+        sourceText: '請看這個圖表。',
+        translatedText: 'Hãy xem biểu đồ này.',
+        isFinal: true,
+        status: 'done',
+        timestamp: Date.now()
+      });
+
+      expect(host.parentElement).toBe(meetShareStage);
+      expect(host.isConnected).toBe(true);
+    } finally {
+      overlay.dispose();
+      meetShareStage.remove();
+      if (origDesc) {
+        Object.defineProperty(document, 'fullscreenElement', origDesc);
+      } else {
+        delete (document as unknown as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+    }
   });
 });

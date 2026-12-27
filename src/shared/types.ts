@@ -1,8 +1,69 @@
+import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
+import type { PageTranslationVocabItem } from './page-translation';
+import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
+
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
 export type UiLocale = 'vi' | 'en';
+export const ACTIVE_READING_MODES = ['pinyin', 'han_viet', 'both', 'pinyin_char', 'han_viet_char', 'both_char'] as const;
+export type ReadingMode = 'off' | typeof ACTIVE_READING_MODES[number];
+
+export function isActiveReadingMode(mode: unknown): mode is Exclude<ReadingMode, 'off'> {
+  return ACTIVE_READING_MODES.some((value) => value === mode);
+}
+
+export interface ReadingAppearance {
+  rankLimit?: number;
+  highlightRank?: number;
+  translatePinyin?: boolean;
+  translateHanViet?: boolean;
+  // Legacy scales are read only during the v2.0 migration.
+  captionHanViet?: boolean;
+  captionPinyinSize?: number;
+  captionHanVietSize?: number;
+  hsk?: number;
+  filterPinyin?: boolean;
+  filterHanViet?: boolean;
+  pinyinSize?: number;
+  hanVietSize?: number;
+  pinyinColor?: string;
+  hanVietColor?: string;
+  highlightColor?: string;
+  highlightOpacity?: number;
+}
+
+export function normalizeReadingAppearance(value: ReadingAppearance = {}) {
+  const bound = (n: number | undefined, min: number, max: number, fallback: number) =>
+    Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n!))) : fallback;
+  const color = (input?: string) => typeof input === 'string' && /^#[a-f0-9]{6}$/i.test(input)
+    ? input : '';
+  return {
+    rankLimit: value.rankLimit,
+    highlightRank: value.highlightRank,
+    translatePinyin: value.translatePinyin === true,
+    translateHanViet: value.translateHanViet === true,
+    captionHanViet: value.captionHanViet === true,
+    hsk: bound(value.hsk, 0, 6, 0),
+    filterPinyin: value.filterPinyin === true,
+    filterHanViet: value.filterHanViet === true,
+    pinyinSize: bound(value.pinyinSize, 10, 300, 67),
+    hanVietSize: bound(value.hanVietSize, 10, 300, 67),
+    pinyinColor: color(value.pinyinColor),
+    hanVietColor: color(value.hanVietColor),
+    highlightColor: color(value.highlightColor) || '#ffcc00',
+    highlightOpacity: bound(value.highlightOpacity, 0, 100, 0)
+  };
+}
+
+export interface ReadingAnnotationToken {
+  text: string;
+  reading?: string;
+  hanViet?: string;
+  hanVietSource?: 'curated' | 'character-derived';
+}
+export type SpeechLang = 'zh-TW' | 'zh-CN';
 
 export interface LanguageOption {
   code: string;
@@ -63,6 +124,18 @@ export function isValidNotebookLMUrl(raw: string): boolean {
   );
 }
 
+export { isHostBlacklisted, normalizeSiteHostname };
+
+export function getReadingModeForHost(
+  settings: Pick<ExtensionSettings, 'siteReadingModes' | 'siteBlacklist'>,
+  host: string | null
+): ReadingMode {
+  const normalized = host ? normalizeSiteHostname(host) : null;
+  if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
+  const mode = settings.siteReadingModes?.[normalized];
+  return isActiveReadingMode(mode) ? mode : 'off';
+}
+
 export interface SavedNotebookInfo {
   id: string;
   title: string;
@@ -82,6 +155,7 @@ export interface SavedVocabItem {
 
 export interface ExtensionSettings {
   uiLocale: UiLocale;
+  geminiKeys?: GeminiKey[];
   geminiApiKey: string;
   groqApiKey?: string;
   translationMode: TranslationEngineMode;
@@ -93,10 +167,25 @@ export interface ExtensionSettings {
   meetingContext: string;
   hideNativeCaptions: boolean;
   showFloatingBox: boolean;
+  sentenceShortcut?: 'alt_shift' | 'ctrl_shift' | 'off';
+  webHoverLookupEnabled?: boolean;
+  readingAppearance?: ReadingAppearance;
+  cardWidth?: number;
+  cardIconSize?: number;
+  cardPinyin?: boolean;
+  cardHanViet?: boolean;
+  cardCharacters?: boolean;
+  cardChineseSize?: number;
+  cardVietnameseSize?: number;
+  cardTheme?: 'system' | 'dark' | 'light';
+  webSelectionLookupEnabled?: boolean;
   showPinyin: boolean;
   showSentenceTranslation: boolean;
   showInlineGloss: boolean;
   wordLookupMode: WordLookupMode;
+  speechLang?: SpeechLang;
+  speechVoiceURI?: string;
+  speechRate?: number;
   pinyinPosition: PinyinPosition;
   wordSpacing: boolean;
   wordGapPx: number; // Customizable inter-word spacing in pixels (0..28px)
@@ -110,6 +199,7 @@ export interface ExtensionSettings {
   showSpeakerInOverlay: boolean;
   zhFontSize: number;
   pinyinFontSize: number;
+  glossFontSize: number;
   viFontSize: number;
   zhColor: string;
   pinyinColor?: string;
@@ -118,6 +208,16 @@ export interface ExtensionSettings {
   viColor: string;
   overlayBgColor: string;
   overlayOpacity: number;
+  youtube?: {
+    enabled?: boolean;
+    pinyin?: boolean;
+    hanViet?: boolean;
+    hideNative?: boolean;
+    opacity?: number;
+    bottom?: number;
+    fontSize?: number;
+    lines?: number;
+  };
   overlayHeight: number;
   overlayWidth?: number;
   overlayLeft?: number;
@@ -127,10 +227,108 @@ export interface ExtensionSettings {
   savedNotebooks?: SavedNotebookInfo[];
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
+  webLearningEnabled: boolean;
+  pageTranslationMode?: PageTranslationMode;
+  pageOnlineConsent?: boolean;
+  pageTranslationIncludeStudy?: boolean;
+  pageTranslationContext?: string;
+  localOnlySites?: string[];
+  pageTranslationCacheEnabled: boolean;
+  siteReadingModes: Record<string, ReadingMode>;
+  siteBlacklist: string[];
+  vocabCaptureSourceUrl: boolean;
 }
 
 export const DEFAULT_OVERLAY_WIDTH = 1050;
 export const DEFAULT_OVERLAY_HEIGHT = 306;
+
+export type WebLearningPublicSettings = Pick<
+  ExtensionSettings,
+  | 'uiLocale'
+  | 'webLearningEnabled'
+  | 'sentenceShortcut'
+  | 'webHoverLookupEnabled'
+  | 'readingAppearance'
+  | 'cardWidth'
+  | 'cardIconSize'
+  | 'cardPinyin'
+  | 'cardHanViet'
+  | 'cardCharacters'
+  | 'cardChineseSize'
+  | 'cardVietnameseSize'
+  | 'cardTheme'
+  | 'webSelectionLookupEnabled'
+  | 'pageTranslationMode'
+  | 'pageOnlineConsent'
+  | 'localOnlySites'
+  | 'siteReadingModes'
+  | 'siteBlacklist'
+  | 'speechLang'
+  | 'speechVoiceURI'
+  | 'speechRate'
+  | 'vocabCaptureSourceUrl'
+>;
+
+export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
+  uiLocale: 'vi',
+  webLearningEnabled: true,
+  sentenceShortcut: 'alt_shift',
+  webHoverLookupEnabled: true,
+  cardWidth: 390,
+  cardIconSize: 34,
+  cardPinyin: true,
+  cardHanViet: true,
+  cardCharacters: false,
+  cardChineseSize: 18,
+  cardVietnameseSize: 14,
+  cardTheme: 'system',
+  webSelectionLookupEnabled: true,
+  pageTranslationMode: 'auto_local',
+  siteReadingModes: {},
+  siteBlacklist: [],
+  speechLang: 'zh-TW',
+  speechVoiceURI: '',
+  speechRate: 1.0,
+  vocabCaptureSourceUrl: false
+};
+
+/**
+ * Explicitly allowlists public Web Learning settings and guarantees API keys are never exposed.
+ */
+export function pickWebLearningPublicSettings(
+  raw?: Partial<ExtensionSettings> | null
+): WebLearningPublicSettings {
+  const s = raw ?? {};
+  return {
+    uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    webLearningEnabled: s.webLearningEnabled !== false,
+    sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
+    webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
+    ...(s.readingAppearance && { readingAppearance: normalizeReadingAppearance(s.readingAppearance) }),
+    cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
+    cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
+    cardPinyin: s.cardPinyin !== false,
+    cardHanViet: s.cardHanViet !== false,
+    cardCharacters: s.cardCharacters === true,
+    cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),
+    cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
+    cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
+    webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
+    ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
+    localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
+    pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
+    siteReadingModes:
+      s.siteReadingModes && typeof s.siteReadingModes === 'object'
+        ? { ...s.siteReadingModes }
+        : {},
+    siteBlacklist: Array.isArray(s.siteBlacklist) ? [...s.siteBlacklist] : [],
+    speechLang: s.speechLang === 'zh-CN' ? 'zh-CN' : 'zh-TW',
+    speechVoiceURI: typeof s.speechVoiceURI === 'string' ? s.speechVoiceURI : '',
+    speechRate:
+      typeof s.speechRate === 'number' && Number.isFinite(s.speechRate) ? s.speechRate : 1.0,
+    vocabCaptureSourceUrl: Boolean(s.vocabCaptureSourceUrl)
+  };
+}
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLocale: 'vi',
@@ -145,10 +343,24 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   meetingContext: '',
   hideNativeCaptions: true,
   showFloatingBox: true,
+  sentenceShortcut: 'alt_shift',
+  webHoverLookupEnabled: true,
+  cardWidth: 390,
+  cardIconSize: 34,
+  cardPinyin: true,
+  cardHanViet: true,
+  cardCharacters: false,
+  cardChineseSize: 18,
+  cardVietnameseSize: 14,
+  cardTheme: 'system',
+  webSelectionLookupEnabled: true,
   showPinyin: true,
   showSentenceTranslation: true,
   showInlineGloss: true,
   wordLookupMode: 'click',
+  speechLang: 'zh-TW',
+  speechVoiceURI: '',
+  speechRate: 1.0,
   pinyinPosition: 'above',
   wordSpacing: true,
   wordGapPx: 11,
@@ -162,6 +374,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   showSpeakerInOverlay: false,
   zhFontSize: 18,
   pinyinFontSize: 12,
+  glossFontSize: 11,
   viFontSize: 15,
   zhColor: '#ffffff',
   highLevelColor: '#fbbf24',
@@ -174,8 +387,81 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   defaultNotebookUrl: '',
   savedNotebooks: [],
   exportIncludePinyin: false,
-  exportIncludeTranslation: true
+  exportIncludeTranslation: true,
+  webLearningEnabled: true,
+  pageTranslationMode: 'auto_local',
+  pageTranslationIncludeStudy: true,
+  pageTranslationContext: '',
+  pageTranslationCacheEnabled: false,
+  siteReadingModes: {},
+  siteBlacklist: [],
+  vocabCaptureSourceUrl: false
 };
+
+export interface VocabularyItem {
+  id: string;
+  dedupKey: string;
+  word: string;
+  traditional: string;
+  simplified: string;
+  pinyin: string;
+  hanViet: string;
+  meaning: string;
+  contextSentence: string;
+  sourceUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SaveVocabularyInput {
+  word: string;
+  traditional?: string;
+  simplified?: string;
+  pinyin?: string;
+  hanViet?: string;
+  meaning?: string;
+  contextSentence?: string;
+  sourceUrl?: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface VocabularyImportError {
+  row: number;
+  message: string;
+}
+
+export interface ActiveSiteState {
+  hostname: string | null;
+  url: string;
+  supported: boolean;
+  readingMode: ReadingMode;
+  blacklisted: boolean;
+  tabId?: number | null;
+  hasSiteAccess?: boolean;
+}
+
+export interface PendingDictionaryDetails {
+  word: string;
+  entry?: DictionaryEntry;
+  characters?: CharacterEntry[];
+  pinyin?: string;
+  contextSentence?: string;
+  createdAt: number;
+}
+
+export type PageTranslationMode = 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+export type PageTranslationRequestMode = 'auto_local' | 'local_only' | 'remote_fallback' | 'ai_first';
+
+export type PendingSettingsFocusSection = 'page_translation' | 'ai';
+
+export interface PendingPageTranslation {
+  text: string;
+  sourceLanguage?: string;
+  targetLanguage?: string;
+  promptDownload?: boolean;
+  createdAt: number;
+}
 
 export interface TranscriptSegment {
   id: string;
@@ -221,6 +507,13 @@ export interface PendingNotebookLMPayload {
 }
 
 export type RuntimeMessage =
+  | { type: 'AI_KEY_STATUS'; keyId: string; model: string; status: number; until?: number }
+  | { type: 'UPDATE_CONTENT_SETTINGS'; patch: import('./content-settings').ContentPatch }
+  | { type: 'CLEAR_NOTEBOOK_PAYLOAD' }
+  | { type: 'GET_CAPTION_SETTINGS' }
+  | { type: 'CAPTION_SETTINGS_UPDATED'; settings: import('./content-settings').CaptionSettings }
+  | { type: 'GET_NOTEBOOK_STATE' }
+  | { type: 'NOTEBOOK_PAYLOAD_UPDATED' }
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
       segment: Omit<TranscriptSegment, 'translatedText' | 'pinyin' | 'status' | 'engine'>;
@@ -267,6 +560,16 @@ export type RuntimeMessage =
       word: string;
       candidates?: string[];
       targetLang?: string;
+      offlineOnly?: boolean;
+    }
+  | {
+      type: 'LOOKUP_SPAN';
+      text: string;
+      anchorOffset: number;
+    }
+  | {
+      type: 'LOOKUP_CHARACTER';
+      char: string;
     }
   | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
   | {
@@ -276,7 +579,7 @@ export type RuntimeMessage =
     }
   | {
       type: 'TEST_GEMINI_KEY';
-      apiKey: string;
+      keyId: string;
       model: string;
     }
   | {
@@ -311,4 +614,205 @@ export type RuntimeMessage =
   | {
       type: 'SEGMENT_TRANSLATED';
       segment: TranscriptSegment;
+    }
+  | {
+      type: 'GET_ACTIVE_SITE_STATE';
+    }
+  | {
+      type: 'GET_WEB_LEARNING_SETTINGS';
+    }
+  | {
+      type: 'WEB_LEARNING_SETTINGS_UPDATED';
+      settings: WebLearningPublicSettings;
+    }
+  | {
+      type: 'SET_SITE_READING_MODE';
+      hostname: string;
+      mode: ReadingMode;
+    }
+  | {
+      type: 'SET_SITE_BLACKLIST';
+      hostname: string;
+      blacklisted: boolean;
+    }
+  | {
+      type: 'SITE_STATE_UPDATED';
+      hostname: string;
+      readingMode: ReadingMode;
+      blacklisted: boolean;
+    }
+  | {
+      type: 'LOOKUP_DICTIONARY_DETAILS';
+      query: string;
+    }
+  | {
+      type: 'OPEN_DICTIONARY_DETAILS';
+      word: string;
+      entry?: DictionaryEntry;
+      pinyin?: string;
+      contextSentence?: string;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_REQUESTED';
+      details: PendingDictionaryDetails;
+    }
+  | {
+      type: 'DICTIONARY_DETAILS_OPENED';
+      word: string;
+      entry?: DictionaryEntry;
+      pinyin?: string;
+    }
+  | {
+      type: 'TRANSLATE_PAGE_TEXT';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+      mode?: PageTranslationRequestMode;
+      explain?: boolean;
+      fromCaptionSurface?: boolean;
+      allowRemoteFallback?: boolean;
+      bypassCache?: boolean;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_PROGRESS';
+      provider: string;
+      requestId: string;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_STREAM';
+      requestId: string;
+      translatedText: string;
+      vocab?: PageTranslationVocabItem[];
+      nuance?: string;
+      providerLabel: string;
+    }
+  | {
+      type: 'OPEN_SETTINGS_IN_SIDEPANEL';
+      section: PendingSettingsFocusSection;
+    }
+  | {
+      type: 'SETTINGS_FOCUS_REQUESTED';
+      section: PendingSettingsFocusSection;
+    }
+  | {
+      type: 'CANCEL_PAGE_TRANSLATION';
+      requestId: string;
+    }
+  | {
+      type: 'CHECK_LOCAL_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OPEN_TRANSLATE_IN_SIDEPANEL';
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+      promptDownload?: boolean;
+    }
+  | {
+      type: 'PAGE_TRANSLATION_REQUESTED';
+      payload: PendingPageTranslation;
+    }
+  | {
+      type: 'SIDEPANEL_LOCAL_TRANSLATE';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'SIDEPANEL_CHECK_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'SIDEPANEL_CANCEL_PAGE_TRANSLATION';
+      requestId: string;
+    }
+  | {
+      type: 'OFFSCREEN_TRANSLATE_PAGE';
+      requestId: string;
+      text: string;
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OFFSCREEN_CHECK_TRANSLATOR';
+      sourceLanguage?: string;
+      targetLanguage?: string;
+    }
+  | {
+      type: 'OFFSCREEN_CANCEL_PAGE_TRANSLATION';
+      requestId: string;
+    }
+  | {
+      type: 'COMMIT_LOCAL_PAGE_TRANSLATION';
+      sourceText: string;
+      translatedText: string;
+      sourceLanguage: string;
+      targetLanguage: string;
+      restricted?: boolean;
+      manual?: boolean;
+    }
+  | {
+      type: 'GET_PAGE_TRANSLATION_CACHE_STATS';
+    }
+  | {
+      type: 'CLEAR_PAGE_TRANSLATION_CACHE';
+    }
+  | {
+      type: 'ANNOTATE_READING_TEXT';
+      texts: string[];
+      mode: Exclude<ReadingMode, 'off'>;
+    }
+  | { type: 'KNOWN_WORDS_LIST' }
+  | { type: 'KNOWN_WORD_SET'; word: string; known: boolean }
+  | {
+      type: 'VOCABULARY_LIST';
+      query?: string;
+    }
+  | {
+      type: 'VOCABULARY_SAVE';
+      item: SaveVocabularyInput;
+    }
+  | {
+      type: 'VOCABULARY_CHECK';
+      word: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_REMOVE';
+      id?: string;
+      dedupKey?: string;
+      word?: string;
+      traditional?: string;
+      simplified?: string;
+      pinyin?: string;
+      meaning?: string;
+    }
+  | {
+      type: 'VOCABULARY_EXPORT';
+      format: 'json' | 'csv';
+    }
+  | {
+      type: 'VOCABULARY_IMPORT';
+      format: 'json' | 'csv';
+      content: string;
+    }
+  | {
+      type: 'VOCABULARY_UPDATED';
     };
+
+export const GEMINI_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
+
+export interface GeminiKey {
+  id: string;
+  name: string;
+  apiKey: string;
+  enabled: boolean;
+}

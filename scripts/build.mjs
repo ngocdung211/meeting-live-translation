@@ -36,6 +36,10 @@ fs.copyFileSync(
   path.join(rootDir, 'src/sidepanel/mic-permission.html'),
   path.join(distDir, 'mic-permission.html')
 );
+fs.copyFileSync(
+  path.join(rootDir, 'src/offscreen/offscreen.html'),
+  path.join(distDir, 'offscreen.html')
+);
 
 await Promise.all([
   esbuild.build({
@@ -50,9 +54,12 @@ await Promise.all([
     entryPoints: ['src/sidepanel/index.ts'],
     bundle: true,
     minify: true,
+    splitting: true,
     format: 'esm',
     target: 'chrome120',
-    outfile: 'dist/sidepanel.js'
+    outdir: 'dist',
+    entryNames: 'sidepanel',
+    chunkNames: 'chunks/[name]-[hash]'
   }),
   esbuild.build({
     entryPoints: ['src/sidepanel/mic-permission.ts'],
@@ -71,12 +78,52 @@ await Promise.all([
     outfile: 'dist/content-meet.js'
   }),
   esbuild.build({
+    entryPoints: ['src/content-teams/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-teams.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/content-zoom/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-zoom.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/content-youtube/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-youtube.js'
+  }),
+  esbuild.build({
     entryPoints: ['src/content-notebooklm/index.ts'],
     bundle: true,
     minify: true,
     format: 'iife',
     target: 'chrome120',
     outfile: 'dist/content-notebooklm.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/content-web/index.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'chrome120',
+    outfile: 'dist/content-web.js'
+  }),
+  esbuild.build({
+    entryPoints: ['src/offscreen/offscreen.ts'],
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'chrome120',
+    outfile: 'dist/offscreen.js'
   })
 ]);
 

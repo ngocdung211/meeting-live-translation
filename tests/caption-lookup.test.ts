@@ -222,6 +222,27 @@ it('displays auto-translated Vietnamese meanings immediately while keeping Engli
   expect(ref?.textContent).toContain('telephone');
 });
 
+it('displays offline CVDICT Vietnamese meanings without machine translation and cites CVDICT source', async () => {
+  const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
+  const panel = document.createElement('div');
+  const translate = vi.fn(async () => ['unused']);
+  renderDictionaryEntry(panel, {
+    word: '潛力',
+    traditional: '潛力',
+    simplified: '潜力',
+    readings: [{
+      pinyin: 'qián lì',
+      source: 'cvdict',
+      senses: [{ meaning: 'tiềm năng; năng lực tiềm ẩn' }],
+      english: ['potential; latent capacity']
+    }]
+  }, { before: '', after: '', pinyin: '' }, false, translate);
+
+  expect(panel.textContent).toContain('tiềm năng; năng lực tiềm ẩn');
+  expect(panel.querySelector('button.mbt-lookup-translate')).toBeNull();
+  expect(panel.querySelector('footer')?.textContent).toContain('CVDICT');
+});
+
 it('keeps the popup and clicked token intact when a live segment appends new words', async () => {
   const sendMessage = vi.fn(async () => ({ ok: true, meaning: 'chúng tôi', details: [] }));
   vi.stubGlobal('chrome', { runtime: { sendMessage } });
@@ -506,4 +527,23 @@ it('keeps phrase context and compound candidates from adjacent filtered simple w
   await flush();
   expect(lookup).toHaveBeenCalledWith('行', ['這樣行嗎', '行嗎', '這樣行']);
   expect(popup().querySelector('.mbt-lookup-context')?.textContent).toContain('這樣行嗎？');
+});
+
+it('filters caption readings across scripts and restores them on undo without replacing the segment', async () => {
+  const words = ['台湾'];
+  vi.stubGlobal('chrome', { runtime: { sendMessage: async ({ type }: { type: string }) =>
+    type === 'KNOWN_WORDS_LIST' ? { ok: true, words }
+      : { ok: true, annotations: [[{ text: '台灣', hanViet: 'Đài Loan' }]] } } });
+  const settings = { ...DEFAULT_SETTINGS, showInlineGloss: false, hidePinyinThreshold: 0,
+    readingAppearance: { captionHanViet: true, filterPinyin: true, captionHanVietSize: 125 } };
+  const overlay = new FloatingSubtitleOverlay(settings);
+  overlay.setSegments([{ id: 'live', meetingCode: 'abc', speaker: 'A', sourceText: '台灣',
+    translatedText: 'Taiwan', timestamp: 12, status: 'done', isFinal: true }]);
+  const root = document.getElementById('mbt-overlay-host')!.shadowRoot!;
+  expect(root.querySelector('.mbt-hz')?.textContent).toBe('台灣');
+  await vi.waitFor(() => expect(root.querySelector('.mbt-hv')?.textContent).toBe('Đài Loan'));
+  expect(root.querySelector('.mbt-py')).toBeNull();
+  words.pop();
+  overlay.applySettings(settings);
+  await vi.waitFor(() => expect(root.querySelector('.mbt-py')).not.toBeNull());
 });

@@ -33,10 +33,11 @@ Verification completed:
 
 - `npm.cmd test -- --reporter=dot` — **Fail**, 443 passed and 2 failed. Both failures in dictionary-build tests invoke `python3`; Windows reported Python was not found. The environment exposed NVIDIA-bundled Python executables but no `python3` or `py` launcher. No Python shim or unrelated interpreter substitution was made.
 - Playwright extension UI baseline — **Blocked**. `cua.getState()` reported browser access host unavailable. A fresh Playwright Chromium profile launched, but the browser supplied by Playwright did not load extensions. Installed Chrome also exited immediately with code `-2147483645` when started with the extension and a fresh profile. The cause is not determined.
-- E2E suite, three persona tests, narrow-layout visual inspection, EN/VI/Traditional Chinese coverage — **Not tested**.
+- `npm.cmd run test:e2e` — **Fail**, 18 passed and 4 failed (22 total). Synthetic fixture tests covered caption overlay activation on Meet and YouTube, caption replay, local-only behavior, selection lookup, layout widths, settings navigation, Teams and Zoom fixtures, and vocabulary. Failures were selection translation-card visibility, responsive accessibility controls, consent/deep-link focus, and a synthetic AI card returning the mocked local fallback. This is automated fixture evidence and does not replace first-time-persona testing.
+- Three blind nontechnical persona tasks and language-specific visual review — **Not tested**.
 - AI service 502 diagnosis, randomized key/retry behavior, quota and timeout checks, 20–30 sentence latency sample, semantic evaluation — **Not tested**. No production calls or project quota access were made.
 - Cloudflare limits, concurrency, reset boundary, abuse protection, sanitized logging — **Not tested**.
-- Meet, Teams, Zoom, YouTube, PiP, long summary, and 30–60 minute soak — **Not tested**.
+- Meet, Teams, Zoom and YouTube synthetic fixture coverage — **Partially tested** in E2E. PiP transfer, long summary, and 30–60 minute soak — **Not tested**.
 - Privacy consent/revocation, Local Only, site restrictions, offline behavior, migration, dictionary assets, dependency exposure and ZIP secret scan — **Not tested**.
 
 ## Product issues found by static inspection

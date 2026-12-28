@@ -1114,6 +1114,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
           ...settings,
           pageTranslationMode: 'ai_first',
           pageOnlineConsent: true,
+          pageHostedConsent: true,
+          hostedAiBaseUrl: 'https://fixture.workers.dev',
           pageTranslationIncludeStudy: true,
           pageTranslationCacheEnabled: false,
           localOnlySites: [],
@@ -1133,6 +1135,17 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       });
 
       globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('https://fixture.workers.dev/v1/ai/translate')) {
+          return Response.json({
+            ok: true,
+            translatedText: 'Ngành bán dẫn của Đài Loan phát triển rất nhanh.',
+            vocab: [
+              { word: '半導體', pinyin: 'bàn dǎo tǐ', meaning: 'chất bán dẫn' },
+              { word: '發展', pinyin: 'fā zhǎn', meaning: 'phát triển' }
+            ],
+            nuance: 'Nhấn mạnh tốc độ tăng trưởng vượt trội.'
+          });
+        }
         if (String(input).includes('generativelanguage.googleapis.com')) {
           const sse = [
             'data: {"candidates":[{"content":{"parts":[{"text":"[TRANSLATION]\\nNgành bán dẫn của Đài Loan phát triển rất nhanh.\\n[VOCAB]\\n- 半導體 (bàn dǎo tǐ): chất bán dẫn\\n- 發展 (fā zhǎn): phát triển\\n[NUANCE]\\nNhấn mạnh tốc độ tăng trưởng vượt trội."}]}}]}',

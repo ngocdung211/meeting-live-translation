@@ -1,6 +1,16 @@
-# Meeting Live Translation & Chinese–Vietnamese Learning
+# Meeting Live Translation & Multilingual Study
 
-Domain language for the extension's dual capabilities: live bilingual captions for meetings and videos, and offline-first Chinese–Vietnamese web reading and study.
+Domain language for the extension's dual capabilities: live bilingual captions for meetings and videos, and offline-first multilingual web reading and Chinese study.
+
+## Languages
+
+**Interface Language**:
+The display language used for extension controls, settings, status notices, and export labels (`en` or `vi`), independent of the active **Translation Pair**.
+_Avoid_: UI locale, app language, target language
+
+**Translation Pair**:
+The active source language and target language shared across **Live Captions** and **Page Translation**, stored independently from **Interface Language**.
+_Avoid_: Language mode, caption languages
 
 ## Live Captions
 
@@ -21,7 +31,7 @@ Opening the **Lookup Popup** for a Chinese word or multi-word phrase directly in
 _Avoid_: Subtitle dictionary, caption hover
 
 **Inline Gloss**:
-A short Vietnamese meaning displayed beneath difficult Chinese words (above the learner's HSK threshold) inside a **Caption Surface**; distinct from **Reading Mode**.
+A short meaning in the active target language displayed beneath difficult Chinese words (above the learner's HSK threshold) inside a **Caption Surface**; distinct from **Reading Mode**.
 _Avoid_: Ruby gloss, inline translation, caption pinyin
 
 ## Web Reading & Lookup
@@ -35,11 +45,11 @@ An offline lookup of the longest matching **Dictionary Entry** under the pointer
 _Avoid_: Mouseover popup, auto-hover
 
 **Selection Lookup**:
-Selecting Chinese text on a webpage to reveal a floating trigger icon that opens either the **Lookup Popup** or a **Page Translation**.
+Selecting text on a webpage (Chinese text, or non-Chinese text when the **Translation Pair** uses a non-Chinese source language) to reveal a floating trigger icon that opens either the **Lookup Popup** or a **Page Translation**.
 _Avoid_: Highlight translate, auto-translate
 
 **Lookup Popup**:
-The compact floating card anchored near Chinese text on a webpage or **Caption Surface** showing headword variants, Pinyin, **Hán Việt**, Vietnamese meanings, speech playback, bookmarking, and a link to **Side Panel** details.
+The compact floating card anchored near Chinese text on a webpage or **Caption Surface** showing headword variants, Pinyin, optional **Hán Việt**, target-language meanings (offline English or Vietnamese, with optional machine fallback), speech playback, bookmarking, and a link to **Side Panel** details.
 _Avoid_: Tooltip, modal, mini-dictionary
 
 **Reading Mode**:
@@ -53,7 +63,7 @@ _Avoid_: Blocklist, ignore list, excluded domains
 ## Dictionary & Vocabulary
 
 **Dictionary Entry**:
-An offline lexical record containing Traditional and Simplified headwords, Pinyin readings, Vietnamese definitions, provenance, and optional attested examples or sense-linked synonyms.
+An offline lexical record containing Traditional and Simplified headwords, Pinyin readings, English and Vietnamese definitions, optional **Hán Việt**, provenance, and optional attested examples or sense-linked synonyms.
 _Avoid_: Word card, lexicon row
 
 **Character Entry**:
@@ -79,7 +89,7 @@ The floating view on a webpage or **Caption Surface** that pairs selected source
 _Avoid_: Translation panel, sentence popup
 
 **Page Translation**:
-An on-demand Vietnamese translation of selected webpage text, a sentence at the pointer (on a webpage or **Caption Surface**), or **Side Panel** input. The result identifies the provider that translated it, and when produced by AI on short passages may include highlighted difficult vocabulary and optional implied meaning.
+An on-demand translation in the active target language of selected webpage text, a sentence at the pointer (on a webpage or **Caption Surface**), or **Side Panel** input. The result identifies the provider that translated it, and when produced by AI on short passages may include highlighted difficult vocabulary and optional implied meaning in the target language.
 _Avoid_: Caption translation, auto-translation
 
 **Sentence Analysis**:

@@ -7,6 +7,8 @@ export interface HistoryEntry {
   time: number;
   localOnly: boolean;
   manual?: boolean;
+  sourceLanguage?: string;
+  targetLanguage?: string;
 }
 
 export async function historyEnabled(): Promise<boolean> {
@@ -34,10 +36,26 @@ export function readHistory(): Promise<HistoryEntry[]> {
   return withHistory('readonly', async store => (await requestToPromise(store.getAll())).reverse());
 }
 
-export async function recordTranslation(source: string, result: string, localOnly: boolean, manual = false): Promise<void> {
+export async function recordTranslation(
+  source: string,
+  result: string,
+  localOnly: boolean,
+  manual = false,
+  sourceLanguage?: string,
+  targetLanguage?: string
+): Promise<void> {
   if (!(await historyEnabled())) return;
   await withHistory('readwrite', async store => {
-    await requestToPromise(store.add({ source, result, time: Date.now(), localOnly, manual }));
+    const entry: Omit<HistoryEntry, 'id'> = {
+      source,
+      result,
+      time: Date.now(),
+      localOnly,
+      manual,
+      ...(sourceLanguage ? { sourceLanguage } : {}),
+      ...(targetLanguage ? { targetLanguage } : {})
+    };
+    await requestToPromise(store.add(entry));
     // Evict in the same transaction so concurrent tabs cannot exceed the limit.
     const keys = await requestToPromise(store.getAllKeys());
     if (keys.length > 500) store.delete(IDBKeyRange.upperBound(keys[keys.length - 501]));

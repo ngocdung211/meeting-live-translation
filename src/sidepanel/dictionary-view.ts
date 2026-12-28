@@ -4,6 +4,10 @@ import {
   type DictionaryExample,
   type DictionaryReading,
   type DictionarySynonymGroup,
+  formatHanVietLabel,
+  formatMachineReadingBadge,
+  getDictionaryTargetLabels,
+  localizeEntryForDisplay,
   sortDictionaryReadings
 } from '../shared/dictionary-types';
 import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
@@ -76,9 +80,18 @@ function renderReadingBlock(
   word: string,
   reading: DictionaryReading,
   en: boolean,
+  targetLang: string,
   callbacks: DictionaryViewCallbacks
 ): void {
   const doc = parent.ownerDocument;
+  const uiLocale = en ? 'en' : 'vi';
+  const isEnglishTarget = targetLang.startsWith('en');
+  const isVietnameseTarget = targetLang.startsWith('vi');
+  const { targetLabel, targetLabelVi, translateButtonLabel } = getDictionaryTargetLabels(
+    targetLang,
+    uiLocale
+  );
+
   const block = doc.createElement('div');
   block.className = 'dict-reading-block';
 
@@ -93,12 +106,15 @@ function renderReadingBlock(
   if (reading.source === 'machine' || reading.source === 'cedict') {
     const tag = doc.createElement('span');
     tag.className = 'dict-tag';
-    tag.textContent = reading.source === 'machine'
-      ? (en ? 'Machine translation' : 'Dịch máy')
-      : (en ? 'English definitions' : 'Nghĩa tiếng Anh');
+    tag.textContent =
+      reading.source === 'machine'
+        ? formatMachineReadingBadge(targetLang, uiLocale)
+        : en
+          ? 'English definitions'
+          : 'Nghĩa tiếng Anh';
     head.append(tag);
   }
-  block.appendChild(head);
+  block.append(head);
 
   const list = doc.createElement('ol');
   list.className = 'dict-sense-list';
@@ -111,7 +127,7 @@ function renderReadingBlock(
       li.append(posTag, ' ');
     }
     li.append(sense.meaning);
-    if (sense.example) {
+    if (isVietnameseTarget && sense.example) {
       const ex = doc.createElement('span');
       ex.className = 'dict-example';
       ex.textContent = sense.example.join(' — ');
@@ -121,13 +137,11 @@ function renderReadingBlock(
   }
   block.appendChild(list);
 
-  if (reading.source === 'cedict') {
+  if (reading.source === 'cedict' && !isEnglishTarget) {
     const translateBtn = doc.createElement('button');
     translateBtn.type = 'button';
     translateBtn.className = 'btn btn-sm';
-    translateBtn.textContent = en
-      ? 'Translate meanings to Vietnamese'
-      : 'Dịch các nghĩa sang tiếng Việt';
+    translateBtn.textContent = translateButtonLabel;
     translateBtn.addEventListener('click', async () => {
       translateBtn.disabled = true;
       translateBtn.textContent = en ? 'Translating…' : 'Đang dịch…';
@@ -135,24 +149,26 @@ function renderReadingBlock(
         const translated = await callbacks.onTranslateSenses(word, reading.pinyin);
         const label = doc.createElement('div');
         label.className = 'dict-section-title';
-        label.textContent = en ? 'Vietnamese (machine translation)' : 'Nghĩa tiếng Việt (dịch máy)';
-        const viList = doc.createElement('ol');
-        viList.className = 'dict-sense-list';
+        label.textContent = en
+          ? `${targetLabel} (machine translation)`
+          : `Nghĩa ${targetLabelVi} (dịch máy)`;
+        const translatedList = doc.createElement('ol');
+        translatedList.className = 'dict-sense-list';
         for (const item of translated) {
           const li = doc.createElement('li');
           li.textContent = item;
-          viList.appendChild(li);
+          translatedList.appendChild(li);
         }
-        translateBtn.replaceWith(label, viList);
+        translateBtn.replaceWith(label, translatedList);
       } catch {
         translateBtn.disabled = false;
-        translateBtn.textContent = en ? 'Retry Vietnamese translation' : 'Thử dịch lại';
+        translateBtn.textContent = en ? `Retry ${targetLabel} translation` : 'Thử dịch lại';
       }
     });
     block.appendChild(translateBtn);
   }
 
-  if (reading.english?.length) {
+  if (!isEnglishTarget && reading.english?.length) {
     const enDetails = doc.createElement('details');
     enDetails.className = 'dict-sub-details';
     const summary = doc.createElement('summary');
@@ -313,6 +329,7 @@ function renderCharacterCard(
   parent: HTMLElement,
   char: CharacterEntry,
   en: boolean,
+  targetLang: string,
   defaultOpen: boolean,
   callbacks: DictionaryViewCallbacks
 ): void {
@@ -389,13 +406,21 @@ function renderCharacterCard(
   appendCharRow(body, en ? 'Stroke count' : 'Tổng số nét', strokeValue, en);
 
   const meaningParts: string[] = [];
-  if (char.knownFields.meanings && char.meanings.length > 0) {
-    meaningParts.push(char.meanings.join('; '));
-  }
-  if (char.knownFields.english && char.english.length > 0) {
-    meaningParts.push(
-      `${en ? 'EN' : 'Anh'}: ${char.english.join('; ')}`
-    );
+  if (targetLang.startsWith('en')) {
+    if (char.knownFields.english && char.english.length > 0) {
+      meaningParts.push(char.english.join('; '));
+    }
+  } else if (targetLang.startsWith('vi')) {
+    if (char.knownFields.meanings && char.meanings.length > 0) {
+      meaningParts.push(char.meanings.join('; '));
+    }
+    if (char.knownFields.english && char.english.length > 0) {
+      meaningParts.push(`${en ? 'EN' : 'Anh'}: ${char.english.join('; ')}`);
+    }
+  } else {
+    if (char.knownFields.english && char.english.length > 0) {
+      meaningParts.push(`${en ? 'EN' : 'Anh'}: ${char.english.join('; ')}`);
+    }
   }
   appendCharRow(
     body,
@@ -433,13 +458,18 @@ export function renderDictionaryDetailsView(
   const doc = container.ownerDocument;
   const settings = callbacks.getSettings();
   const en = settings.uiLocale === 'en';
+  const uiLocale = en ? 'en' : 'vi';
+  const targetLang = settings.targetLang || 'vi';
+  const isEnglishTarget = targetLang.startsWith('en');
+  const isVietnameseTarget = targetLang.startsWith('vi');
   container.replaceChildren();
   if (callbacks.noticeEl) {
     callbacks.noticeEl.textContent = '';
     callbacks.noticeEl.classList.add('hidden');
   }
 
-  const { entry, characters, suggestions, query, preferredPinyin } = data;
+  const { entry: rawEntry, characters, suggestions, query, preferredPinyin } = data;
+  const entry = rawEntry ? localizeEntryForDisplay(rawEntry, targetLang) : undefined;
   if (!entry && characters.length === 0) {
     const empty = doc.createElement('div');
     empty.id = 'dict-empty-state';
@@ -492,10 +522,12 @@ export function renderDictionaryDetailsView(
     headRow.append(headLeft, speakBtn);
     card.appendChild(headRow);
 
-    const sortedReadings = sortDictionaryReadings(entry.readings, preferredPinyin);
+    const sortedReadings = sortDictionaryReadings(entry.readings, preferredPinyin, {
+      preferCurated: !isEnglishTarget
+    });
 
     for (const reading of sortedReadings) {
-      renderReadingBlock(card, entry.word, reading, en, callbacks);
+      renderReadingBlock(card, entry.word, reading, en, targetLang, callbacks);
     }
 
     if (entry.hanViet) {
@@ -507,12 +539,7 @@ export function renderDictionaryDetailsView(
 
       const hvTag = doc.createElement('span');
       hvTag.className = 'dict-tag';
-      hvTag.textContent =
-        entry.hanViet.source === 'character-derived'
-          ? en
-            ? 'Hán Việt (character-derived)'
-            : 'Hán Việt (ghép theo chữ)'
-          : 'Hán Việt';
+      hvTag.textContent = formatHanVietLabel(entry.hanViet.source, uiLocale);
 
       const hvReading = doc.createElement('span');
       hvReading.className = 'dict-hanviet-reading';
@@ -525,7 +552,9 @@ export function renderDictionaryDetailsView(
     }
 
     card.appendChild(variants);
-    renderExamplesSection(card, entry.examples, en);
+    if (isVietnameseTarget) {
+      renderExamplesSection(card, entry.examples, en);
+    }
     renderSynonymsSection(card, entry.synonyms, en, callbacks.onSelectQuery);
 
     container.appendChild(card);
@@ -562,7 +591,7 @@ export function renderDictionaryDetailsView(
 
     const openByDefault = !entry || charList.length === 1;
     for (const ch of charList) {
-      renderCharacterCard(charsWrap, ch, en, openByDefault, callbacks);
+      renderCharacterCard(charsWrap, ch, en, targetLang, openByDefault, callbacks);
     }
     container.appendChild(charsWrap);
   }
@@ -680,6 +709,15 @@ export function createDictionaryTab(
     openDetails,
     onLocaleChanged(): void {
       if (lastDictionaryState) renderState(lastDictionaryState);
+    },
+    onSettingsChanged(next, prev): void {
+      if (next.targetLang !== prev.targetLang && lastDictionaryState) {
+        if (lastDictionaryState.query) {
+          void search(lastDictionaryState.query, lastDictionaryState.preferredPinyin);
+        } else {
+          renderState(lastDictionaryState);
+        }
+      }
     },
     onMessage(msg: RuntimeMessage): boolean {
       if (msg.type === 'DICTIONARY_DETAILS_REQUESTED') {

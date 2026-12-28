@@ -16,7 +16,8 @@ import {
   type PendingDictionaryDetails,
   type PendingNotebookLMPayload,
   type ReadingMode,
-  type RuntimeMessage
+  type RuntimeMessage,
+  type UiLocale
 } from '../shared/types';
 import type {
   checkVocabularySaved,
@@ -176,12 +177,36 @@ function isPassThroughMessage(message: RuntimeMessage): boolean {
   );
 }
 
-function createSampleNotebookSession(): MeetingSession {
+function localizeOfflineEntry(
+  dictionary: BackgroundMessageRouterDeps['dictionary'],
+  entry: Parameters<typeof localizeDictionaryEntry>[0],
+  targetLang: string
+) {
+  return dictionary.localizeDictionaryEntry(entry, targetLang, async () => {
+    throw new Error('Offline lookup');
+  });
+}
+
+function localizeOnlineEntry(
+  dictionary: BackgroundMessageRouterDeps['dictionary'],
+  entry: Parameters<typeof localizeDictionaryEntry>[0],
+  targetLang: string
+) {
+  return dictionary.localizeDictionaryEntry(
+    entry,
+    targetLang,
+    async (text, sourceLang) =>
+      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang)).translatedText
+  );
+}
+
+function createSampleNotebookSession(locale: UiLocale = 'vi'): MeetingSession {
   const now = Date.now();
+  const isEn = locale === 'en';
   return {
     id: `sample-${now}`,
     meetingCode: 'test-meeting',
-    title: 'Cuộc họp kiểm thử',
+    title: isEn ? 'Sample test meeting' : 'Cuộc họp kiểm thử',
     startedAt: now - 60000,
     updatedAt: now,
     segments: [
@@ -190,8 +215,9 @@ function createSampleNotebookSession(): MeetingSession {
         meetingCode: 'test-meeting',
         speaker: 'Speaker A',
         sourceText: '大家早安，我們今天主要討論產品上線的時程。',
-        translatedText:
-          'Chào buổi sáng mọi người, hôm nay chúng ta thảo luận lịch trình ra mắt sản phẩm.',
+        translatedText: isEn
+          ? 'Good morning everyone, today we are discussing the product launch timeline.'
+          : 'Chào buổi sáng mọi người, hôm nay chúng ta thảo luận lịch trình ra mắt sản phẩm.',
         isFinal: true,
         status: 'done',
         timestamp: now - 45000
@@ -201,8 +227,9 @@ function createSampleNotebookSession(): MeetingSession {
         meetingCode: 'test-meeting',
         speaker: 'Speaker B',
         sourceText: '目前測試結果非常穩定，下週三可以正式部署。',
-        translatedText:
-          'Hiện tại kết quả kiểm thử rất ổn định, thứ Tư tuần sau có thể triển khai chính thức.',
+        translatedText: isEn
+          ? 'Testing results are very stable right now, and we can officially deploy next Wednesday.'
+          : 'Hiện tại kết quả kiểm thử rất ổn định, thứ Tư tuần sau có thể triển khai chính thức.',
         isFinal: true,
         status: 'done',
         timestamp: now - 20000
@@ -362,20 +389,22 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
       case 'LOOKUP_WORD':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = message.targetLang || settings.targetLang || 'vi';
+          const targetLang = message.targetLang || settings.targetLang || 'en';
+          const uiLocale = settings.uiLocale || 'vi';
           const dictionaryEntry = await deps.dictionary
-            .lookupCaptionDictionary(message.word, message.candidates)
+            .lookupCaptionDictionary(message.word, message.candidates, uiLocale)
             .catch(() => undefined);
           if (dictionaryEntry) {
             if (message.offlineOnly) {
-              return { ok: true, ...dictionaryEntry };
+              const offlineEntry = targetLang.startsWith('vi')
+                ? dictionaryEntry
+                : await localizeOfflineEntry(deps.dictionary, dictionaryEntry, targetLang);
+              return { ok: true, ...offlineEntry };
             }
-            const localized = await deps.dictionary.localizeDictionaryEntry(
+            const localized = await localizeOnlineEntry(
+              deps.dictionary,
               dictionaryEntry,
-              targetLang,
-              async (text, sourceLang) =>
-                (await deps.dictionary.translateGoogleFast(text, targetLang, false, sourceLang))
-                  .translatedText
+              targetLang
             );
             return { ok: true, ...localized };
           }
@@ -391,8 +420,9 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
 
       case 'LOOKUP_SPAN':
         return (async () => {
+          const settings = await deps.storage.getSettings();
           const match = await deps.dictionary
-            .lookupDictionarySpan(message.text, message.anchorOffset)
+            .lookupDictionarySpan(message.text, message.anchorOffset, settings.uiLocale || 'vi')
             .catch(() => undefined);
           return match ? { ok: true, match } : { ok: false, error: 'Not found' };
         })();
@@ -408,19 +438,23 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
         })();
 
       case 'TRANSLATE_DICTIONARY_SENSES':
-        return deps.dictionary
-          .translateDictionarySenses(
+        return (async () => {
+          const settings = await deps.storage.getSettings();
+          const targetLang = message.targetLang || settings.targetLang || 'en';
+          const senses = await deps.dictionary.translateDictionarySenses(
             message.word,
             message.pinyin,
             async (text) =>
-              (await deps.dictionary.translateGoogleFast(text, 'vi', false, 'en')).translatedText
-          )
-          .then((senses) => ({ ok: true, senses }));
+              (await deps.dictionary.translateGoogleFast(text, targetLang, false, 'en'))
+                .translatedText
+          );
+          return { ok: true, senses };
+        })();
 
       case 'LOOKUP_WORD_GLOSSES':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = message.targetLang || settings.targetLang || 'vi';
+          const targetLang = message.targetLang || settings.targetLang || 'en';
           const words = Array.isArray(message.words)
             ? message.words
                 .filter((entry) => typeof entry?.word === 'string' && entry.word.trim().length > 0)
@@ -446,9 +480,20 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
         })();
 
       case 'LOOKUP_DICTIONARY_DETAILS':
-        return deps.dictionary
-          .lookupDictionaryDetails(message.query)
-          .then((result) => ({ ok: true, ...result }));
+        return (async () => {
+          const settings = await deps.storage.getSettings();
+          const targetLang = settings.targetLang || 'en';
+          const uiLocale = settings.uiLocale || 'vi';
+          const result = await deps.dictionary.lookupDictionaryDetails(message.query, uiLocale);
+          const entry = !result.entry
+            ? undefined
+            : targetLang.startsWith('en')
+              ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
+              : targetLang.startsWith('vi')
+                ? result.entry
+                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang);
+          return { ok: true, ...result, ...(entry ? { entry } : {}) };
+        })();
 
       case 'ANNOTATE_READING_TEXT':
         return (async () => {
@@ -561,9 +606,16 @@ function createPageTranslationDispatcher(deps: BackgroundMessageRouterDeps): Dom
         return Promise.resolve({ ok: true });
 
       case 'CHECK_LOCAL_TRANSLATOR':
-        return deps.pageTranslation
-          .checkLocalAvailability(message.sourceLanguage, message.targetLanguage || 'vi')
-          .then((probe) => ({ ok: true, ...probe }));
+        return (async () => {
+          const settings = await deps.storage.getSettings();
+          const sourceLanguage = message.sourceLanguage || settings.sourceLang;
+          const targetLanguage = message.targetLanguage || settings.targetLang;
+          const probe = await deps.pageTranslation.checkLocalAvailability(
+            sourceLanguage,
+            targetLanguage
+          );
+          return { ok: true, ...probe };
+        })();
 
       case 'OPEN_TRANSLATE_IN_SIDEPANEL':
         return deps.pageTranslation
@@ -767,15 +819,15 @@ function createContentSettingsAndNotebookDispatcher(
             }
           }
 
+          const settings = await deps.storage.getSettings();
           if (!sessionToExport || sessionToExport.segments.length === 0) {
             if (message.useSampleIfEmpty) {
-              sessionToExport = createSampleNotebookSession();
+              sessionToExport = createSampleNotebookSession(settings.uiLocale);
             } else {
               throw new Error('EMPTY_SESSION');
             }
           }
 
-          const settings = await deps.storage.getSettings();
           const rawTargetUrl = normalizeNotebookLMUrl(
             message.targetNotebookUrl ?? settings.defaultNotebookUrl ?? ''
           );
@@ -783,9 +835,12 @@ function createContentSettingsAndNotebookDispatcher(
             throw new Error('MISSING_DEFAULT_NOTEBOOK');
           }
 
-          const exportOptions = message.exportOptions ?? {
-            includePinyin: settings.exportIncludePinyin ?? false,
-            includeTranslation: settings.exportIncludeTranslation ?? true
+          const exportOptions = {
+            includePinyin:
+              message.exportOptions?.includePinyin ?? settings.exportIncludePinyin ?? false,
+            includeTranslation:
+              message.exportOptions?.includeTranslation ?? settings.exportIncludeTranslation ?? true,
+            locale: message.exportOptions?.locale ?? settings.uiLocale ?? 'vi'
           };
 
           const { title, content } = buildNotebookLMSource(sessionToExport, [], exportOptions);
@@ -845,9 +900,10 @@ function createContentSettingsAndNotebookDispatcher(
       case 'GET_NOTEBOOK_STATE':
         return (async () => {
           if (!isNotebookPage(sender.url)) return { ok: false };
-          const { savedNotebooks = [] } = await deps.storage.getSettings();
+          const { savedNotebooks = [], uiLocale = 'vi' } = await deps.storage.getSettings();
           return {
             ok: true,
+            uiLocale,
             savedNotebooks: savedNotebooks.map(({ id, title, url }) => ({ id, title, url })),
             payload: await deps.storage.getPendingNotebookLMPayload()
           };

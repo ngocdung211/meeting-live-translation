@@ -137,6 +137,7 @@ describe('Local Translator API detection, availability, download & cancellation'
     const pendingPromise = translateWithLocalTranslator(api, {
       requestId: 'req-2',
       text: '今天天氣很好',
+      targetLanguage: 'vi',
       allowDownload: true,
       onDownloadProgress: (loaded) => progressEvents.push(loaded)
     });
@@ -180,6 +181,63 @@ describe('Local Translator API detection, availability, download & cancellation'
       requestId: 'req-3',
       code: 'CANCELLED'
     });
+  });
+
+  it('probes arbitrary BCP-47 pairs and resolves script-based auto candidates including en -> zh-TW/zh-CN', async () => {
+    const pt = await import('../src/shared/page-translation');
+    const resolveSource = (pt as unknown as {
+      resolveLocalSourceCandidates: (text: string, pref?: string) => string[];
+    }).resolveLocalSourceCandidates;
+    const resolveTarget = (pt as unknown as {
+      resolveLocalTargetCandidates: (target?: string) => string[];
+    }).resolveLocalTargetCandidates;
+
+    expect(resolveSource('Hello world, how are you?', 'auto')).toEqual(['en']);
+    expect(resolveSource('Xin chào bạn', 'auto')).toEqual(['vi']);
+    expect(resolveSource('こんにちは世界', 'auto')).toEqual(['ja']);
+    expect(resolveSource('안녕하세요 세계', 'auto')).toEqual(['ko']);
+    expect(resolveSource('สวัสดีครับ', 'auto')).toEqual(['th']);
+    expect(resolveSource('这是一个简体中文测试', 'auto')).toEqual(['zh', 'zh-Hans']);
+    expect(resolveSource('這是一個繁體中文測試', 'auto')).toEqual(['zh-Hant', 'zh']);
+    expect(resolveSource('Hello', 'en-US')).toEqual(['en-US', 'en']);
+    expect(resolveSource('anything', 'zh-CN')).toEqual(['zh', 'zh-Hans']);
+    expect(resolveTarget('zh-TW')).toEqual(['zh-Hant', 'zh']);
+    expect(resolveTarget('zh-CN')).toEqual(['zh-Hans', 'zh']);
+    expect(resolveTarget('en')).toEqual(['en']);
+
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async ({ sourceLanguage, targetLanguage }) =>
+        sourceLanguage === 'en' && targetLanguage === 'zh-Hans' ? 'available' : 'unavailable'
+      ),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => '你好世界')
+      }))
+    };
+
+    const probeCn = await probeLocalTranslatorAvailability(api, ['en'], 'zh-CN');
+    expect(api.availability).toHaveBeenCalledWith({ sourceLanguage: 'en', targetLanguage: 'zh-Hans' });
+    expect(probeCn).toEqual({
+      availability: 'available',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-Hans'
+    });
+
+    const translated = await translateWithLocalTranslator(api, {
+      requestId: 'en-zh-cn',
+      text: 'Hello world',
+      sourceCandidates: resolveSource('Hello world', 'en'),
+      targetLanguage: 'zh-CN',
+      locale: 'en'
+    });
+    expect(translated).toMatchObject({
+      ok: true,
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-Hans',
+      translatedText: '你好世界'
+    });
+
+    expect(pt.formatPageTranslationError('EMPTY_TEXT', 'en')).not.toMatch(/Chinese/i);
+    expect(pt.formatPageTranslationError('LOCAL_DOWNLOADABLE', 'en')).not.toMatch(/Chinese–Vietnamese/i);
   });
 });
 
@@ -228,6 +286,30 @@ describe('Structured AI Page Translation parser, context hash, stream watcher & 
         { word: '換來', pinyin: 'huànlái', meaning: 'đổi lấy' }
       ],
       nuance: 'Cách nói mỉa mai của người Đài Loan về kỹ năng lái xe kém.'
+    });
+  });
+
+  it('parses [VOCAB] entries without parenthesized readings (phrase: meaning) and ignores incomplete streaming lines', () => {
+    const raw = [
+      '[TRANSLATION]',
+      '這項方案需要權衡利弊。',
+      '[VOCAB]',
+      '- trade-off: 權衡利弊',
+      '* bottleneck： 瓶頸',
+      '• fallback (backup plan): 備案',
+      '- incomplete:',
+      '- partial (read',
+      '- fourth item: ignored'
+    ].join('\n');
+
+    expect(parseStructuredAiPageTranslation(raw)).toEqual({
+      translatedText: '這項方案需要權衡利弊。',
+      vocab: [
+        { word: 'trade-off', pinyin: '', meaning: '權衡利弊' },
+        { word: 'bottleneck', pinyin: '', meaning: '瓶頸' },
+        { word: 'fallback', pinyin: 'backup plan', meaning: '備案' }
+      ],
+      nuance: undefined
     });
   });
 
@@ -300,5 +382,28 @@ describe('Structured AI Page Translation parser, context hash, stream watcher & 
       }
     ]);
     expect(listeners.size).toBe(0);
+  });
+
+  it('defaults omitted targetLanguage to en in probeLocalTranslatorAvailability and translateWithLocalTranslator', async () => {
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => 'Hello'),
+        destroy: vi.fn()
+      }))
+    };
+
+    const probe = await probeLocalTranslatorAvailability(api, ['zh-Hant']);
+    expect(api.availability).toHaveBeenCalledWith({
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'en'
+    });
+    expect(probe.targetLanguage).toBe('en');
+
+    const res = await translateWithLocalTranslator(api, {
+      requestId: 'default-en',
+      text: '你好'
+    });
+    expect(res).toMatchObject({ ok: true, targetLanguage: 'en', translatedText: 'Hello' });
   });
 });

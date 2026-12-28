@@ -200,14 +200,24 @@ void chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }
 
 chrome.storage?.onChanged?.addListener((changes, area) => {
   const change = changes.mbt_settings_v1;
-  if (
-    area === 'local' &&
-    change &&
-    ['pageOnlineConsent', 'localOnlySites', 'siteBlacklist', 'pageTranslationMode'].some(
+  if (area === 'local' && change) {
+    const langChanged = ['sourceLang', 'targetLang'].some(
       (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
-    )
-  ) {
-    cancelActiveTranslations();
+    );
+    const pagePolicyChanged = [
+      'pageOnlineConsent',
+      'localOnlySites',
+      'siteBlacklist',
+      'pageTranslationMode'
+    ].some(
+      (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
+    );
+    if (langChanged || pagePolicyChanged) {
+      cancelActiveTranslations();
+    }
+    if (langChanged) {
+      liveSession.handleLanguageChanged();
+    }
   }
   if (area !== 'local' || !changes.mbt_notebooklm_payload_v1?.newValue) return;
   void chrome.tabs.query({}).then((tabs) => {

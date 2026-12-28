@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
-    <header class="site-bar" aria-label="Trang web hiện tại">
+    <header class="site-bar" aria-label="Trang web hiện tại" data-i18n-aria="siteBarAria">
       <div class="site-bar-top">
         <div class="site-host-wrap">
           <span class="site-label" data-i18n="siteLabel">Trang:</span>
@@ -24,7 +24,7 @@
           >
             Chặn trang
           </button>
-          <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch UI Language">VI</button>
+          <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch Interface Language" data-i18n-title="btnSwitchUiLang">VI</button>
         </div>
       </div>
       <div id="site-access-banner" class="site-access-banner" hidden>
@@ -82,7 +82,7 @@
       </details>
     </header>
 
-    <nav class="top-tabs" role="tablist" aria-label="Workspace">
+    <nav class="top-tabs" role="tablist" aria-label="Workspace" data-i18n-aria="workspaceAria">
       <button
         id="top-tab-live"
         type="button"
@@ -193,6 +193,7 @@
           class="btn btn-sm"
           title="Đổi tên phiên họp"
           data-i18n="btnRenameSession"
+          data-i18n-title="btnRenameSessionTitle"
         >
           Đổi tên
         </button>
@@ -202,7 +203,7 @@
       </div>
 
       <div id="session-rename-row" class="session-rename-row hidden">
-        <label class="sr-only" for="inp-rename-session">Rename session</label>
+        <label class="sr-only" for="inp-rename-session" data-i18n="btnRenameSessionTitle">Đổi tên phiên họp</label>
         <input id="inp-rename-session" type="text" autocomplete="off" />
         <button id="btn-rename-save" type="button" class="btn btn-primary btn-sm" data-i18n="btnSave">
           Lưu
@@ -278,7 +279,7 @@
             <select id="sel-saved-notebooks">
               <option value="">-- Chọn Notebook đã mở gần đây --</option>
             </select>
-            <label class="sr-only" for="inp-default-notebook-url">Notebook URL</label>
+            <label class="sr-only" for="inp-default-notebook-url" data-i18n="lblNotebookUrl">Đường link Notebook</label>
             <input
               id="inp-default-notebook-url"
               type="text"
@@ -429,9 +430,9 @@
                   <input type="checkbox" id="chk-enable-level-color" />
                 </label>
                 <div id="high-level-threshold-wrap" class="slider-with-num">
-                  <label class="sr-only" for="rng-high-level">Hard word threshold</label>
+                  <label class="sr-only" for="rng-high-level" data-i18n="lblHardWordThreshold">Ngưỡng từ khó</label>
                   <input id="rng-high-level" type="range" min="0" max="5000" step="25" value="600" />
-                  <label class="sr-only" for="inp-high-level">Hard word number</label>
+                  <label class="sr-only" for="inp-high-level" data-i18n="lblHardWordNumber">Giá trị ngưỡng từ khó</label>
                   <input id="inp-high-level" type="number" min="0" max="5000" step="10" value="600" />
                 </div>
               </div>
@@ -463,13 +464,13 @@
                     <option value="1200">HSK 4 (1,200)</option>
                     <option value="2500">HSK 5 (2,500)</option>
                     <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
+                    <option value="custom" data-i18n="presetCustom">Tuỳ chỉnh</option>
                   </select>
                 </div>
                 <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-pinyin">Hide Pinyin threshold</label>
+                  <label class="sr-only" for="rng-hide-pinyin" data-i18n="lblHidePinyinThreshold">Ngưỡng ẩn Pinyin</label>
                   <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-pinyin">Hide Pinyin number</label>
+                  <label class="sr-only" for="inp-hide-pinyin" data-i18n="lblHidePinyinNumber">Giá trị ngưỡng ẩn Pinyin</label>
                   <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
                 </div>
               </div>
@@ -490,13 +491,13 @@
                     <option value="1200">HSK 4 (1,200)</option>
                     <option value="2500">HSK 5 (2,500)</option>
                     <option value="5000">HSK 6 (5,000)</option>
-                    <option value="custom">Custom</option>
+                    <option value="custom" data-i18n="presetCustom">Tuỳ chỉnh</option>
                   </select>
                 </div>
                 <div class="slider-with-num">
-                  <label class="sr-only" for="rng-hide-lookup">Hide lookup threshold</label>
+                  <label class="sr-only" for="rng-hide-lookup" data-i18n="lblHideLookupThreshold">Ngưỡng ẩn nghĩa ngắn</label>
                   <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
-                  <label class="sr-only" for="inp-hide-lookup">Hide lookup number</label>
+                  <label class="sr-only" for="inp-hide-lookup" data-i18n="lblHideLookupNumber">Giá trị ngưỡng ẩn nghĩa ngắn</label>
                   <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
                 </div>
               </div>
@@ -527,12 +528,12 @@
         <p class="model-hint" id="view-note" aria-live="polite"></p>
         <div data-settings-view="card">
           <div class="row-item caption-style-row">
-            <span id="font-label-cardChineseSize" class="row-label" data-i18n="cardChineseSize">Chữ Hán</span>
+            <span id="font-label-cardChineseSize" class="row-label" data-i18n="cardChineseSize">Văn bản gốc</span>
             <div id="font-levels-cardChineseSize" class="font-levels" role="group" aria-labelledby="font-label-cardChineseSize"></div>
             <span class="color-dot-spacer" aria-hidden="true"></span>
           </div>
           <div class="row-item caption-style-row">
-            <span id="font-label-cardVietnameseSize" class="row-label" data-i18n="cardVietnameseSize">Tiếng Việt</span>
+            <span id="font-label-cardVietnameseSize" class="row-label" data-i18n="cardVietnameseSize">Bản dịch</span>
             <div id="font-levels-cardVietnameseSize" class="font-levels" role="group" aria-labelledby="font-label-cardVietnameseSize"></div>
             <span class="color-dot-spacer" aria-hidden="true"></span>
           </div>
@@ -555,7 +556,7 @@
           </label>
 
           <label class="row-item clickable" for="chk-hide-native">
-            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của Meet</span>
+            <span class="row-label" data-i18n="lblHideNative">Ẩn phụ đề gốc của cuộc họp</span>
             <input type="checkbox" id="chk-hide-native" />
           </label>
           <div class="row-item caption-style-row">
@@ -688,7 +689,7 @@
         <div id="live-preview-box" class="live-preview-box"></div>
       </div>
       <div class="group">
-        <div class="group-title" data-i18n="secDisplay">HIỂN THỊ TRÊN GOOGLE MEET</div>
+        <div class="group-title" data-i18n="secDisplay">HIỂN THỊ PHỤ ĐỀ CUỘC HỌP</div>
         <section class="card">
           <label id="row-show-sentence-trans" class="row-item clickable" for="chk-show-sentence-trans">
             <span class="row-label" data-i18n="lblShowSentenceTrans">Hiện bản dịch cả câu</span>
@@ -801,7 +802,7 @@
                 </div>
                 <div class="slider-with-num">
                   <input id="rng-min-units" type="range" min="5" max="60" step="1" value="12" />
-                  <label class="sr-only" for="inp-min-units">Min units</label>
+                  <label class="sr-only" for="inp-min-units" data-i18n="lblMinUnits">Độ dài tối thiểu</label>
                   <input id="inp-min-units" type="number" min="5" max="80" step="1" value="12" />
                 </div>
               </div>
@@ -932,8 +933,8 @@
                 Hiện
               </button>
             </div>
-            <button id="btn-save-key" type="button" class="btn btn-sm">Add key</button>
-            <button id="btn-test-key" type="button" class="btn btn-sm">Test All</button>
+            <button id="btn-save-key" type="button" class="btn btn-sm" data-i18n="btnAddKey">Thêm key</button>
+            <button id="btn-test-key" type="button" class="btn btn-sm" data-i18n="btnTestAllKeys">Test tất cả</button>
             <div id="model-warning" role="alert"></div>
             <div id="key-list" aria-live="polite"></div>
             <div id="key-test-result" class="inline-status"></div>
@@ -998,7 +999,7 @@
                 Test
               </button>
             </div>
-            <button id="remove-groq" type="button" class="btn btn-sm">Remove Groq key</button>
+            <button id="remove-groq" type="button" class="btn btn-sm" data-i18n="btnRemoveGroqKey">Xoá Groq key</button>
             <div id="groq-key-test-result" class="inline-status"></div>
             <p class="model-hint" data-i18n="groqKeyHint">
               Miễn phí tại <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys ↗</a> · Dùng <b>whisper-large-v3-turbo</b> nghe trực tiếp từ Mic máy tính (hỗ trợ Phồn thể <code>zh-TW</code>) không cần mở Google Meet.
@@ -1058,14 +1059,30 @@
           <span id="lbl-translate-char-count" class="translate-char-count">0 / 5.000</span>
         </div>
 
+        <div class="translate-pair-bar">
+          <label class="sr-only" for="sel-translate-source-lang" data-i18n="lblSourceLang">Dịch từ</label>
+          <select id="sel-translate-source-lang" class="row-select translate-pair-select"></select>
+          <button
+            id="btn-translate-swap-langs"
+            type="button"
+            class="btn btn-xs translate-swap-btn"
+            aria-label="Hoán đổi ngôn ngữ"
+            title="Hoán đổi ngôn ngữ"
+            data-i18n-aria="btnSwapLanguages"
+            data-i18n-title="btnSwapLanguages"
+          >⇄</button>
+          <label class="sr-only" for="sel-translate-target-lang" data-i18n="lblTargetLang">Dịch sang</label>
+          <select id="sel-translate-target-lang" class="row-select translate-pair-select"></select>
+        </div>
+
         <label class="sr-only" for="inp-translate-source" data-i18n="lblTranslateSource">
-          Đoạn văn tiếng Trung cần dịch
+          Văn bản gốc cần dịch
         </label>
         <textarea
           id="inp-translate-source"
           class="translate-textarea"
           rows="5"
-          placeholder="Nhập hoặc dán đoạn văn tiếng Trung (tối đa 5.000 ký tự Unicode)..."
+          placeholder="Nhập hoặc dán văn bản cần dịch (tối đa 5.000 ký tự Unicode)..."
         ></textarea>
 
         <div class="translate-actions-row">
@@ -1089,7 +1106,7 @@
 
         <div id="translate-download-prompt" class="translate-prompt hidden" role="region">
           <p class="translate-prompt-text" data-i18n="translateDownloadDesc">
-            Gói ngôn ngữ Trung–Việt trên thiết bị cần được tải xuống bằng thao tác bấm nút trực tiếp.
+            Gói ngôn ngữ trên thiết bị cho cặp ngôn ngữ đang chọn cần được tải xuống bằng thao tác bấm nút trực tiếp.
           </p>
           <div class="translate-prompt-actions">
             <button id="btn-translate-download" type="button" class="btn btn-primary btn-sm" data-i18n="btnTranslateDownload">
@@ -1140,7 +1157,7 @@
             <div id="translate-source-preview" class="translate-source-preview"></div>
           </div>
           <div class="translate-result-block">
-            <div class="translate-block-label" data-i18n="lblTranslateOutput">Bản dịch tiếng Việt</div>
+            <div class="translate-block-label" data-i18n="lblTranslateOutput">Bản dịch</div>
             <div id="translate-output-text" class="translate-output-text"></div>
           </div>
           <div id="translate-vocab-section" class="translate-vocab-section hidden">
@@ -1154,7 +1171,7 @@
         </article>
         <details id="translation-history">
           <summary></summary>
-          <label><input id="history-enabled" type="checkbox" disabled /></label>
+          <label><input id="history-enabled" type="checkbox" disabled /><span id="history-enabled-label"></span></label>
           <div class="translate-actions-row">
             <input id="history-search" type="search" />
             <button id="history-clear" class="btn btn-xs" disabled></button>
@@ -1222,6 +1239,7 @@
         class="vocab-import-preview hidden"
         role="region"
         aria-label="Import preview"
+        data-i18n-aria="vocabImportPreviewAria"
       ></div>
 
       <div id="vocab-list" class="vocab-list"></div>

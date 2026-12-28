@@ -1,4 +1,5 @@
-import { setupHistory } from './history-view';
+import { setupHistory, type HistoryViewController } from './history-view';
+import { t } from './i18n';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
 import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { createLocalTranslatorHost } from '../shared/local-translator-host';
@@ -15,14 +16,19 @@ import {
   createTranslationStudyView,
   type TranslationStudyView
 } from '../shared/translation-study-view';
-import type {
-  ExtensionSettings,
-  PendingPageTranslation,
-  UiLocale
+import {
+  getHtmlLangTag,
+  resolveTranslationPair,
+  SOURCE_LANGUAGES,
+  TARGET_LANGUAGES,
+  type ExtensionSettings,
+  type PendingPageTranslation,
+  type UiLocale
 } from '../shared/types';
 
 export interface TranslateTabDeps {
   getSettings: () => ExtensionSettings;
+  saveSettings?: (patch: Partial<ExtensionSettings>) => Promise<unknown>;
   copyText: (text: string) => Promise<boolean>;
   onOpenSettings?: () => void;
   onActivateTranslateTab?: () => void;
@@ -35,6 +41,8 @@ export class TranslateTabController {
   private activeLocalDownloadRequestId: string | null = null;
   private readonly localHost = createLocalTranslatorHost();
   private restrictedSource = false;
+  private lastProbedPair = '';
+  private historyController: HistoryViewController | null = null;
 
   private get localOnly(): boolean {
     return this.restrictedSource || this.deps.getSettings().pageTranslationMode === 'local_only';
@@ -48,8 +56,9 @@ export class TranslateTabController {
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: TranslateTabDeps) {
+    this.populateLanguageControls();
     this.wireEvents();
-    setupHistory(this.isEn(), this.deps.copyText, (source, localOnly) => {
+    this.historyController = setupHistory(this.isEn(), this.deps.copyText, (source, localOnly) => {
       this.getEl<HTMLTextAreaElement>('inp-translate-source')!.value = source;
       this.updateCharCounter();
       this.restrictedSource = localOnly;
@@ -61,6 +70,90 @@ export class TranslateTabController {
     void this.refreshAvailability();
   }
 
+  private populateLanguageControls(): void {
+    const locale = this.getLocale();
+    const isEn = locale === 'en';
+    const settings = this.deps.getSettings();
+    const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
+    const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
+    const swapBtn = this.getEl<HTMLButtonElement>('btn-translate-swap-langs');
+
+    if (srcSel) {
+      srcSel.innerHTML = '';
+      for (const lang of SOURCE_LANGUAGES) {
+        const opt = document.createElement('option');
+        opt.value = lang.code;
+        opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+        srcSel.appendChild(opt);
+      }
+      srcSel.value = settings.sourceLang || 'zh-TW';
+    }
+
+    if (tgtSel) {
+      tgtSel.innerHTML = '';
+      for (const lang of TARGET_LANGUAGES) {
+        const opt = document.createElement('option');
+        opt.value = lang.code;
+        opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+        tgtSel.appendChild(opt);
+      }
+      tgtSel.value = settings.targetLang || 'en';
+    }
+
+    if (swapBtn) {
+      const label = t('btnSwapLanguages', locale);
+      swapBtn.setAttribute('aria-label', label);
+      swapBtn.title = label;
+    }
+    this.syncSwapButtonState();
+  }
+
+  private canSwapPair(sourceLang: string, targetLang: string): boolean {
+    return (
+      sourceLang !== 'auto' &&
+      TARGET_LANGUAGES.some((l) => l.code === sourceLang) &&
+      SOURCE_LANGUAGES.some((l) => l.code === targetLang)
+    );
+  }
+
+  private syncSwapButtonState(): void {
+    const swapBtn = this.getEl<HTMLButtonElement>('btn-translate-swap-langs');
+    if (!swapBtn) return;
+    const { sourceLang, targetLang } = this.deps.getSettings();
+    swapBtn.disabled = !this.canSwapPair(sourceLang, targetLang);
+  }
+
+  private syncLanguageControls(): boolean {
+    const { sourceLang, targetLang } = this.deps.getSettings();
+    const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
+    const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
+    if (srcSel && srcSel.value !== sourceLang) srcSel.value = sourceLang;
+    if (tgtSel && tgtSel.value !== targetLang) tgtSel.value = targetLang;
+    this.syncSwapButtonState();
+    const pairKey = `${sourceLang}->${targetLang}`;
+    if (pairKey !== this.lastProbedPair) {
+      this.lastProbedPair = pairKey;
+      return true;
+    }
+    return false;
+  }
+
+  private async persistPair(sourceLang: string, targetLang: string): Promise<void> {
+    const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
+    const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
+    if (srcSel) srcSel.value = sourceLang;
+    if (tgtSel) tgtSel.value = targetLang;
+    this.lastProbedPair = `${sourceLang}->${targetLang}`;
+    const swapBtn = this.getEl<HTMLButtonElement>('btn-translate-swap-langs');
+    if (swapBtn) {
+      swapBtn.disabled = !this.canSwapPair(sourceLang, targetLang);
+    }
+    if (this.deps.saveSettings) {
+      await this.deps.saveSettings({ sourceLang, targetLang });
+    }
+    void this.refreshAvailability(sourceLang, targetLang);
+  }
+
   private async refreshReadings(): Promise<void> {
     const revision = ++this.readingRevision;
     const source = this.getEl<HTMLElement>('translate-source-preview');
@@ -69,6 +162,7 @@ export class TranslateTabController {
     const prefs = this.deps.getSettings().readingAppearance;
     source.textContent = text;
     if (!prefs?.translatePinyin && !prefs?.translateHanViet) return;
+    if (!/[\u4e00-\u9fff\u3400-\u4dbf]/.test(text)) return;
     try {
       const [[tokens], known] = await Promise.all([annotateWords([text]), knownReadings(prefs)]);
       if (revision !== this.readingRevision || tokens?.map(t => t.text).join('') !== text) return;
@@ -92,6 +186,10 @@ export class TranslateTabController {
   }
 
   syncSettingsState(): void {
+    const pairChanged = this.syncLanguageControls();
+    if (pairChanged) {
+      void this.refreshAvailability();
+    }
     void this.refreshReadings();
     const localOnly = this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
@@ -115,6 +213,30 @@ export class TranslateTabController {
   }
 
   private wireEvents(): void {
+    const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
+    const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
+    const onPairChange = () => {
+      if (!srcSel || !tgtSel) return;
+      const prev = this.deps.getSettings();
+      const pair = resolveTranslationPair(
+        srcSel.value,
+        tgtSel.value,
+        prev.sourceLang,
+        prev.targetLang
+      );
+      void this.persistPair(pair.sourceLang, pair.targetLang);
+    };
+    srcSel?.addEventListener('change', onPairChange);
+    tgtSel?.addEventListener('change', onPairChange);
+
+    this.getEl<HTMLButtonElement>('btn-translate-swap-langs')?.addEventListener('click', () => {
+      const { sourceLang, targetLang } = this.deps.getSettings();
+      if (!this.canSwapPair(sourceLang, targetLang)) {
+        return;
+      }
+      void this.persistPair(targetLang, sourceLang);
+    });
+
     const textarea = this.getEl<HTMLTextAreaElement>('inp-translate-source');
     textarea?.addEventListener('input', () => {
       if (!textarea.value.trim()) this.restrictedSource = false;
@@ -180,24 +302,43 @@ export class TranslateTabController {
     });
   }
 
-  applyLocale(_locale: UiLocale): void {
+  applyLocale(locale: UiLocale): void {
+    this.populateLanguageControls();
+    this.historyController?.applyLocale(locale === 'en');
     this.updateCharCounter();
     void this.refreshAvailability();
   }
 
-  async refreshAvailability(): Promise<LocalTranslatorAvailability> {
+  async refreshAvailability(
+    sourceOverride?: string,
+    targetOverride?: string
+  ): Promise<LocalTranslatorAvailability> {
     const statusEl = this.getEl<HTMLElement>('lbl-local-translator-status');
     const en = this.isEn();
-    const probe = await this.localHost.probe(this.deps.getSettings().sourceLang, 'vi');
+    const settings = this.deps.getSettings();
+    const sourceLang = sourceOverride ?? settings.sourceLang;
+    const targetLang = targetOverride ?? settings.targetLang;
+    this.lastProbedPair = `${sourceLang}->${targetLang}`;
+    const probe = await this.localHost.probe(sourceLang, targetLang);
 
     if (statusEl) {
       statusEl.dataset.availability = probe.availability;
-      statusEl.textContent = this.formatAvailabilityLabel(probe.availability, en);
+      statusEl.textContent = this.formatAvailabilityLabel(
+        probe.availability,
+        en,
+        sourceLang,
+        targetLang
+      );
     }
     return probe.availability;
   }
 
-  private formatAvailabilityLabel(status: LocalTranslatorAvailability, en: boolean): string {
+  private formatAvailabilityLabel(
+    status: LocalTranslatorAvailability,
+    en: boolean,
+    sourceLang: string,
+    targetLang: string
+  ): string {
     switch (status) {
       case 'available':
         return en ? 'Local Translator: Ready (On-device)' : 'Local Translator: Sẵn sàng (Trên thiết bị)';
@@ -208,7 +349,9 @@ export class TranslateTabController {
       case 'downloading':
         return en ? 'Local Translator: Downloading…' : 'Local Translator: Đang tải gói ngôn ngữ…';
       case 'unavailable':
-        return en ? 'Local Translator: Unavailable for zh→vi' : 'Local Translator: Không hỗ trợ cặp Trung→Việt';
+        return en
+          ? `Local Translator: Unavailable for ${sourceLang}→${targetLang}`
+          : `Local Translator: Không hỗ trợ cặp ${sourceLang}→${targetLang}`;
       case 'unsupported':
         return en ? 'Local Translator: Unsupported in this browser' : 'Local Translator: Trình duyệt chưa hỗ trợ';
     }
@@ -301,8 +444,19 @@ export class TranslateTabController {
     }
   }
 
+  private setOutputLangTag(outputEl: HTMLElement | null, targetLang?: string): void {
+    if (!outputEl) return;
+    const tag = getHtmlLangTag(targetLang);
+    if (tag) {
+      outputEl.setAttribute('lang', tag);
+    } else {
+      outputEl.removeAttribute('lang');
+    }
+  }
+
   private hideResult(): void {
     this.getEl<HTMLElement>('translate-result-card')?.classList.add('hidden');
+    this.setOutputLangTag(this.getEl<HTMLElement>('translate-output-text'));
     this.clearStudySections();
     this.savedVocabWords.clear();
     this.activeStreamSourceText = '';
@@ -347,7 +501,10 @@ export class TranslateTabController {
     }
     if (sourceEl) sourceEl.textContent = result.sourceText;
     void this.refreshReadings();
-    if (outputEl) outputEl.textContent = result.translatedText;
+    if (outputEl) {
+      outputEl.textContent = result.translatedText;
+      this.setOutputLangTag(outputEl, result.targetLanguage || this.deps.getSettings().targetLang);
+    }
 
     const isAi = result.provider === 'gemini';
     const studyView = this.getStudyView();
@@ -423,7 +580,7 @@ export class TranslateTabController {
       requestId,
       text: rawText,
       sourceLanguage: settings.sourceLang,
-      targetLanguage: 'vi',
+      targetLanguage: settings.targetLang,
       allowDownload: true,
       locale,
       onDownloadProgress: (loaded) => {
@@ -526,7 +683,10 @@ export class TranslateTabController {
           sourceEl.textContent = trimmedText;
           void this.refreshReadings();
         }
-        if (outputEl) outputEl.textContent = chunk.translatedText;
+        if (outputEl) {
+          outputEl.textContent = chunk.translatedText;
+          this.setOutputLangTag(outputEl, this.deps.getSettings().targetLang);
+        }
         card?.classList.remove('hidden');
       }
       const studyView = this.getStudyView();
@@ -534,11 +694,13 @@ export class TranslateTabController {
       studyView?.renderNuance(chunk.nuance);
     });
     try {
+      const settings = this.deps.getSettings();
       const response = await defaultLearningRuntimeClient.translatePageText({
         requestId,
         text: rawText,
-        sourceLanguage: this.deps.getSettings().sourceLang,
-        targetLanguage: 'vi',
+        sourceLanguage: settings.sourceLang,
+        targetLanguage: settings.targetLang,
+        locale,
         mode: localOnly ? 'local_only' : explicit ? 'remote_fallback' : 'auto_local',
         allowRemoteFallback: explicit,
         bypassCache
@@ -654,9 +816,13 @@ export class TranslateTabController {
 
   async handleBackgroundLocalCheck(
     sourceLanguage?: string,
-    targetLanguage = 'vi'
+    targetLanguage?: string
   ): Promise<{ ok: true; availability: LocalTranslatorAvailability; sourceLanguage: string; targetLanguage: string }> {
-    const probe = await this.localHost.probe(sourceLanguage, targetLanguage);
+    const settings = this.deps.getSettings();
+    const probe = await this.localHost.probe(
+      sourceLanguage || settings.sourceLang,
+      targetLanguage || settings.targetLang
+    );
     return { ok: true, ...probe };
   }
 
@@ -668,15 +834,17 @@ export class TranslateTabController {
     requestId: string,
     text: string,
     sourceLanguage?: string,
-    targetLanguage = 'vi'
+    targetLanguage?: string,
+    locale?: UiLocale
   ): Promise<PageTranslationResult> {
+    const settings = this.deps.getSettings();
     return this.localHost.translate({
       requestId,
       text,
-      sourceLanguage,
-      targetLanguage,
+      sourceLanguage: sourceLanguage || settings.sourceLang,
+      targetLanguage: targetLanguage || settings.targetLang,
       allowDownload: false,
-      locale: this.getLocale()
+      locale: locale ?? this.getLocale()
     });
   }
 }

@@ -73,7 +73,8 @@ export interface LanguageOption {
 }
 
 export const SOURCE_LANGUAGES: LanguageOption[] = [
-  { code: 'zh-TW', labelVi: 'Tiếng Trung (中文)', labelEn: 'Chinese (中文)', promptName: 'Chinese' },
+  { code: 'zh-TW', labelVi: 'Tiếng Trung Phồn thể (繁體)', labelEn: 'Traditional Chinese (繁體)', promptName: 'Traditional Chinese' },
+  { code: 'zh-CN', labelVi: 'Tiếng Trung Giản thể (简体)', labelEn: 'Simplified Chinese (简体)', promptName: 'Simplified Chinese' },
   { code: 'en', labelVi: 'Tiếng Anh (English)', labelEn: 'English', promptName: 'English' },
   { code: 'ja', labelVi: 'Tiếng Nhật (日本語)', labelEn: 'Japanese (日本語)', promptName: 'Japanese' },
   { code: 'ko', labelVi: 'Tiếng Hàn (한국어)', labelEn: 'Korean (한국어)', promptName: 'Korean' },
@@ -97,11 +98,65 @@ export const TARGET_LANGUAGES: LanguageOption[] = [
   { code: 'es', labelVi: 'Tiếng Tây Ban Nha (Español)', labelEn: 'Spanish', promptName: 'Spanish' }
 ];
 
+/**
+ * Resolves a Translation Pair update, auto-swapping when the user picks
+ * identical non-`auto` source and target languages.
+ */
+export function resolveTranslationPair(
+  nextSourceLang: string,
+  nextTargetLang: string,
+  prevSourceLang: string,
+  prevTargetLang: string
+): { sourceLang: string; targetLang: string } {
+  if (nextSourceLang === 'auto' || nextSourceLang !== nextTargetLang) {
+    return { sourceLang: nextSourceLang, targetLang: nextTargetLang };
+  }
+  const canUsePrevSourceAsTarget =
+    prevSourceLang !== 'auto' &&
+    prevSourceLang !== nextTargetLang &&
+    TARGET_LANGUAGES.some((l) => l.code === prevSourceLang);
+  if (canUsePrevSourceAsTarget) {
+    return { sourceLang: nextSourceLang, targetLang: prevSourceLang };
+  }
+  const canUsePrevTargetAsSource =
+    prevTargetLang !== nextSourceLang &&
+    SOURCE_LANGUAGES.some((l) => l.code === prevTargetLang);
+  if (canUsePrevTargetAsSource) {
+    return { sourceLang: prevTargetLang, targetLang: nextTargetLang };
+  }
+  return {
+    sourceLang: nextSourceLang,
+    targetLang: nextSourceLang === 'en' ? 'zh-TW' : 'en'
+  };
+}
+
 export function getLanguagePromptName(code: string): string {
   const found =
     TARGET_LANGUAGES.find((l) => l.code === code) ||
     SOURCE_LANGUAGES.find((l) => l.code === code);
   return found ? found.promptName : code;
+}
+
+export function getTargetLanguageLabel(code: string, uiLocale: UiLocale = 'vi'): string {
+  const found =
+    TARGET_LANGUAGES.find((l) => l.code === code) ||
+    TARGET_LANGUAGES.find((l) => code.startsWith(l.code));
+  if (!found) return code;
+  return uiLocale === 'en'
+    ? found.promptName
+    : found.labelVi.replace(/\s*\([^)]*\)$/, '');
+}
+
+/**
+ * Maps an extension language code to a BCP-47 HTML `lang` attribute value
+ * so browsers apply script-matched CJK font fallback (`zh-Hant` vs `zh-Hans`).
+ */
+export function getHtmlLangTag(code?: string): string {
+  const clean = (code || '').trim();
+  if (!clean || clean === 'auto') return '';
+  if (/^zh-(?:TW|HK|MO|Hant)(?:$|[-_])/i.test(clean)) return 'zh-Hant';
+  if (/^zh-(?:CN|SG|Hans)(?:$|[-_])/i.test(clean)) return 'zh-Hans';
+  return clean;
 }
 
 /**
@@ -245,6 +300,8 @@ export const DEFAULT_OVERLAY_HEIGHT = 306;
 export type WebLearningPublicSettings = Pick<
   ExtensionSettings,
   | 'uiLocale'
+  | 'sourceLang'
+  | 'targetLang'
   | 'webLearningEnabled'
   | 'sentenceShortcut'
   | 'webHoverLookupEnabled'
@@ -271,6 +328,8 @@ export type WebLearningPublicSettings = Pick<
 
 export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   uiLocale: 'vi',
+  sourceLang: 'zh-TW',
+  targetLang: 'vi',
   webLearningEnabled: true,
   sentenceShortcut: 'alt_shift',
   webHoverLookupEnabled: true,
@@ -301,6 +360,10 @@ export function pickWebLearningPublicSettings(
   const s = raw ?? {};
   return {
     uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    sourceLang:
+      typeof s.sourceLang === 'string' && s.sourceLang.trim() ? s.sourceLang.trim() : 'zh-TW',
+    targetLang:
+      typeof s.targetLang === 'string' && s.targetLang.trim() ? s.targetLang.trim() : 'vi',
     webLearningEnabled: s.webLearningEnabled !== false,
     sentenceShortcut: s.sentenceShortcut ?? 'alt_shift',
     webHoverLookupEnabled: s.webHoverLookupEnabled !== false,
@@ -490,6 +553,7 @@ export interface MeetingSession {
 export interface ExportFormatOptions {
   includePinyin?: boolean;
   includeTranslation?: boolean;
+  locale?: UiLocale;
 }
 
 export interface PendingNotebookLMPayload {
@@ -571,7 +635,12 @@ export type RuntimeMessage =
       type: 'LOOKUP_CHARACTER';
       char: string;
     }
-  | { type: 'TRANSLATE_DICTIONARY_SENSES'; word: string; pinyin: string }
+  | {
+      type: 'TRANSLATE_DICTIONARY_SENSES';
+      word: string;
+      pinyin: string;
+      targetLang?: string;
+    }
   | {
       type: 'LOOKUP_WORD_GLOSSES';
       words: Array<{ word: string; pinyin?: string }>;
@@ -721,6 +790,7 @@ export type RuntimeMessage =
       text: string;
       sourceLanguage?: string;
       targetLanguage?: string;
+      locale?: UiLocale;
     }
   | {
       type: 'SIDEPANEL_CHECK_TRANSLATOR';
@@ -737,6 +807,7 @@ export type RuntimeMessage =
       text: string;
       sourceLanguage?: string;
       targetLanguage?: string;
+      locale?: UiLocale;
     }
   | {
       type: 'OFFSCREEN_CHECK_TRANSLATOR';

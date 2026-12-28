@@ -521,7 +521,7 @@ it('rejects unsupported models before testing and never discovers replacements',
 
 it('persists named key order and tests only enabled credentials on Test All', async () => {
   vi.useFakeTimers();
-  const env = setupSettingsHarness({ initialSettings: { geminiApiKey: 'first' } });
+  const env = setupSettingsHarness({ initialSettings: { geminiApiKey: 'first', uiLocale: 'en' } });
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
@@ -606,3 +606,254 @@ it.each(upgradeCases)('upgrades $name once across restarts', async ({stored, ran
   const restarted = await import('../src/shared/storage');
   expect((await restarted.getSettings()).readingAppearance).toMatchObject({ pinyinSize: 83, rankLimit: rank });
 });
+
+it('offers zh-CN alongside zh-TW in source selector and auto-swaps identical non-auto pairs across Settings and Live Captions', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'zh-TW',
+      targetLang: 'en'
+    }
+  });
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+  const langPairPill = document.getElementById('lbl-lang-pair')!;
+
+  const sourceCodes = Array.from(srcSel.options).map((opt) => opt.value);
+  expect(sourceCodes).toContain('zh-TW');
+  expect(sourceCodes).toContain('zh-CN');
+
+  // Selecting zh-CN updates Settings and Live Captions status pill.
+  srcSel.value = 'zh-CN';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'zh-CN', targetLang: 'en' });
+  expect(langPairPill.textContent).toContain('Simplified Chinese');
+  expect(langPairPill.textContent).toContain('English');
+
+  // Selecting source equal to target (en === en) auto-swaps to en -> zh-CN.
+  srcSel.value = 'en';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(srcSel.value).toBe('en');
+  expect(tgtSel.value).toBe('zh-CN');
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'en', targetLang: 'zh-CN' });
+  expect(langPairPill.textContent).toBe('English → Simplified Chinese');
+
+  // Selecting target equal to source (en === en) auto-swaps to zh-CN -> en.
+  tgtSel.value = 'en';
+  tgtSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(srcSel.value).toBe('zh-CN');
+  expect(tgtSel.value).toBe('en');
+  expect(env.store.mbt_settings_v1).toMatchObject({ sourceLang: 'zh-CN', targetLang: 'en' });
+  expect(langPairPill.textContent).toBe('Simplified Chinese (简体) → English');
+});
+
+it('starts a non-vi fresh install in English with Hán Việt off across all views while keeping toggles accessible', async () => {
+  vi.useFakeTimers();
+  const env = setupSettingsHarness();
+  delete env.store.mbt_settings_v1;
+  delete env.store.mbt_gemma4_clean_v10;
+  delete env.store.mbt_overlay_size_v2;
+  Object.assign(chrome, { i18n: { getUILanguage: () => 'en-US' } });
+
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(document.getElementById('top-tab-dictionary')?.textContent?.trim()).toBe('Dictionary');
+  expect((document.getElementById('sel-target-lang') as HTMLSelectElement).value).toBe('en');
+
+  const hvToggle = document.getElementById('view-hv') as HTMLInputElement;
+  for (const view of ['card', 'panel', 'meet', 'youtube']) {
+    document.querySelector<HTMLButtonElement>(`.reading-tabs button[data-view="${view}"]`)!.click();
+    expect(hvToggle.checked, `${view} Hán Việt should default off`).toBe(false);
+    expect(hvToggle.disabled, `${view} Hán Việt toggle should remain accessible`).toBe(false);
+  }
+
+  // User can still opt back into Hán Việt on card view.
+  document.querySelector<HTMLButtonElement>('.reading-tabs button[data-view="card"]')!.click();
+  hvToggle.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ cardHanViet: true });
+});
+
+it('renders Traditional Chinese preview for zh-TW, avoids Vietnamese gloss leak on non-vi targets, and sets lang on Side Panel captions', async () => {
+  vi.useFakeTimers();
+  setupSettingsHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'en',
+      targetLang: 'zh-TW',
+      showInlineGloss: true,
+      showSentenceTranslation: true,
+      hidePinyinThreshold: 0,
+      clauseGapPx: 28
+    },
+    onRuntimeMessage: (msg) => {
+      if (msg.type === 'GET_SESSION_STATE') {
+        return {
+          ok: true,
+          session: {
+            id: 's-1',
+            meetingCode: 'meet-1',
+            title: 'Sync',
+            startedAt: 1000,
+            updatedAt: 2000,
+            segments: [
+              {
+                id: 'seg-1',
+                meetingCode: 'meet-1',
+                speaker: 'Host',
+                sourceText: 'Hello team.',
+                translatedText: '大家好，我們開始。',
+                isFinal: true,
+                status: 'done',
+                timestamp: 1500
+              }
+            ]
+          },
+          archive: []
+        };
+      }
+      return undefined;
+    }
+  });
+
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const previewTarget = document.querySelector<HTMLElement>('#live-preview-box .pv-vi')!;
+  expect(previewTarget.textContent).toBe('它有睡眠呼吸中止症，因此會比較缺氧。');
+  expect(previewTarget.getAttribute('lang')).toBe('zh-Hant');
+  expect(previewTarget.querySelectorAll('.pv-clause-sep')).toHaveLength(0);
+
+  const segVi = document.querySelector<HTMLElement>('.seg-vi')!;
+  expect(segVi.getAttribute('lang')).toBe('zh-Hant');
+
+  // Switch to zh-TW -> ja and ensure preview Inline Gloss never leaks Vietnamese.
+  const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+  srcSel.value = 'zh-TW';
+  srcSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  tgtSel.value = 'ja';
+  tgtSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+
+  const glossTexts = Array.from(document.querySelectorAll<HTMLElement>('#live-preview-box .pv-gloss')).map(
+    (el) => el.textContent ?? ''
+  );
+  expect(glossTexts.length).toBeGreaterThan(0);
+  expect(glossTexts.join(' ')).not.toMatch(/hô hấp|ngưng thở|khá là|thiếu oxy/);
+  expect(document.querySelector<HTMLElement>('#live-preview-box .pv-vi')?.getAttribute('lang')).toBe(
+    'ja'
+  );
+});
+
+it('localizes API Key Pool controls/badges, appearance preview, static HTML aria/title attrs, and neutral copy across live uiLocale toggles', async () => {
+  vi.useFakeTimers();
+  let listener!: (msg: RuntimeMessage) => void;
+  const env = setupSettingsHarness({
+    initialSettings: {
+      uiLocale: 'en',
+      sourceLang: 'en',
+      targetLang: 'zh-TW',
+      groqApiKey: 'gsk-secret',
+      geminiKeys: [
+        { id: 'k1', name: 'Primary', apiKey: 'AIza-1', enabled: true },
+        { id: 'k2', name: 'Backup', apiKey: 'AIza-2', enabled: false }
+      ]
+    }
+  });
+  (chrome.runtime.onMessage as { addListener: (cb: (msg: RuntimeMessage) => void) => void }).addListener = (cb) => {
+    listener = cb;
+  };
+
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  // English initial state
+  expect(document.getElementById('btn-save-key')?.textContent).toBe('Add key');
+  expect(document.getElementById('btn-test-key')?.textContent).toBe('Test All');
+  expect(document.getElementById('remove-groq')?.textContent).toBe('Remove Groq key');
+  expect(document.querySelector<HTMLInputElement>('#inp-groq-api-key')?.placeholder).toBe('Saved ••••');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Untested');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Standby');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Disabled');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Disable');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Enable');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Remove');
+  expect(document.querySelector<HTMLInputElement>('#key-list input')?.getAttribute('aria-label')).toBe('Key name');
+
+  // Static HTML aria-label / title attributes
+  expect(document.querySelector('header.site-bar')?.getAttribute('aria-label')).toBe('Current site');
+  expect(document.querySelector('nav.top-tabs')?.getAttribute('aria-label')).toBe('Workspace');
+  expect(document.getElementById('btn-ui-lang')?.title).toContain('Interface Language');
+  expect(document.getElementById('btn-rename-session')?.title).toBe('Rename session');
+  expect(document.getElementById('vocab-import-preview')?.getAttribute('aria-label')).toBe('Import preview');
+
+  // Language-neutral / target-aware copy
+  expect(document.querySelector('[data-i18n="lblTranslateOutput"]')?.textContent).not.toMatch(/Vietnamese/i);
+  expect(document.querySelector('[data-i18n="lblTranslateSource"]')?.textContent).not.toMatch(/Chinese/i);
+  expect(document.querySelector('[data-i18n="translateDownloadDesc"]')?.textContent).not.toMatch(/Vietnamese/i);
+  expect(document.querySelector('[data-i18n="cardVietnameseSize"]')?.textContent).not.toMatch(/Vietnamese/i);
+  expect(document.querySelector('[data-i18n="secDisplay"]')?.textContent).not.toMatch(/GOOGLE MEET/i);
+
+  // Appearance preview target span matches zh-TW instead of hardcoded Vietnamese
+  const previewSpansEn = document.querySelectorAll<HTMLElement>('#appearance-preview span');
+  expect(previewSpansEn[2].textContent).toBe('學習');
+  expect(previewSpansEn[2].getAttribute('lang')).toBe('zh-Hant');
+
+  // Toggle live to Vietnamese via button
+  document.getElementById('btn-ui-lang')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'vi' });
+
+  expect(document.getElementById('btn-save-key')?.textContent).toBe('Thêm key');
+  expect(document.getElementById('btn-test-key')?.textContent).toBe('Test tất cả');
+  expect(document.getElementById('remove-groq')?.textContent).toBe('Xoá Groq key');
+  expect(document.querySelector<HTMLInputElement>('#inp-groq-api-key')?.placeholder).toBe('Đã lưu ••••');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Chưa test');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Chờ');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Đã tắt');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Tắt');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Bật');
+  expect(document.querySelector('#key-list')?.textContent).toContain('Xoá');
+  expect(document.querySelector<HTMLInputElement>('#key-list input')?.getAttribute('aria-label')).toBe('Tên key');
+
+  // Activity badge updates in Vietnamese
+  listener?.({ type: 'AI_KEY_STATUS', keyId: 'k1', model: 'gemma-4-31b-it', status: 429, until: Date.now() + 60_000 });
+  expect(document.querySelector('#key-list [data-key-id="k1"]')?.textContent).toContain('hết hạn mức');
+
+  // Static HTML aria-label / title attributes in Vietnamese
+  expect(document.querySelector('header.site-bar')?.getAttribute('aria-label')).toBe('Trang web hiện tại');
+  expect(document.querySelector('nav.top-tabs')?.getAttribute('aria-label')).toBe('Không gian làm việc');
+  expect(document.getElementById('btn-rename-session')?.title).toBe('Đổi tên phiên họp');
+  expect(document.getElementById('vocab-import-preview')?.getAttribute('aria-label')).toBe('Xem trước nhập dữ liệu');
+  expect(document.getElementById('btn-translate-swap-langs')?.getAttribute('aria-label')).toBe('Hoán đổi ngôn ngữ');
+
+  // Appearance preview target span updates for targetLang: vi & en
+  const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
+  tgtSel.value = 'vi';
+  tgtSel.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.querySelectorAll<HTMLElement>('#appearance-preview span')[2].textContent).toBe('Việc học');
+  expect(document.querySelectorAll<HTMLElement>('#appearance-preview span')[2].getAttribute('lang')).toBe('vi');
+
+  expect(document.querySelector('[data-i18n="lblTranslateOutput"]')?.textContent).not.toMatch(/tiếng Việt/i);
+  expect(document.querySelector('[data-i18n="cardVietnameseSize"]')?.textContent).not.toMatch(/Tiếng Việt/i);
+  expect(document.querySelector('[data-i18n="secDisplay"]')?.textContent).not.toMatch(/GOOGLE MEET/i);
+
+  // Check custom preset option localized
+  expect(document.querySelector('#sel-hide-pinyin-preset option[value="custom"]')?.textContent).toBe('Tuỳ chỉnh');
+});
+

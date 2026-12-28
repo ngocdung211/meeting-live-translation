@@ -1,4 +1,5 @@
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
+import { appendTextWithClauseGaps } from '../shared/clause-gaps';
 import {
   countUnicodeCharacters,
   PAGE_TRANSLATION_CONTEXT_MAX_CHARS
@@ -18,6 +19,7 @@ import {
   ExtensionSettings,
   GEMINI_MODELS,
   type GeminiKey,
+  getHtmlLangTag,
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
@@ -26,6 +28,7 @@ import {
   normalizeSiteHostname,
   PinyinPosition,
   type ReadingMode,
+  resolveTranslationPair,
   RuntimeMessage,
   SavedNotebookInfo,
   SpeechLang,
@@ -81,6 +84,7 @@ const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
   ja: '睡眠時無呼吸症候群があるため、比較的酸素不足になります。',
   ko: '수면 무호흡증이 있어서 비교적 산소가 부족해집니다.',
   zh: '它有睡眠呼吸中止症，因此會比較缺氧。',
+  'zh-TW': '它有睡眠呼吸中止症，因此會比較缺氧。',
   'zh-CN': '它有睡眠呼吸暂停症，因此会比较缺氧。',
   fr: 'Il souffre d’apnée du sommeil, donc il manque relativement d’oxygène.',
   de: 'Es hat Schlafapnoe und daher relativ wenig Sauerstoff.',
@@ -88,15 +92,46 @@ const SAMPLE_PREVIEW_TARGET: Record<string, string> = {
   th: 'มีภาวะหยุดหายใจขณะหลับ จึงค่อนข้างขาดออกซิเจน'
 };
 
-const PREVIEW_INLINE_GLOSS: Record<string, { vi: string; en: string }> = {
-  呼吸: { vi: 'hô hấp', en: 'breathing' },
-  中止症: { vi: 'ngưng thở', en: 'apnea' },
-  比較: { vi: 'khá là', en: 'fairly' },
-  缺氧: { vi: 'thiếu oxy', en: 'hypoxia' }
+const PREVIEW_INLINE_GLOSS: Record<string, Record<string, string>> = {
+  呼吸: {
+    vi: 'hô hấp',
+    en: 'breathing',
+    ja: '呼吸',
+    ko: '호흡',
+    fr: 'respiration',
+    de: 'Atmung',
+    es: 'respiración'
+  },
+  中止症: {
+    vi: 'ngưng thở',
+    en: 'apnea',
+    ja: '無呼吸',
+    ko: '무호흡',
+    fr: 'apnée',
+    de: 'Apnoe',
+    es: 'apnea'
+  },
+  比較: {
+    vi: 'khá là',
+    en: 'fairly',
+    ja: '比較的',
+    ko: '비교적',
+    fr: 'plutôt',
+    de: 'ziemlich',
+    es: 'bastante'
+  },
+  缺氧: {
+    vi: 'thiếu oxy',
+    en: 'hypoxia',
+    ja: '酸欠',
+    ko: '저산소',
+    fr: 'hypoxie',
+    de: 'Hypoxie',
+    es: 'hipoxia'
+  }
 };
 
 const PREVIEW_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
-const PREVIEW_CLAUSE_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
 
 const FONT_SIZES = [
   { row: 'cardChineseSize', setting: 'cardChineseSize', sizes: [14, 16, 18, 24, 36] },
@@ -123,24 +158,6 @@ function getPreviewSamplePair(sourceLang: string, targetLang: string): { src: st
   const src = SAMPLE_PREVIEW_SRC[srcKey] || SAMPLE_PREVIEW_SRC.en;
   const trans = SAMPLE_PREVIEW_TARGET[targetLang] || SAMPLE_PREVIEW_TARGET.en;
   return { src, trans };
-}
-
-function appendPreviewClauseGaps(el: HTMLElement, text: string, clauseGapPx: number): void {
-  el.innerHTML = '';
-  const parts = text.split(PREVIEW_CLAUSE_SPLIT_RE);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    if (i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0) {
-      const sp = document.createElement('span');
-      sp.className = 'pv-clause-sep';
-      sp.style.marginRight = `${clauseGapPx}px`;
-      sp.textContent = part;
-      el.appendChild(sp);
-    } else {
-      el.appendChild(document.createTextNode(part));
-    }
-  }
 }
 
 function formatSpeechRateLabel(rate: number): string {
@@ -176,6 +193,25 @@ function syncModelSelectOptions(
   selectEl.value = selectedValue;
 }
 
+const APPEARANCE_PREVIEW_TARGET: Record<string, string> = {
+  vi: 'Việc học',
+  en: 'Studying',
+  zh: '學習',
+  'zh-TW': '學習',
+  'zh-CN': '学习',
+  ja: '勉強',
+  ko: '공부',
+  fr: 'Étudier',
+  de: 'Lernen',
+  es: 'Estudiar',
+  th: 'การเรียน'
+};
+
+type KeyTestState =
+  | { kind: 'testing' }
+  | { kind: 'result'; model: string; latencyMs: number; ok: boolean; error?: string }
+  | { kind: 'conn_failed' };
+
 /**
  * Encapsulates Side Panel Settings UI wiring, search, live preview,
  * scoped resets, API key management, per-site Reading Mode & Blacklist lists.
@@ -192,7 +228,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
   let readingView = 'card';
   const keyActivity = new Map<string, Extract<RuntimeMessage, { type: 'AI_KEY_STATUS' }>>();
-  const keyResults = new Map<string, string>();
+  const keyResults = new Map<string, KeyTestState>();
 
   const geminiGroupEl = document.getElementById('gemini-config-group') as HTMLDivElement;
   const advancedAiGroupEl = document.getElementById('advanced-ai-group') as HTMLDivElement;
@@ -287,13 +323,20 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         wEl.appendChild(hz);
 
         const previewGloss = PREVIEW_INLINE_GLOSS[tok.surface];
-        if (st.showInlineGloss && previewGloss) {
+        const targetLang = settings.targetLang || 'vi';
+        const glossText =
+          !targetLang.startsWith('zh') && previewGloss
+            ? targetLang === 'vi'
+              ? previewGloss.vi
+              : previewGloss[targetLang] || previewGloss.en
+            : '';
+        if (st.showInlineGloss && glossText) {
           lineHasGloss = true;
           wEl.classList.add('has-word-gloss');
           const glossEl = document.createElement('span');
           glossEl.className = 'pv-gloss';
           glossEl.style.color = settings.viColor || '#cbd5e1';
-          glossEl.textContent = settings.targetLang === 'en' ? previewGloss.en : previewGloss.vi;
+          glossEl.textContent = glossText;
           wEl.appendChild(glossEl);
         }
 
@@ -305,16 +348,26 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       const srcLine = document.createElement('div');
       srcLine.style.fontSize = `${settings.zhFontSize}px`;
       srcLine.style.color = settings.zhColor || '#ffffff';
-      appendPreviewClauseGaps(srcLine, sample.src, clauseGap);
+      appendTextWithClauseGaps(srcLine, sample.src, {
+        className: 'pv-clause-sep',
+        marginRightPx: clauseGap
+      });
       previewBoxEl.appendChild(srcLine);
     }
 
+    const targetLang = settings.targetLang || 'vi';
     const viLine = document.createElement('div');
     viLine.className = 'pv-vi';
+    const targetLangTag = getHtmlLangTag(targetLang);
+    if (targetLangTag) viLine.setAttribute('lang', targetLangTag);
     viLine.classList.toggle('hidden', settings.showSentenceTranslation === false);
     viLine.style.fontSize = `${settings.viFontSize}px`;
     viLine.style.color = settings.viColor || '#cbd5e1';
-    appendPreviewClauseGaps(viLine, sample.trans, clauseGap);
+    appendTextWithClauseGaps(viLine, sample.trans, {
+      className: 'pv-clause-sep',
+      marginRightPx: clauseGap,
+      compactCjkPunct: targetLang.startsWith('zh')
+    });
     previewBoxEl.appendChild(viLine);
   }
 
@@ -576,15 +629,25 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     document.querySelectorAll<HTMLElement>('#key-list [data-key-id]').forEach(label => {
       const state = keyActivity.get(label.dataset.keyId!);
       if (!state || (state.until && state.until <= Date.now())) {
-        label.textContent = ' · Standby';
+        label.textContent = ` · ${t('keyStatusStandby')}`;
         return;
       }
-      const status = state.status === 0 ? 'Active' : state.status === 200 ? 'Last used'
-        : [401, 403].includes(state.status) ? 'Check key and permissions'
-        : state.status === 429 ? 'Quota cooldown' : state.status === 503 ? 'Overloaded'
-        : 'Request interrupted';
-      label.textContent = ' · ' + status + ' · ' + state.model;
+      const status =
+        state.status === 0 ? t('keyStatusActive')
+        : state.status === 200 ? t('keyStatusLastUsed')
+        : [401, 403].includes(state.status) ? t('keyStatusCheckAuth')
+        : state.status === 429 ? t('keyStatusCooldown')
+        : state.status === 503 ? t('keyStatusOverloaded')
+        : t('keyStatusInterrupted');
+      label.textContent = ` · ${status} · ${state.model}`;
     });
+  }
+
+  function formatKeyResult(state: KeyTestState | undefined): string {
+    if (!state) return t('keyUntested');
+    if (state.kind === 'testing') return t('keyTesting');
+    if (state.kind === 'conn_failed') return t('keyConnectionFailed');
+    return `${state.model} · ${state.latencyMs} ms · ${state.ok ? 'OK' : state.error}`;
   }
 
   async function persistKeys(keys: GeminiKey[]): Promise<boolean> {
@@ -593,10 +656,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       const next = await saveSettings({ geminiKeys: keys });
       setSettings(next);
       renderKeys(next);
-      status.textContent = 'Saved';
+      status.textContent = t('keySaved');
       return true;
     } catch {
-      status.textContent = 'Storage error. Changes were not saved. Retry.';
+      status.textContent = t('keyStorageError');
       const current = getSettings();
       if (current) renderKeys(current);
       return false;
@@ -606,17 +669,22 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   async function checkKey(keyId: string): Promise<void> {
     const settings = getSettings();
     if (!settings?.geminiKeys?.some(key => key.id === keyId && key.enabled)) return;
-    if (keyResults.get(keyId) === 'Testing…') return;
+    if (keyResults.get(keyId)?.kind === 'testing') return;
     const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
     if (!GEMINI_MODELS.includes(model)) return;
-    keyResults.set(keyId, 'Testing…');
+    keyResults.set(keyId, { kind: 'testing' });
     renderKeys(settings);
     try {
       const result = await chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', keyId, model });
-      const outcome = result.ok ? 'OK' : result.error;
-      keyResults.set(keyId, `${model} · ${result.latencyMs} ms · ${outcome}`);
+      keyResults.set(keyId, {
+        kind: 'result',
+        model,
+        latencyMs: result.latencyMs,
+        ok: Boolean(result.ok),
+        error: result.error
+      });
     } catch {
-      keyResults.set(keyId, 'Connection failed. Retry.');
+      keyResults.set(keyId, { kind: 'conn_failed' });
     }
     renderKeys(getSettings());
   }
@@ -628,12 +696,16 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     keys.forEach((key, index) => {
       const row = document.createElement('div');
       const name = document.createElement('input');
-      name.setAttribute('aria-label', 'Key name');
+      name.setAttribute('aria-label', t('keyNameLabel'));
       name.value = key.name;
       const update = (fields: Partial<GeminiKey>) =>
         persistKeys(keys.map(item => item.id === key.id ? { ...item, ...fields } : item));
       name.onchange = () => update({ name: name.value.trim() || key.name });
-      row.append(name, ' •••• Saved · ', key.enabled ? keyResults.get(key.id) ?? 'Untested' : 'Disabled');
+      row.append(
+        name,
+        ` •••• ${t('keySaved')} · `,
+        key.enabled ? formatKeyResult(keyResults.get(key.id)) : t('keyDisabled')
+      );
       if (key.enabled) {
         const activity = document.createElement('span');
         activity.dataset.keyId = key.id;
@@ -655,11 +727,14 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         reordered.splice(index + offset, 0, key);
         void persistKeys(reordered);
       };
-      button('Test', () => checkKey(key.id), !key.enabled);
+      button(t('btnTestKey'), () => checkKey(key.id), !key.enabled);
       button('↑', () => move(-1), !index);
       button('↓', () => move(1), index === keys.length - 1);
-      button(key.enabled ? 'Disable' : 'Enable', () => update({ enabled: !key.enabled }));
-      button('Remove', () => persistKeys(keys.filter(item => item.id !== key.id)));
+      button(
+        key.enabled ? t('btnDisableKey') : t('btnEnableKey'),
+        () => update({ enabled: !key.enabled })
+      );
+      button(t('btnRemoveKey'), () => persistKeys(keys.filter(item => item.id !== key.id)));
       row.append(controls);
       list.append(row);
     });
@@ -669,13 +744,20 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   function previewAppearance(): void {
     const settings = getSettings();
     const preview = document.querySelector<HTMLElement>('#appearance-preview')!;
-    const [pinyin, chinese, hanViet, vietnamese] = preview.querySelectorAll<HTMLElement>('span,strong');
+    const [pinyin, chinese, hanViet, targetSample] = preview.querySelectorAll<HTMLElement>('span,strong');
     const value = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!.value;
     const pref = (name: string) => document.querySelector<HTMLInputElement>(`[data-reading-pref="${name}"]`)!.value;
     preview.dataset.view = readingView;
     pinyin.hidden = !document.querySelector<HTMLInputElement>('#view-py')!.checked;
     hanViet.hidden = !document.querySelector<HTMLInputElement>('#view-hv')!.checked;
-    vietnamese.hidden = readingView === 'web';
+    targetSample.hidden = readingView === 'web';
+    const targetLang = settings.targetLang || 'vi';
+    targetSample.textContent =
+      APPEARANCE_PREVIEW_TARGET[targetLang] ||
+      (settings.uiLocale === 'en' ? APPEARANCE_PREVIEW_TARGET.en : APPEARANCE_PREVIEW_TARGET.vi);
+    const targetLangTag = getHtmlLangTag(targetLang);
+    if (targetLangTag) targetSample.setAttribute('lang', targetLangTag);
+    else targetSample.removeAttribute('lang');
     const prefs = normalizeReadingAppearance(settings.readingAppearance);
     preview.style.colorScheme = value('cardTheme') === 'system' ? 'light dark' : value('cardTheme');
     preview.style.width = value('cardWidth') + 'px';
@@ -686,7 +768,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const translationSize = readingView === 'youtube' ? Math.round(base * 0.9)
       : readingView === 'meet' ? settings.viFontSize
       : readingView === 'card' ? settings.cardVietnameseSize ?? 14 : 14;
-    vietnamese.style.fontSize = translationSize + 'px';
+    targetSample.style.fontSize = translationSize + 'px';
     pinyin.style.fontSize = prefs.pinyinSize + '%';
     hanViet.style.fontSize = prefs.hanVietSize + '%';
     pinyin.style.color = settings.pinyinColor || 'inherit';
@@ -1034,7 +1116,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       const apiKey = apiKeyInp.value.trim();
       const keys = getSettings()?.geminiKeys ?? [];
       if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
-        testResultEl.textContent = 'Enter a new API key.';
+        testResultEl.textContent = t('keyEnterNew');
         return;
       }
       if (await persistKeys([...keys, {
@@ -1079,9 +1161,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       try {
         const { testGroqApiKey } = await import('../shared/groq-whisper');
         const res = await testGroqApiKey(key);
-        groqTestResultEl.textContent = res.ok ? 'OK' : 'Check Groq key and connectivity.';
+        groqTestResultEl.textContent = res.ok ? 'OK' : t('groqCheckError');
       } catch {
-        groqTestResultEl.textContent = 'Check Groq storage and connectivity.';
+        groqTestResultEl.textContent = t('groqStorageCheckError');
       } finally {
         testGroqKeyBtn.disabled = false;
       }
@@ -1089,7 +1171,17 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     const bindSave = () => {
       const settings = getSettings();
-      const srcLang = (document.getElementById('sel-source-lang') as HTMLSelectElement).value;
+      const srcSelect = document.getElementById('sel-source-lang') as HTMLSelectElement;
+      const tgtSelect = document.getElementById('sel-target-lang') as HTMLSelectElement;
+      const pair = resolveTranslationPair(
+        srcSelect.value,
+        tgtSelect.value,
+        settings?.sourceLang || 'zh-TW',
+        settings?.targetLang || 'vi'
+      );
+      if (srcSelect.value !== pair.sourceLang) srcSelect.value = pair.sourceLang;
+      if (tgtSelect.value !== pair.targetLang) tgtSelect.value = pair.targetLang;
+      const srcLang = pair.sourceLang;
       const isChineseOrAuto = srcLang.startsWith('zh') || srcLang === 'auto';
       chineseSettingsGroupEl.classList.toggle('hidden', !isChineseOrAuto);
       rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
@@ -1140,7 +1232,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
       const next: Partial<ExtensionSettings> = {
         sourceLang: srcLang,
-        targetLang: (document.getElementById('sel-target-lang') as HTMLSelectElement).value,
+        targetLang: pair.targetLang,
         liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value || settings!.liveModel,
         fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value || settings!.fallbackLiveModel,
         meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,
@@ -1226,9 +1318,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         groqKeyInp.value = '';
         groqKeyInp.type = 'password';
         toggleGroqKeyBtn.textContent = t('btnShowKey');
-        groqTestResultEl.textContent = groqApiKey ? 'Saved' : 'Removed';
+        groqTestResultEl.textContent = groqApiKey ? t('keySaved') : t('keyRemoved');
       } catch {
-        groqTestResultEl.textContent = 'Storage error. Retry saving.';
+        groqTestResultEl.textContent = t('groqStorageError');
       }
     };
     for (const id of ['cardWidth', 'cardIconSize']) {
@@ -1396,7 +1488,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     document.getElementById('model-warning')!.textContent =
       !modelPool.includes(s.liveModel) ||
       (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
-        ? 'Unsupported saved model. Choose Gemini Flash Lite or Gemma before use.' : '';
+        ? t('modelWarningUnsupported') : '';
 
     syncModelSelectOptions(
       document.getElementById('sel-live-model') as HTMLSelectElement,
@@ -1479,7 +1571,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const speechRateLbl = document.getElementById('lbl-speech-rate');
     if (speechRateRng) speechRateRng.value = String(speechRate);
     if (speechRateLbl) speechRateLbl.textContent = formatSpeechRateLabel(speechRate);
-    (document.getElementById('inp-groq-api-key') as HTMLInputElement).placeholder = s.groqApiKey ? 'Saved ••••' : 'Groq API key';
+    (document.getElementById('inp-groq-api-key') as HTMLInputElement).placeholder = s.groqApiKey
+      ? t('groqPlaceholderSaved')
+      : t('groqPlaceholderEmpty');
     (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
       s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
     geminiGroupEl.classList.remove('hidden');
@@ -1745,6 +1839,16 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         refreshTranslationCacheStats().catch(() => {});
       }
       const current = getSettings();
+      const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement | null;
+      const toggleKeyBtn = document.getElementById('btn-toggle-key');
+      if (apiKeyInp && toggleKeyBtn) {
+        toggleKeyBtn.textContent = apiKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
+      }
+      const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+      const toggleGroqBtn = document.getElementById('btn-toggle-groq-key');
+      if (groqKeyInp && toggleGroqBtn) {
+        toggleGroqBtn.textContent = groqKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
+      }
       populateSpeechVoiceOptions(current);
       renderSiteReadingModes(current);
       renderSiteBlacklist(current);

@@ -1,4 +1,5 @@
-import { RawSpeakerRead } from '../shared/segmenter';
+import { getFallbackSpeakerLabel, RawSpeakerRead } from '../shared/segmenter';
+import type { UiLocale } from '../shared/types';
 
 const CAPTION_ARIA_KEYWORDS = [
   'caption',
@@ -131,8 +132,12 @@ function keepNativeContainerScrolledBottom(container: HTMLElement): void {
   }
 }
 
-export function extractSpeakerBlocks(container: HTMLElement): RawSpeakerRead[] {
+export function extractSpeakerBlocks(
+  container: HTMLElement,
+  locale: UiLocale = 'vi'
+): RawSpeakerRead[] {
   keepNativeContainerScrolledBottom(container);
+  const fallbackSpeaker = getFallbackSpeakerLabel(locale);
 
   const results: RawSpeakerRead[] = [];
   const imgs = Array.from(container.querySelectorAll('img'));
@@ -157,7 +162,7 @@ export function extractSpeakerBlocks(container: HTMLElement): RawSpeakerRead[] {
       if (!block || seenBlocks.has(block)) continue;
       seenBlocks.add(block);
 
-      const parsed = parseSingleSpeakerBlock(block, img);
+      const parsed = parseSingleSpeakerBlock(block, img, fallbackSpeaker);
       if (parsed) results.push(parsed);
     }
 
@@ -192,7 +197,7 @@ export function extractSpeakerBlocks(container: HTMLElement): RawSpeakerRead[] {
     } else {
       results.push({
         blockKey: getBlockKey(child),
-        speaker: 'Người nói',
+        speaker: fallbackSpeaker,
         fullText: lines.join(' ')
       });
     }
@@ -214,7 +219,8 @@ function isIgnoredUiNode(el: HTMLElement): boolean {
 
 function parseSingleSpeakerBlock(
   block: HTMLElement,
-  img: HTMLImageElement
+  img: HTMLImageElement,
+  fallbackSpeaker: string
 ): RawSpeakerRead | null {
   const avatarUrl = img.src || undefined;
   const blockKey = getBlockKey(block);
@@ -233,14 +239,14 @@ function parseSingleSpeakerBlock(
 
   if (leafTexts.length === 0) return null;
 
-  let speaker = 'Người nói';
+  let speaker = fallbackSpeaker;
   let textStartIndex = 0;
 
   if (leafTexts.length >= 2 && leafTexts[0].text.length <= 40) {
     speaker = leafTexts[0].text;
     textStartIndex = 1;
   } else if (img.alt && img.alt.trim().length <= 40) {
-    speaker = stripMeetUiNoise(img.alt) || 'Người nói';
+    speaker = stripMeetUiNoise(img.alt) || fallbackSpeaker;
   }
 
   const fullText = stripMeetUiNoise(

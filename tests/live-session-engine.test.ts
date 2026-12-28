@@ -460,4 +460,161 @@ describe('LiveSessionEngine', () => {
     const state = await h.engine.getSessionState();
     expect(state.session.segments).toHaveLength(3);
   });
+
+  it('aborts in-flight requests and draft timers on handleLanguageChanged, retries unfinished segments, and preserves done segments', async () => {
+    vi.useFakeTimers();
+    const signals: Array<AbortSignal | undefined> = [];
+    let resolveStale!: (res: TranslationResult) => void;
+    let markInFlightStarted!: () => void;
+    const inFlightStarted = new Promise<void>((resolve) => {
+      markInFlightStarted = resolve;
+    });
+    let failFirstError = true;
+
+    const h = createHarness({
+      settings: { sourceLang: 'en', targetLang: 'vi', translationMode: 'google_free' },
+      google: async (text, targetLang, _showPinyin, sourceLang, signal) => {
+        signals.push(signal);
+        if (text === 'Error segment' && failFirstError) {
+          throw new Error('offline');
+        }
+        if (text === 'In-flight segment' && targetLang === 'vi') {
+          markInFlightStarted();
+          return new Promise<TranslationResult>((resolve) => {
+            resolveStale = resolve;
+          });
+        }
+        return {
+          translatedText: `[${sourceLang}->${targetLang}] ${text}`,
+          engine: 'google_fast'
+        };
+      }
+    });
+
+    // 1. Finalized segment (must remain untouched after language switch)
+    await h.engine.upsertSegment({
+      id: 'done-1',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Alice',
+      sourceText: 'Already finalized',
+      isFinal: true,
+      timestamp: Date.now()
+    });
+    expect(h.latestSegment('done-1')).toMatchObject({
+      status: 'done',
+      translatedText: '[en->vi] Already finalized'
+    });
+
+    // 2. Failed segment (must retry with new pair)
+    await h.engine.upsertSegment({
+      id: 'err-1',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Alice',
+      sourceText: 'Error segment',
+      isFinal: true,
+      timestamp: Date.now()
+    });
+    expect(h.latestSegment('err-1')?.status).toBe('error');
+
+    // 3. Pending draft sitting on debounce timer (must cancel old timer and translate in new pair)
+    await h.engine.upsertSegment({
+      id: 'draft-1',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Alice',
+      sourceText: 'Pending draft sentence',
+      isFinal: false,
+      timestamp: Date.now()
+    });
+
+    // 4. In-flight final segment (old signal must abort and stale response must be ignored)
+    const inflightPromise = h.engine.upsertSegment({
+      id: 'inflight-1',
+      meetingCode: 'abc-defg-hij',
+      speaker: 'Alice',
+      sourceText: 'In-flight segment',
+      isFinal: true,
+      timestamp: Date.now()
+    });
+    await inFlightStarted;
+    const staleSignal = signals.at(-1);
+
+    // Switch Translation Pair mid-session
+    failFirstError = false;
+    h.setSettings({ sourceLang: 'en', targetLang: 'zh-TW' });
+    vi.mocked(h.translator.translateGoogle).mockClear();
+    h.engine.handleLanguageChanged();
+
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => {
+      expect(h.latestSegment('err-1')).toMatchObject({
+        status: 'done',
+        translatedText: '[en->zh-TW] Error segment'
+      });
+      expect(h.latestSegment('draft-1')).toMatchObject({
+        status: 'draft',
+        translatedText: '[en->zh-TW] Pending draft sentence'
+      });
+      expect(h.latestSegment('inflight-1')).toMatchObject({
+        status: 'done',
+        translatedText: '[en->zh-TW] In-flight segment'
+      });
+    });
+
+    expect(staleSignal?.aborted).toBe(true);
+
+    // Resolving the stale pre-switch response must not overwrite the new zh-TW translation.
+    resolveStale({ translatedText: 'STALE VI', engine: 'google_fast' });
+    await inflightPromise;
+    await vi.advanceTimersByTimeAsync(600);
+
+    // Done segment was never re-translated.
+    expect(h.latestSegment('done-1')).toMatchObject({
+      status: 'done',
+      translatedText: '[en->vi] Already finalized'
+    });
+    expect(
+      vi.mocked(h.translator.translateGoogle).mock.calls.some(([text]) => text === 'Already finalized')
+    ).toBe(false);
+    expect(h.latestSegment('inflight-1')?.translatedText).toBe('[en->zh-TW] In-flight segment');
+  });
+
+  it('localizes rename validation errors and standalone demo speakers, and replaces English auto titles', async () => {
+    const hEn = createHarness({
+      settings: { uiLocale: 'en', translationMode: 'google_free' },
+      storedSession: {
+        id: 'meet-session-1',
+        meetingCode: 'meet-session',
+        title: 'Meeting meet-session',
+        startedAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        segments: []
+      }
+    });
+
+    const renamedRoom = await hEn.engine.ensureSession('abc-defg-hij');
+    expect(renamedRoom.title).toContain('Session #');
+
+    const badRenameEn = await hEn.engine.renameSession('meet-session-1', '   ');
+    expect(badRenameEn).toEqual({ ok: false, error: 'Session title cannot be empty' });
+
+    await hEn.engine.runStandaloneDemo();
+    const demoSpeakersEn = hEn.broadcasts
+      .filter((m): m is Extract<RuntimeMessage, { type: 'SEGMENT_TRANSLATED' }> => m.type === 'SEGMENT_TRANSLATED')
+      .map((m) => m.segment.speaker);
+    expect(demoSpeakersEn).toContain('Director Chen (陳總監)');
+    expect(demoSpeakersEn).toContain('Engineer Lin (林工程師)');
+    expect(demoSpeakersEn).toContain('You');
+
+    const hVi = createHarness({ settings: { uiLocale: 'vi', translationMode: 'google_free' } });
+    const badRenameVi = await hVi.engine.renameSession('x', '');
+    expect(badRenameVi).toEqual({ ok: false, error: 'Tên phiên họp không được để trống' });
+
+    await hVi.engine.runStandaloneDemo();
+    const demoSpeakersVi = hVi.broadcasts
+      .filter((m): m is Extract<RuntimeMessage, { type: 'SEGMENT_TRANSLATED' }> => m.type === 'SEGMENT_TRANSLATED')
+      .map((m) => m.segment.speaker);
+    expect(demoSpeakersVi).toContain('陳總監 (Giám đốc Trần)');
+    expect(demoSpeakersVi).toContain('Bạn');
+  });
 });
+

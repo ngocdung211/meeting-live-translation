@@ -16,7 +16,7 @@ export function handleOffscreenMessage(
 
   if (message.type === 'OFFSCREEN_CHECK_TRANSLATOR') {
     localHost
-      .probe(message.sourceLanguage, message.targetLanguage || 'vi')
+      .probe(message.sourceLanguage, message.targetLanguage)
       .then((probe) => sendResponse({ ok: true, ...probe }));
     return true;
   }
@@ -27,7 +27,8 @@ export function handleOffscreenMessage(
         requestId: message.requestId,
         text: message.text,
         sourceLanguage: message.sourceLanguage,
-        targetLanguage: message.targetLanguage || 'vi',
+        targetLanguage: message.targetLanguage,
+        locale: message.locale,
         allowDownload: false
       })
       .then((result) => sendResponse(result));

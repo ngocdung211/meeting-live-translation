@@ -168,6 +168,24 @@ describe('characterToDictionaryEntry', () => {
 
     expect(characterToDictionaryEntry(undefined, false)).toBeNull();
   });
+
+  it('promotes Unihan/CC-CEDICT English meanings for non-vi targets and localizes character-derived Hán Việt label', () => {
+    const enEntry = characterToDictionaryEntry(SAMPLE_CHAR, true, 'en');
+    expect(enEntry?.readings[0]).toEqual({
+      pinyin: 'xíng',
+      source: 'cedict',
+      senses: [{ meaning: 'to walk' }]
+    });
+    expect(enEntry?.hanViet?.label).toBe('Hán Việt (character-derived)');
+
+    const jaEntry = characterToDictionaryEntry(SAMPLE_CHAR, false, 'ja');
+    expect(jaEntry?.readings[0]).toEqual({
+      pinyin: 'xíng',
+      source: 'cedict',
+      senses: [{ meaning: 'to walk' }]
+    });
+    expect(jaEntry?.hanViet?.label).toBe('Hán Việt (ghép theo chữ)');
+  });
 });
 
 describe('StudyCardHost', () => {
@@ -275,6 +293,112 @@ describe('StudyCardHost', () => {
     mount.querySelector<HTMLButtonElement>('.mbt-tr-close')!.click();
     expect(host.isOpen()).toBe(false);
     expect(popup.hidden).toBe(true);
+
+    host.dispose();
+  });
+
+  it('sets lang attribute on TranslationCard output element and includes SC+TC font priority rules', async () => {
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const settings = {
+      ...pickCaptionSettings(DEFAULT_SETTINGS),
+      sourceLang: 'en',
+      targetLang: 'zh-CN'
+    };
+
+    const host = new StudyCardHost(mount, () => settings, {
+      translatePageText: vi.fn(async (req): Promise<PageTranslationResult> => ({
+        ok: true,
+        requestId: req.requestId,
+        sourceText: req.text,
+        translatedText: '这是简体中文输出。',
+        provider: 'gemini',
+        providerLabel: 'Gemini',
+        sourceLanguage: 'en',
+        targetLanguage: 'zh-CN'
+      }))
+    });
+
+    host.openAndTranslate('This is Simplified Chinese output.', makeRect(), 'ai_first');
+    await flush();
+
+    const styleText = Array.from(mount.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n');
+    expect(styleText).toContain('PingFang SC');
+    expect(styleText).toContain('Noto Sans SC');
+    expect(styleText).toContain('Microsoft YaHei');
+    expect(styleText).toContain('.mbt-tr-output:lang(zh-Hans)');
+    expect(styleText).toContain('.mbt-tr-output:lang(zh-Hant)');
+
+    const output = mount.querySelector<HTMLElement>('.mbt-tr-output')!;
+    expect(output.getAttribute('lang')).toBe('zh-Hans');
+
+    host.dispose();
+  });
+
+  it('skips Chinese reading annotations, offline Sentence Analysis, and Word Lookup switch when source text has no Han characters', async () => {
+    const mount = document.createElement('div');
+    document.body.append(mount);
+    const settings: WebLearningPublicSettings = {
+      ...pickCaptionSettings(DEFAULT_SETTINGS),
+      uiLocale: 'en',
+      sourceLang: 'en',
+      targetLang: 'zh-TW'
+    };
+
+    const annotate = vi.fn(async (texts: string[]) =>
+      texts.map((text) => [{ text, reading: 'nǐ hǎo', hanViet: 'nễ hảo' }])
+    );
+    const lookupOffline = vi.fn(async () => SAMPLE_ENTRY);
+    const onSwitchToLookup = vi.fn();
+    const translatePageText = vi.fn(async (req): Promise<PageTranslationResult> => ({
+      ok: true,
+      requestId: req.requestId,
+      sourceText: req.text,
+      translatedText: '半導體供應鏈具備高度韌性。',
+      provider: 'gemini',
+      providerLabel: 'Gemini',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-TW'
+    }));
+
+    const host = new StudyCardHost(mount, () => settings, {
+      annotate,
+      lookupOffline,
+      onSwitchToLookup,
+      translatePageText
+    });
+
+    host.openAndTranslate('The semiconductor supply chain is resilient.', makeRect(), 'ai_first');
+    await flush();
+
+    expect(translatePageText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceLanguage: 'en',
+        targetLanguage: 'zh-TW'
+      })
+    );
+    const card = mount.querySelector<HTMLElement>('.mbt-tr-card')!;
+    expect(annotate).not.toHaveBeenCalled();
+    expect(card.querySelector('.mbt-tr-characters')?.closest('div')?.hidden).toBe(true);
+    expect(card.querySelector('[data-pinyin]')).toBeNull();
+    expect(card.querySelector('[data-han-viet]')).toBeNull();
+    expect(card.querySelector('.mbt-tr-source')?.textContent).toBe(
+      'The semiconductor supply chain is resilient.'
+    );
+    expect(card.querySelector<HTMLButtonElement>('.mbt-tr-to-lookup')?.hidden).toBe(true);
+    expect(card.querySelector('.mbt-tr-output')?.getAttribute('lang')).toBe('zh-Hant');
+
+    // Opening Study details skips offline Chinese Sentence Analysis completely
+    const study = card.querySelector('details')!;
+    study.open = true;
+    study.dispatchEvent(new Event('toggle'));
+    await flush();
+
+    expect(annotate).not.toHaveBeenCalled();
+    expect(lookupOffline).not.toHaveBeenCalled();
+    expect(card.querySelector('.mbt-tr-analysis')?.textContent).toBe('');
 
     host.dispose();
   });

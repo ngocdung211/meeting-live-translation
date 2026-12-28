@@ -745,3 +745,99 @@ it('keeps hover offline with the shortcut disabled and translates on explicit po
     ctrl.destroy();
   }
 });
+
+it('translates surrounding non-Chinese sentence on Alt+Shift / Ctrl+Shift only when sourceLang is non-Chinese, while keeping plain Alt+Hover strictly Chinese-only', async () => {
+  vi.useFakeTimers();
+  const p = document.createElement('p');
+  const first = 'Intro line.';
+  const target = 'Dr. Smith tested the U.S. system at 3.14 GHz.';
+  const third = 'Closing line.';
+  p.textContent = `${first} ${target} ${third}`;
+  document.body.append(p);
+  mockCaretHit(p.firstChild as Text, p.textContent.indexOf('system'), p);
+
+  let settings: ExtensionSettings = {
+    ...DEFAULT_SETTINGS,
+    sourceLang: 'en',
+    targetLang: 'zh-TW',
+    sentenceShortcut: 'alt_shift'
+  };
+  const lookupSpan = vi.fn();
+  const translatePageText = vi.fn<NonNullable<WebLearningAdapter['translatePageText']>>(
+    () => new Promise(() => {})
+  );
+  const ctrl = new WebLearningController({
+    url: 'https://example.org/en-article',
+    getSettings: () => settings,
+    adapter: { lookupSpan, lookupWordOffline: vi.fn(), translatePageText },
+    hoverDelayMs: 0
+  });
+  try {
+    // Plain Alt+Hover stays strictly Chinese-only even when sourceLang is en
+    p.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, altKey: true, shiftKey: false, clientX: 10, clientY: 10
+    }));
+    await vi.advanceTimersByTimeAsync(200);
+    await flush();
+    expect(lookupSpan).not.toHaveBeenCalled();
+    expect(translatePageText).not.toHaveBeenCalled();
+
+    // Alt+Shift extracts and translates the surrounding English sentence
+    p.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, altKey: true, shiftKey: true, clientX: 10, clientY: 10
+    }));
+    await vi.advanceTimersByTimeAsync(500);
+    await flush();
+    expect(translatePageText).toHaveBeenCalledTimes(1);
+    expect(translatePageText).toHaveBeenCalledWith(expect.objectContaining({
+      text: target,
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-TW',
+      mode: 'ai_first'
+    }));
+
+    // Close card, switch to ctrl_shift shortcut with sourceLang=auto -> works
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    settings = { ...settings, sourceLang: 'auto', sentenceShortcut: 'ctrl_shift' };
+    ctrl.updateSettings(settings);
+    p.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, ctrlKey: true, shiftKey: true, clientX: 12, clientY: 10
+    }));
+    await vi.advanceTimersByTimeAsync(500);
+    await flush();
+    expect(translatePageText).toHaveBeenCalledTimes(2);
+    expect(translatePageText).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: target,
+      sourceLanguage: 'auto',
+      targetLanguage: 'zh-TW',
+      mode: 'ai_first'
+    }));
+
+    // Close card, switch to zh-TW -> non-Chinese sentence hover suppressed
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    settings = { ...settings, sourceLang: 'zh-TW', targetLang: 'vi', sentenceShortcut: 'alt_shift' };
+    ctrl.updateSettings(settings);
+    p.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, altKey: true, shiftKey: true, clientX: 14, clientY: 10
+    }));
+    await vi.advanceTimersByTimeAsync(600);
+    await flush();
+    expect(translatePageText).toHaveBeenCalledTimes(2);
+
+    // Noisy non-Chinese hover target (pure URL / number) suppressed even in en mode
+    settings = { ...settings, sourceLang: 'en', targetLang: 'zh-TW', sentenceShortcut: 'alt_shift' };
+    ctrl.updateSettings(settings);
+    const noisy = document.createElement('p');
+    noisy.textContent = 'https://example.com/docs';
+    document.body.append(noisy);
+    mockCaretHit(noisy.firstChild as Text, 4, noisy);
+    noisy.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, altKey: true, shiftKey: true, clientX: 16, clientY: 10
+    }));
+    await vi.advanceTimersByTimeAsync(600);
+    await flush();
+    expect(translatePageText).toHaveBeenCalledTimes(2);
+  } finally {
+    ctrl.destroy();
+  }
+});

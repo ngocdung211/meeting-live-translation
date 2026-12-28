@@ -12,6 +12,7 @@ import {
   saveSettings
 } from '../shared/storage';
 import {
+  getHtmlLangTag,
   isValidNotebookLMUrl,
   type MeetingSession,
   normalizeNotebookLMUrl,
@@ -31,6 +32,9 @@ export interface ReadingBlock {
   translatedText: string;
   segments: TranscriptSegment[];
 }
+
+const CJK_TRANS_END_RE = /[\u4e00-\u9fff\u3040-\u30ff\u3000-\u303f\uff00-\uffef]$/;
+const CJK_TRANS_START_RE = /^[\u4e00-\u9fff\u3040-\u30ff]/;
 
 export async function safeCopyText(text: string): Promise<boolean> {
   try {
@@ -79,9 +83,14 @@ export function groupSegmentsForReading(segments: TranscriptSegment[]): ReadingB
       prev.sourceText = `${prev.sourceText}${srcJoiner}${seg.sourceText}`.trim();
       const nextTrans = seg.translatedText?.trim() || '';
       if (nextTrans) {
-        prev.translatedText = prev.translatedText
-          ? `${prev.translatedText} ${nextTrans}`
-          : nextTrans;
+        const prevTrans = prev.translatedText.trim();
+        if (!prevTrans) {
+          prev.translatedText = nextTrans;
+        } else {
+          const transJoiner =
+            CJK_TRANS_END_RE.test(prevTrans) || CJK_TRANS_START_RE.test(nextTrans) ? '' : ' ';
+          prev.translatedText = `${prevTrans}${transJoiner}${nextTrans}`;
+        }
       }
       prev.segments.push(seg);
     } else {
@@ -375,12 +384,21 @@ export function createLiveCaptionsTab(
   };
 
   const updateBlockTranslation = (translationEl: HTMLElement, block: ReadingBlock): void => {
-    translationEl.classList.toggle('hidden', store.getSettings().showSentenceTranslation === false);
+    const settings = store.getSettings();
+    const hasError = !block.translatedText && block.segments.some((seg) => seg.status === 'error');
+    const langTag = block.translatedText
+      ? getHtmlLangTag(settings.targetLang)
+      : hasError
+        ? store.getLocale()
+        : '';
+    if (langTag) {
+      translationEl.setAttribute('lang', langTag);
+    } else {
+      translationEl.removeAttribute('lang');
+    }
+    translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
     translationEl.textContent =
-      block.translatedText ||
-      (block.segments.some((seg) => seg.status === 'error')
-        ? store.t('translationUnavailable')
-        : '...');
+      block.translatedText || (hasError ? store.t('translationUnavailable') : '...');
   };
 
   const renderBlockBodyContent = (bodyEl: HTMLElement, block: ReadingBlock): void => {
@@ -402,8 +420,11 @@ export function createLiveCaptionsTab(
     updateBlockTranslation(translation, block);
   };
 
+  const getBlockContentSig = (block: ReadingBlock): string =>
+    `${store.getSettings().targetLang || ''}||${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+
   const patchReadingBlockCard = (card: HTMLElement, block: ReadingBlock): void => {
-    const sig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+    const sig = getBlockContentSig(block);
     if (card.dataset.contentSig !== sig) {
       const bodyEl = card.querySelector<HTMLElement>('.seg-body');
       if (bodyEl && card.dataset.copySource !== block.sourceText) {
@@ -440,7 +461,7 @@ export function createLiveCaptionsTab(
     const card = document.createElement('div');
     card.className = 'seg-card';
     card.dataset.groupId = block.groupId;
-    card.dataset.contentSig = `${block.sourceText}||${block.translatedText}||${block.segments.some((seg) => seg.status === 'error')}`;
+    card.dataset.contentSig = getBlockContentSig(block);
     card.dataset.copySource = block.sourceText;
     card.dataset.copyTrans = block.translatedText;
 
@@ -496,7 +517,7 @@ export function createLiveCaptionsTab(
       } catch (err) {
         explanations.set(
           block.groupId,
-          `Error: ${err instanceof Error ? err.message : String(err)}`
+          `${store.getLocale() === 'en' ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`
         );
         patchReadingBlockCard(card, block);
       } finally {
@@ -823,7 +844,8 @@ export function createLiveCaptionsTab(
 
     const getExportOpts = () => ({
       includePinyin: expPinyinChk.checked,
-      includeTranslation: expTransChk.checked
+      includeTranslation: expTransChk.checked,
+      locale: store.getLocale()
     });
 
     expSessionSel.addEventListener('change', () => updateExportButtonsState());
@@ -926,7 +948,12 @@ export function createLiveCaptionsTab(
           targetNotebookUrl: typedUrl,
           useSampleIfEmpty
         });
-        if (!res?.ok) throw new Error(res?.error || 'Failed to prepare NotebookLM payload');
+        if (!res?.ok) {
+          throw new Error(
+            res?.error ||
+              (isEn ? 'Failed to prepare NotebookLM payload' : 'Không thể chuẩn bị dữ liệu NotebookLM')
+          );
+        }
 
         lastContent = res.content || lastContent;
         if (!copiedToClipboard && res.content) {
@@ -1072,10 +1099,14 @@ export function createLiveCaptionsTab(
           sessionId: targetSession.id,
           meetingCode: targetSession.meetingCode
         });
-        if (!res?.ok) throw new Error(res?.error || 'Could not generate summary');
+        if (!res?.ok) {
+          throw new Error(
+            res?.error || (isEn ? 'Could not generate summary' : 'Không thể tạo tóm tắt')
+          );
+        }
         summaryBoxEl.textContent = res.summary;
       } catch (err) {
-        summaryBoxEl.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
+        summaryBoxEl.textContent = `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
       } finally {
         summaryBtn.textContent = origLabel;
         updateExportButtonsState();
@@ -1179,7 +1210,10 @@ export function createLiveCaptionsTab(
           activeLiveSession = {
             id: `${msg.segment.meetingCode}-${Date.now()}`,
             meetingCode: msg.segment.meetingCode,
-            title: `Meeting ${msg.segment.meetingCode}`,
+            title:
+              store.getLocale() === 'en'
+                ? `Meeting ${msg.segment.meetingCode}`
+                : `Cuộc họp ${msg.segment.meetingCode}`,
             startedAt: Date.now(),
             updatedAt: Date.now(),
             segments: [msg.segment]

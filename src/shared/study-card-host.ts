@@ -3,10 +3,12 @@ import {
   type LookupPopupCallbacks,
   type RectSnapshot
 } from './dictionary-popup';
-import type {
-  CharacterEntry,
-  DictionaryEntry,
-  DictionaryReading
+import {
+  formatHanVietLabel,
+  localizeEntryForDisplay,
+  type CharacterEntry,
+  type DictionaryEntry,
+  type DictionaryReading
 } from './dictionary-types';
 import {
   defaultLearningRuntimeClient,
@@ -56,11 +58,14 @@ export function isDictionaryEntry(
 
 export function characterToDictionaryEntry(
   char: CharacterEntry | undefined,
-  en: boolean
+  en: boolean,
+  targetLang = en ? 'en' : 'vi'
 ): DictionaryEntry | null {
   if (!char) return null;
-  const meanings = char.meanings.length > 0 ? char.meanings : char.english;
-  const source: DictionaryReading['source'] = char.meanings.length > 0 ? 'cvdict' : 'cedict';
+  const isVietnameseTarget = targetLang.startsWith('vi');
+  const useVietnamese = isVietnameseTarget && char.meanings.length > 0;
+  const meanings = useVietnamese ? char.meanings : char.english;
+  const source: DictionaryReading['source'] = useVietnamese ? 'cvdict' : 'cedict';
   const fallbackMeaning =
     char.hanViet.length > 0
       ? `Hán Việt: ${char.hanViet.join(', ')}`
@@ -85,7 +90,7 @@ export function characterToDictionaryEntry(
           hanViet: {
             reading: char.hanViet[0],
             source: 'character-derived',
-            label: 'Hán Việt (ghép theo chữ)',
+            label: formatHanVietLabel('character-derived', en ? 'en' : 'vi'),
             isTranslation: false,
             complete: true,
             perChar: [
@@ -104,11 +109,12 @@ export function characterToDictionaryEntry(
 
 export function resolveOfflineDictionaryEntry(
   value: DictionaryEntry | CharacterEntry | null | undefined,
-  en: boolean
+  en: boolean,
+  targetLang = en ? 'en' : 'vi'
 ): DictionaryEntry | null {
   return isDictionaryEntry(value)
-    ? value
-    : characterToDictionaryEntry(value ?? undefined, en);
+    ? localizeEntryForDisplay(value, targetLang)
+    : characterToDictionaryEntry(value ?? undefined, en, targetLang);
 }
 
 export interface StudyCardHostOptions {
@@ -128,13 +134,20 @@ export interface StudyCardHostOptions {
   translatePageText: (req: {
     requestId: string;
     text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
     fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
-  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: {
+    text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    promptDownload?: boolean;
+  }) => void | Promise<void>;
   openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
 }
@@ -178,7 +191,12 @@ export class StudyCardHost {
       lookupOffline: lookupOffline
         ? async (word) => {
             const resolved = await lookupOffline(word);
-            return resolveOfflineDictionaryEntry(resolved, this.getSettings().uiLocale === 'en');
+            const settings = this.getSettings();
+            return resolveOfflineDictionaryEntry(
+              resolved,
+              settings.uiLocale === 'en',
+              settings.targetLang || 'vi'
+            );
           }
         : undefined,
       saveVocabulary: options.saveVocabulary,
@@ -245,7 +263,8 @@ export class StudyCardHost {
     // Both surfaces share maximum z-index; append last so the nested lookup paints above the card.
     this.mount.append(popup.element);
     popup.optionsContainer.replaceChildren();
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
     const requestId = popup.nextRequestId();
     popup.openShell(rect, false);
     popup.setHeadword(word, '', sentence);
@@ -254,7 +273,7 @@ export class StudyCardHost {
     try {
       const resolved = await this.options.lookupOffline(word);
       if (!popup.isCurrentRequest(requestId)) return;
-      const entry = resolveOfflineDictionaryEntry(resolved, en);
+      const entry = resolveOfflineDictionaryEntry(resolved, en, settings.targetLang || 'vi');
       if (!entry) {
         popup.showError(en);
         return;

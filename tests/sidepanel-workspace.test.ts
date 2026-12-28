@@ -699,4 +699,219 @@ describe('Side Panel Current Site Bar & Workspace', () => {
       'Chưa có từ đồng nghĩa'
     );
   });
+
+  it('promotes English definitions, hides Vietnamese examples and character meanings, and shows target-aware machine badges in Dictionary tab', async () => {
+    vi.useFakeTimers();
+
+    const sampleEntry: DictionaryEntry = {
+      word: '學習',
+      traditional: '學習',
+      simplified: '学习',
+      readings: [
+        {
+          pinyin: 'xué xí',
+          source: 'editorial',
+          senses: [
+            {
+              meaning: 'học, học tập',
+              example: ['我在學習中文。', 'Tôi đang học tiếng Trung.']
+            }
+          ],
+          english: ['to learn', 'to study']
+        }
+      ],
+      hanViet: {
+        reading: 'học tập',
+        source: 'character-derived',
+        label: 'Hán Việt (ghép theo chữ)',
+        isTranslation: false,
+        complete: true,
+        perChar: []
+      },
+      examples: [
+        {
+          chinese: '我在學習中文。',
+          pinyin: 'wǒ zài xué xí zhōng wén 。',
+          vietnamese: 'Tôi đang học tiếng Trung.',
+          source: 'editorial'
+        }
+      ],
+      characters: [
+        {
+          character: '學',
+          readings: ['xué'],
+          hanViet: ['học'],
+          hanVietSource: 'unihan',
+          radical: { number: 39, glyph: '子', simplified: false, residualStrokes: 13 },
+          strokeCount: 16,
+          meanings: ['học'],
+          english: ['learn', 'study'],
+          knownFields: {
+            readings: true,
+            hanViet: true,
+            radical: true,
+            strokeCount: true,
+            meanings: true,
+            english: true
+          }
+        }
+      ]
+    };
+
+    const machineEntry: DictionaryEntry = {
+      word: '二線',
+      traditional: '二線',
+      simplified: '二线',
+      readings: [
+        {
+          pinyin: 'èr xiàn',
+          source: 'cedict',
+          senses: [{ meaning: 'second line of defense' }]
+        },
+        {
+          pinyin: 'èr xiàn 2',
+          source: 'machine',
+          senses: [{ meaning: '第二線' }],
+          english: ['second line']
+        }
+      ],
+      characters: []
+    };
+
+    const env = setupSidePanelEnvironment({
+      initialSettings: { uiLocale: 'en', targetLang: 'en' },
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'LOOKUP_DICTIONARY_DETAILS') {
+          return {
+            ok: true,
+            query: msg.query,
+            entry: msg.query === '二線' ? machineEntry : sampleEntry,
+            characters: msg.query === '二線' ? [] : sampleEntry.characters ?? [],
+            suggestions: []
+          };
+        }
+        if (msg.type === 'TRANSLATE_DICTIONARY_SENSES') {
+          return { ok: true, senses: ['防衛の第二線'] };
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-dictionary')?.click();
+    const searchInput = document.getElementById('inp-dict-search') as HTMLInputElement;
+    const searchForm = document.getElementById('dict-search-form') as HTMLFormElement;
+    searchInput.value = '學習';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const container = document.getElementById('dict-details-container')!;
+    expect(container.textContent).toContain('to learn');
+    expect(container.textContent).not.toContain('học, học tập');
+    expect(container.textContent).not.toContain('Tôi đang học tiếng Trung.');
+    expect(container.querySelector('.dict-examples-section')).toBeNull();
+    expect(container.querySelector('.dict-sub-details')).toBeNull();
+    expect(container.textContent).toContain('Hán Việt (character-derived)');
+    expect(container.querySelector('.dict-char-card')?.textContent).toContain('learn; study');
+    expect(container.querySelector('.dict-char-card')?.textContent).not.toContain('EN:');
+    expect(container.querySelector('.dict-char-card')?.textContent).not.toContain('học;');
+    expect(Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('Translate meanings'))).toBeUndefined();
+
+    // Switching targetLang to ja refreshes Dictionary tab automatically and hides Vietnamese char meanings
+    env.sendMessage.mockClear();
+    await chrome.storage.local.set({
+      mbt_settings_v1: { ...(env.store.mbt_settings_v1 as Record<string, unknown>), targetLang: 'ja' }
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'LOOKUP_DICTIONARY_DETAILS',
+      query: '學習'
+    });
+    expect(container.querySelector('.dict-char-card')?.textContent).toContain('EN: learn; study');
+    expect(container.querySelector('.dict-char-card')?.textContent).not.toContain('học;');
+
+    searchInput.value = '二線';
+    searchForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(container.textContent).toContain('Japanese · machine');
+    const jaBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((b) => b.textContent?.includes('Translate meanings to Japanese'));
+    expect(jaBtn).toBeDefined();
+    jaBtn!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(container.textContent).toContain('Japanese (machine translation)');
+    expect(container.textContent).toContain('防衛の第二線');
+  });
+
+  it('localizes fallback error messages for NotebookLM prepare and summary generation in Vietnamese', async () => {
+    setupSidePanelEnvironment({
+      initialSettings: {
+        uiLocale: 'vi',
+        defaultNotebookUrl: 'https://notebooklm.google.com/notebook/test-1',
+        geminiApiKey: 'key-1'
+      },
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'GET_SESSION_STATE') {
+          return {
+            ok: true,
+            session: {
+              id: 's1',
+              meetingCode: 'abc-defg-hij',
+              title: 'Cuộc họp test',
+              startedAt: 1,
+              updatedAt: 1,
+              segments: [
+                {
+                  id: 'seg-1',
+                  meetingCode: 'abc-defg-hij',
+                  speaker: 'Host',
+                  sourceText: '你好',
+                  translatedText: 'Xin chào',
+                  isFinal: true,
+                  status: 'done',
+                  timestamp: 1
+                }
+              ]
+            }
+          };
+        }
+        if (msg.type === 'PREPARE_NOTEBOOKLM') return { ok: false };
+        if (msg.type === 'GENERATE_SUMMARY') return { ok: false };
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.waitFor(() => {
+      expect(document.getElementById('btn-generate-summary')).not.toBeNull();
+    });
+
+    document.getElementById('top-tab-live')?.click();
+    await vi.waitFor(() => {
+      const sel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
+      expect(sel && sel.options.length > 0).toBe(true);
+    });
+    const summaryBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement;
+    summaryBtn.disabled = false;
+    summaryBtn.click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('summary-output')?.textContent).toContain('Không thể tạo tóm tắt');
+    });
+
+    const urlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement;
+    urlInp.value = 'https://notebooklm.google.com/notebook/test-1';
+    const nblmBtn = document.getElementById('btn-send-notebooklm') as HTMLButtonElement;
+    nblmBtn.disabled = false;
+    nblmBtn.click();
+    await vi.waitFor(() => {
+      expect(document.getElementById('export-status')?.textContent).toContain(
+        'Không thể chuẩn bị dữ liệu NotebookLM'
+      );
+    });
+  });
 });

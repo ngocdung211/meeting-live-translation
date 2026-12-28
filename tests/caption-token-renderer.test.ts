@@ -252,4 +252,58 @@ describe('CaptionTokenRenderer', () => {
     renderer.render(container, '我們', { ...DEFAULT_SETTINGS, sourceLang: 'zh-TW' }, plainEl);
     expect(container.querySelector('[data-lookup-word="我們"]')).not.toBeNull();
   });
+
+  it('refreshes Inline Gloss immediately when targetLang changes and ignores stale responses', async () => {
+    const resolvers: Array<{ lang: string; resolve: (value: Record<string, string>) => void }> = [];
+    const fetcher = vi.fn(
+      (_words: Array<{ word: string; pinyin?: string }>, lang: string) =>
+        new Promise<Record<string, string>>((resolve) => {
+          resolvers.push({ lang, resolve });
+        })
+    );
+    const glossClient = new InlineGlossClient(fetcher);
+    const renderer = new CaptionTokenRenderer({ prefix: 'mbt', glossClient });
+    const baseSettings: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      showInlineGloss: true,
+      hideLookupThreshold: 150
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+
+    // 1. Render in Vietnamese and resolve
+    renderer.render(container, '我們呼吸', { ...baseSettings, targetLang: 'vi' }, plainEl);
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledWith([{ word: '呼吸', pinyin: 'hū xī' }], 'vi');
+    resolvers.shift()!.resolve({ '呼吸|hū xī': 'hô hấp' });
+    await flush();
+    expect(container.querySelector('.mbt-gloss')?.textContent).toBe('hô hấp');
+
+    // 2. Switch targetLang to ja (starts in-flight request) -> stale vi text cleared immediately
+    renderer.render(container, '我們呼吸', { ...baseSettings, targetLang: 'ja' }, plainEl);
+    expect(container.querySelector('.mbt-gloss')?.textContent).toBe('');
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledWith([{ word: '呼吸', pinyin: 'hū xī' }], 'ja');
+    const pendingJa = resolvers.shift()!;
+
+    // 3. Switch targetLang to en before ja resolves -> resolves en, stale ja response must not overwrite
+    renderer.render(container, '我們呼吸', { ...baseSettings, targetLang: 'en' }, plainEl);
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenCalledWith([{ word: '呼吸', pinyin: 'hū xī' }], 'en');
+    resolvers.shift()!.resolve({ '呼吸|hū xī': 'breathe' });
+    await flush();
+    expect(container.querySelector('.mbt-gloss')?.textContent).toBe('breathe');
+
+    pendingJa.resolve({ '呼吸|hū xī': 'こきゅう' });
+    await flush();
+    expect(container.querySelector('.mbt-gloss')?.textContent).toBe('breathe');
+
+    // 4. Switching back to vi restores cached Vietnamese gloss immediately with zero extra fetch
+    fetcher.mockClear();
+    renderer.render(container, '我們呼吸', { ...baseSettings, targetLang: 'vi' }, plainEl);
+    await flush();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(container.querySelector('.mbt-gloss')?.textContent).toBe('hô hấp');
+  });
 });

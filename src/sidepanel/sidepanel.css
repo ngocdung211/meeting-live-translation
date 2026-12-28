@@ -68,7 +68,7 @@
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   background: var(--bg);
   color: var(--text);
   height: 100vh;
@@ -954,6 +954,16 @@ input.box-height-field {
   margin-top: 2px;
   word-break: break-word;
 }
+.seg-vi:lang(zh-Hans),
+.pv-vi:lang(zh-Hans),
+.translate-output-text:lang(zh-Hans) {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+}
+.seg-vi:lang(zh-Hant),
+.pv-vi:lang(zh-Hant),
+.translate-output-text:lang(zh-Hant) {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+}
 
 .seg-explain {
   margin-top: 8px;
@@ -1630,6 +1640,23 @@ input.box-height-field {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.translate-pair-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.translate-pair-select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.translate-swap-btn {
+  flex: 0 0 auto;
+  min-width: 30px;
+  padding-inline: 6px;
 }
 
 /* Vocabulary Tab */

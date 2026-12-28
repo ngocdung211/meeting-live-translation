@@ -40,6 +40,19 @@ describe('splitIntoSentences (Smart 2+ Sentence Grouping)', () => {
     expect(sentences).toHaveLength(1);
     expect(sentences[0]).toContain('95.5%');
   });
+
+  it('protects common English abbreviations from premature sentence breaks', () => {
+    const line1 =
+      'Dr. Smith and Mr. Lee and Mrs. Chen and Ms. Lin and Prof. Wang met Sr. Diaz and Jr. Park on St. Patrick Rd.';
+    expect(splitIntoSentences(line1, { minSentences: 1, minUnits: 4 }).sentences).toEqual([line1]);
+
+    const line2 =
+      'Compare U.S. vs. U.K. standards (e.g. No. 5 and Fig. 2 and i.e. specs etc. for Acme Inc. and Beta Ltd. or Gamma Corp. teams). Next sentence starts here.';
+    expect(splitIntoSentences(line2, { minSentences: 1, minUnits: 4 }).sentences).toEqual([
+      'Compare U.S. vs. U.K. standards (e.g. No. 5 and Fig. 2 and i.e. specs etc. for Acme Inc. and Beta Ltd. or Gamma Corp. teams).',
+      'Next sentence starts here.'
+    ]);
+  });
 });
 
 describe('RollingCaptionProcessor', () => {
@@ -126,4 +139,15 @@ describe('RollingCaptionProcessor', () => {
     expect(lives[0].id).not.toBe(box1Id);
     expect(lives[0].sourceText).toBe(clause3);
   });
+
+  it('localizes fallback speaker labels via segmenter config and switches cleanly between vi and en', () => {
+    const proc = new RollingCaptionProcessor('abc-defg-hij', { locale: 'en' });
+    const outEn = proc.processBlock({ blockKey: 'b1', speaker: '', fullText: 'Hello world.' }, 1000);
+    expect(outEn[0].speaker).toBe('Speaker');
+
+    proc.setConfig({ locale: 'vi' });
+    const outVi = proc.processBlock({ blockKey: 'b2', speaker: '', fullText: '你好世界。' }, 2000);
+    expect(outVi[0].speaker).toBe('Người nói');
+  });
 });
+

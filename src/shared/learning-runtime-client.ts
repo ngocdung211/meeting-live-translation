@@ -11,7 +11,8 @@ import type {
   ReadingAnnotationToken,
   ReadingMode,
   RuntimeMessage,
-  SaveVocabularyInput
+  SaveVocabularyInput,
+  UiLocale
 } from './types';
 
 export type RuntimeMessageSender = (message: RuntimeMessage) => Promise<unknown>;
@@ -76,6 +77,7 @@ export interface PageTranslationRequest {
   text: string;
   sourceLanguage?: string;
   targetLanguage?: string;
+  locale?: UiLocale;
   mode?: PageTranslationRequestMode;
   explain?: boolean;
   fromCaptionSurface?: boolean;
@@ -100,7 +102,7 @@ export interface LearningRuntimeClient {
   lookupWordOffline(word: string): Promise<DictionaryEntry | CharacterEntry | null>;
   lookupWord(word: string, options?: LookupWordOptions): Promise<CaptionMeaning>;
   lookupDictionaryDetails(query: string): Promise<DictionaryDetailsResponse | null>;
-  translateDictionarySenses(word: string, pinyin: string): Promise<string[]>;
+  translateDictionarySenses(word: string, pinyin: string, targetLang?: string): Promise<string[]>;
   annotateReading(
     texts: string[],
     mode?: Exclude<ReadingMode, 'off'>
@@ -132,7 +134,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
 }
 
-export function createLearningRuntimeClient(sender?: RuntimeMessageSender): LearningRuntimeClient {
+export interface LearningRuntimeClientOptions {
+  getLocale?: () => UiLocale;
+}
+
+export function createLearningRuntimeClient(
+  sender?: RuntimeMessageSender,
+  options: LearningRuntimeClientOptions = {}
+): LearningRuntimeClient {
   const send: RuntimeMessageSender = sender ?? sendViaChromeRuntime;
 
   return {
@@ -186,9 +195,18 @@ export function createLearningRuntimeClient(sender?: RuntimeMessageSender): Lear
       return null;
     },
 
-    async translateDictionarySenses(word: string, pinyin: string): Promise<string[]> {
+    async translateDictionarySenses(
+      word: string,
+      pinyin: string,
+      targetLang?: string
+    ): Promise<string[]> {
       const response = asRecord(
-        await send({ type: 'TRANSLATE_DICTIONARY_SENSES', word, pinyin })
+        await send({
+          type: 'TRANSLATE_DICTIONARY_SENSES',
+          word,
+          pinyin,
+          ...(targetLang ? { targetLang } : {})
+        })
       );
       if (!response?.ok || !Array.isArray(response.senses)) {
         throw new Error('Translation unavailable');
@@ -304,11 +322,12 @@ export function createLearningRuntimeClient(sender?: RuntimeMessageSender): Lear
       if (response && typeof response.ok === 'boolean') {
         return response;
       }
+      const fallbackLocale = req.locale ?? options.getLocale?.() ?? 'en';
       return {
         ok: false,
         requestId: req.requestId,
         code: 'REMOTE_ERROR',
-        error: formatPageTranslationError('REMOTE_ERROR', 'vi')
+        error: formatPageTranslationError('REMOTE_ERROR', fallbackLocale)
       };
     },
 

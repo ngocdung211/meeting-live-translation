@@ -784,3 +784,19 @@ it('bounds getComputedStyle calls per traversal pass on a large nested DOM tree'
   expect(document.querySelectorAll('ruby[data-mbt-reading="1"]').length).toBe(1000);
   reader.destroy();
 });
+
+it('localizes character-derived Hán Việt tooltip by uiLocale and refreshes on locale change', async () => {
+  document.body.textContent = '潛力';
+  const reader = new ReadingModeAnnotator({
+    annotate: async () => [
+      [{ text: '潛力', reading: 'qián lì', hanViet: 'tiềm lực', hanVietSource: 'character-derived' }]
+    ]
+  });
+
+  await reader.setMode('both', {}, [], 'en');
+  expect(document.querySelector('ruby')?.title).toBe('Hán Việt (character-derived)');
+
+  await reader.setMode('both', {}, [], 'vi');
+  expect(document.querySelector('ruby')?.title).toBe('Hán Việt (ghép theo chữ)');
+  reader.destroy();
+});

@@ -1,11 +1,14 @@
-import { normalizeForMatch } from '../shared/segmenter';
+import { normalizeForMatch, resolveSpeakerLabel } from '../shared/segmenter';
 import { CaptionLookup } from '../shared/caption-lookup';
 import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
 import { type CaptionSettings, saveSettings } from '../shared/content-settings';
+import { appendTextWithClauseGaps } from '../shared/clause-gaps';
+export { appendTextWithClauseGaps };
 import {
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_OVERLAY_WIDTH,
+  getHtmlLangTag,
   TranscriptSegment
 } from '../shared/types';
 
@@ -35,7 +38,6 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const CLAUSE_TEXT_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
 const NON_CONTAINER_FULLSCREEN_TAGS = new Set([
   'VIDEO',
   'IFRAME',
@@ -86,23 +88,6 @@ export function clampBoxPosition(
     left: Math.round(Math.max(margin, Math.min(maxLeft, left))),
     top: Math.round(Math.max(margin, Math.min(maxTop, top)))
   };
-}
-
-export function appendTextWithClauseGaps(container: HTMLElement, text: string): void {
-  container.innerHTML = '';
-  const parts = text.split(CLAUSE_TEXT_SPLIT_RE);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    if (i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0) {
-      const span = document.createElement('span');
-      span.className = 'mbt-clause-sep';
-      span.textContent = part;
-      container.appendChild(span);
-    } else {
-      container.appendChild(document.createTextNode(part));
-    }
-  }
 }
 
 function captureTopAnchor(container: HTMLElement): { el: HTMLElement; offset: number } | null {
@@ -306,6 +291,19 @@ const SHARED_SUBTITLE_CSS = `
     font-weight: 400;
     color: var(--mbt-vi-color, #cbd5e1);
     word-break: break-word;
+  }
+  .mbt-vi:lang(zh-Hans),
+  .mbt-plain-src:lang(zh-Hans) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  .mbt-vi:lang(zh-Hant),
+  .mbt-plain-src:lang(zh-Hant) {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  }
+  .mbt-vi:lang(zh) .mbt-clause-sep,
+  .mbt-vi:lang(zh-Hans) .mbt-clause-sep,
+  .mbt-vi:lang(zh-Hant) .mbt-clause-sep {
+    margin-right: 0;
   }
   .mbt-vi.hidden {
     display: none;
@@ -576,6 +574,7 @@ export class FloatingSubtitleOverlay {
 
   private computeVisualSettingsKey(s: CaptionSettings): string {
     return [
+      s.uiLocale,
       s.sourceLang,
       s.targetLang,
       s.showPinyin,
@@ -610,7 +609,7 @@ export class FloatingSubtitleOverlay {
         overflow: visible;
         background: transparent;
         z-index: 2147483646;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
       }
       .mbt-box {
         position: fixed;
@@ -1135,7 +1134,7 @@ export class FloatingSubtitleOverlay {
     styleEl.textContent = `
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
         background: ${this.settings.overlayBgColor || '#0f172a'};
         overflow: hidden;
       }
@@ -1216,14 +1215,28 @@ export class FloatingSubtitleOverlay {
     }
   }
 
+  private syncLocalizedChrome(): void {
+    const isEn = this.settings.uiLocale === 'en';
+    this.dragZoneEl.title = isEn
+      ? 'Drag to move subtitle box'
+      : 'Kéo để di chuyển khung phụ đề';
+    this.resetPosBtnEl.textContent = isEn ? '↺ Reset position' : '↺ Đặt lại vị trí';
+    this.resetPosBtnEl.title = isEn
+      ? 'Reset subtitle box to default position'
+      : 'Đưa khung phụ đề về vị trí mặc định';
+    this.pipBtnEl.textContent = isEn ? '⧉ Pop out' : '⧉ Tách cửa sổ';
+    this.pipBtnEl.title = isEn
+      ? 'Pop out floating window across tabs (Alt+W / Ctrl+Shift+W)'
+      : 'Tách cửa sổ nổi luôn hiện khi chuyển Tab (Alt+W / Ctrl+Shift+W)';
+  }
+
   public setCaptionContainerDetected(detected: boolean, customMessage?: string): void {
     this.syncHostMount();
     this.captionDetected = detected;
+    this.syncLocalizedChrome();
     if (this.segments.length > 0) return;
 
     const isEn = this.settings.uiLocale === 'en';
-    this.pipBtnEl.textContent = isEn ? '⧉ Pop out' : '⧉ Tách cửa sổ';
-    this.resetPosBtnEl.textContent = isEn ? '↺ Reset position' : '↺ Đặt lại vị trí';
 
     if (customMessage) {
       this.emptyTextEl.textContent = customMessage;
@@ -1378,17 +1391,36 @@ export class FloatingSubtitleOverlay {
 
   private populateTranslationEl(viEl: HTMLElement, seg: TranscriptSegment): void {
     const hasTrans = Boolean(seg.translatedText);
+    const targetLang = this.settings.targetLang || '';
+    const langTag = hasTrans
+      ? getHtmlLangTag(targetLang)
+      : seg.status === 'error'
+        ? this.settings.uiLocale
+        : '';
+    if (langTag) {
+      viEl.setAttribute('lang', langTag);
+    } else {
+      viEl.removeAttribute('lang');
+    }
     viEl.className = 'mbt-vi';
     viEl.classList.toggle('pending', !hasTrans && seg.status !== 'error');
     viEl.classList.toggle('translation-error', seg.status === 'error');
     viEl.classList.toggle('hidden', this.settings.showSentenceTranslation === false);
     if (hasTrans) {
-      appendTextWithClauseGaps(viEl, seg.translatedText);
+      appendTextWithClauseGaps(viEl, seg.translatedText, {
+        compactCjkPunct: targetLang.startsWith('zh')
+      });
     } else if (seg.status === 'error') {
       viEl.textContent = this.settings.uiLocale === 'en' ? 'Translation unavailable' : 'Chưa dịch được';
     } else {
       viEl.textContent = '...';
     }
+  }
+
+  private getSpeakerSignature(seg: TranscriptSegment): string {
+    return this.settings.showSpeakerInOverlay && seg.speaker
+      ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
+      : '';
   }
 
   private buildSegmentItemNode(seg: TranscriptSegment): HTMLElement {
@@ -1397,7 +1429,7 @@ export class FloatingSubtitleOverlay {
     item.dataset.segId = seg.id;
     item.dataset.sourceText = seg.sourceText;
 
-    const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
+    const spkSig = this.getSpeakerSignature(seg);
     item.dataset.srcSig = `${spkSig}||${seg.sourceText}`;
     item.dataset.transSig = `${seg.translatedText || ''}||${seg.status}`;
 
@@ -1452,7 +1484,7 @@ export class FloatingSubtitleOverlay {
       existing = null;
     }
 
-    const spkSig = this.settings.showSpeakerInOverlay ? seg.speaker || '' : '';
+    const spkSig = this.getSpeakerSignature(seg);
     const nextSrcSig = `${spkSig}||${seg.sourceText}`;
     const nextTransSig = `${seg.translatedText || ''}||${seg.status}`;
 

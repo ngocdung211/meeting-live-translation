@@ -197,4 +197,82 @@ describe('NotebookLM Auto-Submit & Clipboard Fallback Flow', () => {
 
     expect(document.getElementById('mbt-notebooklm-helper-host')).toBeNull();
   });
+
+  it('localizes NotebookLM helper controls, copy feedback, fallback guidance, and live rebuilds in en and vi', async () => {
+    window.history.replaceState({}, '', '/');
+
+    const payloadEn: PendingNotebookLMPayload = {
+      id: 'nblm-en-1',
+      title: 'Meeting — Weekly Sync (Bilingual)',
+      meetingCode: 'abc-defg-hij',
+      content: 'initial',
+      segmentCount: 2,
+      targetMode: 'saved_notebook',
+      targetNotebookUrl: 'https://notebook.google.com/notebook/788cffdf-80f4-4141-8ec5-1899df6b8ded',
+      exportOptions: { includeTranslation: true, includePinyin: false, locale: 'en' },
+      sessionSnapshot: {
+        id: 'sess-en',
+        meetingCode: 'abc-defg-hij',
+        title: 'Weekly Sync',
+        startedAt: Date.UTC(2026, 10, 27, 3, 50, 0),
+        updatedAt: Date.UTC(2026, 10, 27, 3, 55, 0),
+        segments: [
+          {
+            id: 's1',
+            meetingCode: 'abc-defg-hij',
+            speaker: 'Alice',
+            sourceText: 'Hello team.',
+            translatedText: '你好團隊。',
+            isFinal: true,
+            status: 'done',
+            timestamp: Date.UTC(2026, 10, 27, 3, 50, 5)
+          }
+        ]
+      },
+      createdAt: Date.now()
+    };
+
+    mountNotebookLMCard(payloadEn, 'en');
+    const shadowEn = document.getElementById('mbt-notebooklm-helper-host')!.shadowRoot!;
+    expect(shadowEn.querySelector('.close')?.getAttribute('title')).toBe('Close');
+    expect(shadowEn.querySelector('.opt-row')?.textContent).toContain('Include translation');
+    expect(shadowEn.querySelector('.opt-row')?.textContent).toContain('Include Pinyin');
+    expect(shadowEn.querySelector('button.action.primary')?.textContent).toContain('Copy full content');
+    expect(shadowEn.textContent).toContain('Retry auto-upload');
+    expect(shadowEn.textContent).toContain('Download .txt');
+
+    await runAutoFlowWithFallback(payloadEn, 'en');
+    expect(shadowEn.querySelector('.status')?.textContent).toContain('Auto-upload did not finish');
+    expect(shadowEn.querySelector('.status')?.textContent).toContain('Open your default Notebook');
+    expect(shadowEn.querySelector('.fallback-label')?.textContent).toContain('copied to clipboard');
+
+    const copyBtn = shadowEn.querySelector<HTMLButtonElement>('button.action.primary')!;
+    copyBtn.click();
+    await vi.waitFor(() => expect(copyBtn.textContent).toContain('Copied'));
+
+    // Toggling Pinyin/translation checkbox rebuilds content using locale: 'en'
+    const chkTrans = shadowEn.querySelector<HTMLInputElement>('.opt-row input[type="checkbox"]')!;
+    chkTrans.checked = false;
+    chkTrans.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(clipboardText).toContain('CHRONOLOGICAL TRANSCRIPT');
+    expect(clipboardText).not.toContain('LỜI THOẠI THEO THỜI GIAN');
+
+    // Remount in Vietnamese
+    document.getElementById('mbt-notebooklm-helper-host')?.remove();
+    const payloadVi: PendingNotebookLMPayload = {
+      ...payloadEn,
+      id: 'nblm-vi-1',
+      exportOptions: { includeTranslation: true, includePinyin: false, locale: 'vi' }
+    };
+    mountNotebookLMCard(payloadVi, 'vi');
+    const shadowVi = document.getElementById('mbt-notebooklm-helper-host')!.shadowRoot!;
+    expect(shadowVi.querySelector('.close')?.getAttribute('title')).toBe('Đóng');
+    expect(shadowVi.querySelector('.opt-row')?.textContent).toContain('Kèm tiếng dịch');
+    expect(shadowVi.textContent).toContain('Thử tự động nạp lại');
+    expect(shadowVi.textContent).toContain('Tải file .txt');
+    await runAutoFlowWithFallback(payloadVi, 'vi');
+    expect(shadowVi.querySelector('.status')?.textContent).toContain('Quá trình tự động upload chưa hoàn tất');
+  });
 });
+

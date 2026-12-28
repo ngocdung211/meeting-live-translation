@@ -2,20 +2,23 @@ import { editorialPhrases } from './editorial-phrases';
 import { convert, pinyin, pinyin as toSentencePinyin } from 'pinyin-pro';
 import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { formatShortGloss, glossItemKey } from '../shared/inline-gloss';
-import type { ReadingAnnotationToken, ReadingMode } from '../shared/types';
-import type {
-  CharacterEntry,
-  CharacterRadical,
-  DictionaryEntry,
-  DictionaryExample,
-  DictionaryReading,
-  DictionaryReadingSource,
-  DictionarySense,
-  DictionarySpanMatch,
-  DictionarySynonymGroup,
-  DictionarySynonymWord,
-  HanVietCharPart,
-  HanVietReading
+import type { ReadingAnnotationToken, ReadingMode, UiLocale } from '../shared/types';
+import {
+  filterClassifierDefinitions,
+  formatHanVietLabel,
+  toEnglishReading,
+  type CharacterEntry,
+  type CharacterRadical,
+  type DictionaryEntry,
+  type DictionaryExample,
+  type DictionaryReading,
+  type DictionaryReadingSource,
+  type DictionarySense,
+  type DictionarySpanMatch,
+  type DictionarySynonymGroup,
+  type DictionarySynonymWord,
+  type HanVietCharPart,
+  type HanVietReading
 } from '../shared/dictionary-types';
 
 type ReadingTuple = [
@@ -194,13 +197,6 @@ function appendDistinctSenses(target: DictionarySense[], incoming: DictionarySen
   return merged;
 }
 
-function filterClassifierDefinitions(definitions: string[]): string[] {
-  const nonClassifiers = definitions.filter(
-    (definition) => !definition.startsWith('CL:') && !definition.startsWith('LT:')
-  );
-  return nonClassifiers.length ? nonClassifiers : definitions;
-}
-
 function formatNumberedPinyin(rawPinyin: string): string {
   return convert(rawPinyin.replaceAll('u:', 'v'), { format: 'numToSymbol' })
     .replace(/(?<=[a-zü])5(?![\p{L}\p{N}])/gu, '')
@@ -235,7 +231,7 @@ function toReading(
     pos: pos ?? undefined,
     source: 'wiktionary'
   }));
-  const english = definitions.length ? definitions.map((d) => d.normalize('NFC')) : undefined;
+  const english = definitions.length ? definitions.map((d) => formatDefinition(d)) : undefined;
 
   if (edited) {
     return {
@@ -412,7 +408,8 @@ function buildWordHanViet(
   matched: string,
   traditional: string,
   loaded: LoadedDictionary,
-  charEntries: CharacterEntry[]
+  charEntries: CharacterEntry[],
+  uiLocale: UiLocale = 'vi'
 ): HanVietReading | undefined {
   const byChar = new Map(charEntries.map((entry) => [entry.character, entry]));
   const hanChars = Array.from(matched.normalize('NFC')).filter((ch) => HAN_CHAR_RE.test(ch));
@@ -433,7 +430,7 @@ function buildWordHanViet(
     return {
       reading: curated,
       source: 'curated',
-      label: 'Hán Việt',
+      label: formatHanVietLabel('curated', uiLocale),
       isTranslation: false,
       complete: true,
       perChar
@@ -448,7 +445,7 @@ function buildWordHanViet(
   return {
     reading: perChar.map((part) => part.selected ?? '?').join(' '),
     source: 'character-derived',
-    label: 'Hán Việt (ghép theo chữ)',
+    label: formatHanVietLabel('character-derived', uiLocale),
     isTranslation: false,
     complete,
     perChar
@@ -476,14 +473,17 @@ export interface DictionaryDetailsResult {
  * Performs an offline-only dictionary search returning an exact word entry (when found),
  * all constituent CharacterEntry breakdowns, and sub-word match suggestions for phrases.
  */
-export async function lookupDictionaryDetails(query: string): Promise<DictionaryDetailsResult> {
+export async function lookupDictionaryDetails(
+  query: string,
+  uiLocale: UiLocale = 'vi'
+): Promise<DictionaryDetailsResult> {
   const normalized = (query || '').normalize('NFC').trim();
   if (!normalized) {
     return { query: '', entry: undefined, characters: [], suggestions: [] };
   }
 
   const loaded = await getDictionary();
-  const entry = await lookupCaptionDictionary(normalized).catch(() => undefined);
+  const entry = await lookupCaptionDictionary(normalized, [], uiLocale).catch(() => undefined);
   const characters = entry?.characters ?? buildCharactersForText(normalized, loaded);
   const suggestions = new Set<string>(entry?.alternatives ?? []);
 
@@ -493,7 +493,7 @@ export async function lookupDictionaryDetails(query: string): Promise<Dictionary
       const cp = normalized.codePointAt(offset)!;
       const ch = String.fromCodePoint(cp);
       if (HAN_CHAR_RE.test(ch)) {
-        const span = await lookupDictionarySpan(normalized, offset).catch(() => undefined);
+        const span = await lookupDictionarySpan(normalized, offset, uiLocale).catch(() => undefined);
         if (span?.entry && span.matchedWord !== normalized) {
           suggestions.add(span.matchedWord);
         }
@@ -630,7 +630,8 @@ function buildEntryFromRows(
   matched: string,
   rows: DataRow[],
   loaded: LoadedDictionary,
-  alternatives: string[] = []
+  alternatives: string[] = [],
+  uiLocale: UiLocale = 'vi'
 ): DictionaryEntry {
   const sorted = [...rows].sort((a, b) => rowRank(a, matched) - rowRank(b, matched));
   const readings = new Map<string, DictionaryReading>();
@@ -644,7 +645,7 @@ function buildEntryFromRows(
   const [traditional, simplified] = sorted[0];
   const readingList = [...readings.values()];
   const characters = buildCharactersForText(matched, loaded);
-  const hanViet = buildWordHanViet(matched, traditional, loaded, characters);
+  const hanViet = buildWordHanViet(matched, traditional, loaded, characters, uiLocale);
   const examples = buildExamplesForEntry(sorted, readingList, loaded);
   const synonyms = buildSynonymsForEntry(matched, sorted, loaded);
   return {
@@ -662,7 +663,8 @@ function buildEntryFromRows(
 
 export async function lookupCaptionDictionary(
   word: string,
-  candidates: string[] = []
+  candidates: string[] = [],
+  uiLocale: UiLocale = 'vi'
 ): Promise<DictionaryEntry | undefined> {
   const loaded = await getDictionary();
   const { index } = loaded;
@@ -693,7 +695,7 @@ export async function lookupCaptionDictionary(
   const hits = orderedInputs.filter((item) => index.has(item.text)).map((item) => item.text);
   if (!hits.length) return;
   const [matched, ...alternatives] = hits;
-  return buildEntryFromRows(matched, index.get(matched)!, loaded, alternatives);
+  return buildEntryFromRows(matched, index.get(matched)!, loaded, alternatives, uiLocale);
 }
 
 /**
@@ -703,7 +705,8 @@ export async function lookupCaptionDictionary(
  */
 export async function lookupDictionarySpan(
   text: string,
-  anchorOffset: number
+  anchorOffset: number,
+  uiLocale: UiLocale = 'vi'
 ): Promise<DictionarySpanMatch | undefined> {
   const nfcText = text.normalize('NFC');
   if (!nfcText || anchorOffset < 0 || anchorOffset >= nfcText.length) return;
@@ -757,7 +760,13 @@ export async function lookupDictionarySpan(
   if (hits.length > 0) {
     const primary = hits[0];
     const alternatives = hits.slice(1).map((h) => h.word);
-    const entry = buildEntryFromRows(primary.word, index.get(primary.word)!, loaded, alternatives);
+    const entry = buildEntryFromRows(
+      primary.word,
+      index.get(primary.word)!,
+      loaded,
+      alternatives,
+      uiLocale
+    );
     return {
       entry,
       matchedWord: primary.word,
@@ -812,16 +821,26 @@ function mergeReadings(first: DictionaryReading, second: DictionaryReading): Dic
   return { ...preferred, senses, english: [...new Set([...(preferred.english ?? []), ...alternativeEnglish])] };
 }
 
+function getEnglishSourceLines(reading: DictionaryReading): string[] {
+  if (reading.source === 'cedict') {
+    return reading.senses.map(({ meaning }) => meaning);
+  }
+  if (reading.english?.length) {
+    return filterClassifierDefinitions(reading.english).map((meaning) => formatDefinition(meaning));
+  }
+  return [];
+}
+
 export async function translateDictionarySenses(
   word: string, pinyin: string, translate: (text: string) => Promise<string>
 ): Promise<string[]> {
   const entry = await lookupCaptionDictionary(word);
-  const reading = entry?.readings.find((item) => item.pinyin === pinyin && item.source === 'cedict');
-  if (!reading) throw new Error('Dictionary reading unavailable');
-  const english = reading.senses.map(({ meaning }) => meaning);
-  const vietnamese = (await translate(english.join('\n'))).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (vietnamese.length !== english.length) throw new Error('Unexpected dictionary translation');
-  return vietnamese;
+  const reading = entry?.readings.find((item) => item.pinyin === pinyin);
+  const english = reading ? getEnglishSourceLines(reading) : [];
+  if (!reading || english.length === 0) throw new Error('Dictionary reading unavailable');
+  const translated = (await translate(english.join('\n'))).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (translated.length !== english.length) throw new Error('Unexpected dictionary translation');
+  return translated;
 }
 
 const MAX_SHORT_GLOSS_CACHE = 3000;
@@ -856,8 +875,9 @@ export function clearTranslatedSensesCache(): void {
 }
 
 /**
- * Automatically localizes CC-CEDICT English readings into the target language (default Vietnamese)
- * with LRU caching, preserving the original English definitions for reference and falling back
+ * Localizes Dictionary Entry readings into the target language (default Vietnamese)
+ * with LRU caching: promotes offline CC-CEDICT English definitions when target is `en`,
+ * preserves original English definitions for reference on non-`en` targets, and falls back
  * gracefully to offline English if machine translation is unavailable.
  */
 export async function localizeDictionaryEntry(
@@ -866,8 +886,14 @@ export async function localizeDictionaryEntry(
   translate: (text: string, sourceLang: 'en' | 'zh-TW') => Promise<string>
 ): Promise<DictionaryEntry> {
   const lang = (targetLang || 'vi').trim() || 'vi';
-  if (lang.startsWith('en')) return entry;
+  if (lang.startsWith('en')) {
+    return {
+      ...entry,
+      readings: entry.readings.map((reading) => toEnglishReading(reading, formatDefinition))
+    };
+  }
 
+  const isVietnamese = lang.startsWith('vi');
   const localizedReadings: DictionaryReading[] = entry.readings.map((r) => ({ ...r }));
   const uncachedIndices: Array<{
     index: number;
@@ -878,8 +904,10 @@ export async function localizeDictionaryEntry(
 
   for (let i = 0; i < localizedReadings.length; i++) {
     const reading = localizedReadings[i];
-    if (reading.source !== 'cedict') continue;
-    const originalEnglish = reading.senses.map((s) => s.meaning);
+    if (isVietnamese && reading.source !== 'cedict') continue;
+    if (!isVietnamese && reading.source === 'machine') continue;
+
+    const originalEnglish = getEnglishSourceLines(reading);
     const cacheKey = `${lang}|${entry.word}|${reading.pinyin}`;
     const cached = translatedSensesCache.get(cacheKey);
     if (cached && cached.length > 0) {
@@ -887,14 +915,23 @@ export async function localizeDictionaryEntry(
         pinyin: reading.pinyin,
         source: 'machine',
         senses: cached.map((meaning) => ({ meaning })),
-        english: originalEnglish
+        ...(originalEnglish.length ? { english: originalEnglish } : {})
       };
       continue;
     }
 
+    // Never leave Vietnamese curated senses on top for non-vi targets when offline.
+    if (!isVietnamese && originalEnglish.length > 0) {
+      localizedReadings[i] = {
+        pinyin: reading.pinyin,
+        source: 'cedict',
+        senses: originalEnglish.map((meaning) => ({ meaning }))
+      };
+    }
+
     if (uncachedIndices.length < 2) {
       const lines = originalEnglish.slice(0, 6);
-      if (lines.length > 0) {
+      if (lines.length > 0 || !isVietnamese) {
         uncachedIndices.push({ index: i, cacheKey, lines, originalEnglish });
       }
     }
@@ -904,21 +941,24 @@ export async function localizeDictionaryEntry(
     return { ...entry, readings: localizedReadings };
   }
 
-  const allLines = uncachedIndices.flatMap((u) => u.lines);
+  const translatable = uncachedIndices.filter((u) => u.lines.length > 0);
+  const allLines = translatable.flatMap((u) => u.lines);
   let batchTranslated: string[] = [];
-  try {
-    const raw = await translate(allLines.join('\n'), 'en');
-    batchTranslated = raw
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-  } catch {
-    batchTranslated = [];
+  if (allLines.length > 0) {
+    try {
+      const raw = await translate(allLines.join('\n'), 'en');
+      batchTranslated = raw
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } catch {
+      batchTranslated = [];
+    }
   }
 
-  if (batchTranslated.length === allLines.length) {
+  if (allLines.length > 0 && batchTranslated.length === allLines.length) {
     let offset = 0;
-    for (const item of uncachedIndices) {
+    for (const item of translatable) {
       const slice = batchTranslated.slice(offset, offset + item.lines.length);
       offset += item.lines.length;
       setTranslatedSensesCache(item.cacheKey, slice);
@@ -943,7 +983,7 @@ export async function localizeDictionaryEntry(
         pinyin: localizedReadings[first.index].pinyin,
         source: 'machine',
         senses: senses.map((meaning) => ({ meaning })),
-        english: first.originalEnglish
+        ...(first.originalEnglish.length ? { english: first.originalEnglish } : {})
       };
     }
   } catch {
@@ -986,8 +1026,7 @@ export async function lookupShortGlosses(
     const preferredPinyin = (item.pinyin ?? '').trim();
     const reading =
       entry?.readings.find((r) => r.pinyin === preferredPinyin) ?? entry?.readings[0];
-    const rawEnglish =
-      reading?.source === 'cedict' ? reading.senses[0]?.meaning : reading?.english?.[0];
+    const rawEnglish = reading ? getEnglishSourceLines(reading)[0] : undefined;
     const englishFallback = rawEnglish ? formatShortGloss(rawEnglish) : '';
 
     if (

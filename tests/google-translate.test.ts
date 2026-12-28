@@ -249,4 +249,40 @@ describe('Gemini shared protocol helpers & transport', () => {
     expect(translated).toBe('Xin chào thế giới');
     expect(transport).toHaveBeenCalledTimes(1);
   });
+
+  it('sends full target language prompt names instead of raw codes in translateWithGeminiHttp', async () => {
+    const prompts: string[] = [];
+    const transport: HttpTransport = vi.fn(async (opts) => {
+      const body = JSON.parse(opts.body || '{}') as {
+        contents?: Array<{ parts?: Array<{ text?: string }> }>;
+      };
+      prompts.push(body.contents?.[0]?.parts?.[0]?.text ?? '');
+      return {
+        status: 200,
+        text: JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Translated' }] } }]
+        })
+      };
+    });
+
+    await translateWithGeminiHttp({
+      text: 'Hello',
+      apiKey: 'secret-key',
+      model: 'gemini-2.5-flash',
+      targetLang: 'zh-TW',
+      transport
+    });
+    await translateWithGeminiHttp({
+      text: 'Hello',
+      apiKey: 'secret-key',
+      model: 'gemini-2.5-flash',
+      targetLang: 'zh-CN',
+      transport
+    });
+
+    expect(prompts[0]).toContain('Traditional Chinese');
+    expect(prompts[0]).not.toContain('into natural zh-TW');
+    expect(prompts[1]).toContain('Simplified Chinese');
+    expect(prompts[1]).not.toContain('into natural zh-CN');
+  });
 });

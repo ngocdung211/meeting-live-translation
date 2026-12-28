@@ -1,7 +1,10 @@
 import { snapshotRect, type RectSnapshot } from '../shared/dictionary-popup';
+import { isAbbreviationAt } from '../shared/segmenter';
 import { isExcludedWebTarget } from './exclusions';
 
 export const HAN_CHAR_RE = /\p{Script=Han}/u;
+const NON_WHITESPACE_RE = /\S/;
+const CLOSING_PUNCT_RE = /["'”’)\]]/;
 
 const BLOCK_TAG_RE =
   /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H1|H2|H3|H4|H5|H6|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL|YT-FORMATTED-STRING)$/;
@@ -94,7 +97,8 @@ function pickTargetCharInTextNode(
   textNode: Text,
   caretOffset: number,
   clientX: number,
-  clientY: number
+  clientY: number,
+  matchChar: (ch: string) => boolean
 ): { charOffset: number; anchorRect: RectSnapshot } | null {
   const text = textNode.nodeValue ?? '';
   if (!text) return null;
@@ -126,13 +130,13 @@ function pickTargetCharInTextNode(
     if (!best || bestDist > POINTER_HIT_TOLERANCE_PX * POINTER_HIT_TOLERANCE_PX) {
       return null;
     }
-    return HAN_CHAR_RE.test(best.ch)
+    return matchChar(best.ch)
       ? { charOffset: best.start, anchorRect: best.rect }
       : null;
   }
 
   for (const item of measured) {
-    if (HAN_CHAR_RE.test(item.ch)) {
+    if (matchChar(item.ch)) {
       return { charOffset: item.start, anchorRect: item.rect };
     }
   }
@@ -144,7 +148,8 @@ function findHitTextFromElement(
   el: Element,
   offset: number,
   clientX: number,
-  clientY: number
+  clientY: number,
+  matchChar: (ch: string) => boolean
 ): { textNode: Text; charOffset: number; anchorRect: RectSnapshot } | null {
   const candidates: Text[] = [];
   const child = el.childNodes[offset] ?? el.childNodes[offset - 1] ?? null;
@@ -167,7 +172,7 @@ function findHitTextFromElement(
       if (!cp) break;
       const rect = getCharRect(doc, textNode, cp.start, cp.end);
       if (hasNonZeroRect(rect) && rectDistanceSquared(rect, clientX, clientY) <= POINTER_HIT_TOLERANCE_PX * POINTER_HIT_TOLERANCE_PX) {
-        return HAN_CHAR_RE.test(cp.ch) ? { textNode, charOffset: cp.start, anchorRect: rect } : null;
+        return matchChar(cp.ch) ? { textNode, charOffset: cp.start, anchorRect: rect } : null;
       }
       idx = cp.end;
     }
@@ -209,7 +214,8 @@ function findNearestBlockRoot(node: Node, doc: Document): Element {
 function collectInlineRunAround(
   doc: Document,
   hitNode: Text,
-  hitCharOffset: number
+  hitCharOffset: number,
+  includeLatinPeriod: boolean
 ): {
   text: string;
   anchorOffset: number;
@@ -304,36 +310,76 @@ function collectInlineRunAround(
   return {
     text: slicedText,
     anchorOffset: fullAnchorOffset - sliceStart,
-    sentence: extractContextSentence(fullText, fullAnchorOffset, Infinity),
+    sentence: includeLatinPeriod
+      ? extractSentenceAtOffset(fullText, fullAnchorOffset, Infinity)
+      : extractContextSentence(fullText, fullAnchorOffset, Infinity),
     segments: slicedSegments
   };
 }
 
-export function extractContextSentence(text: string, anchorOffset: number, limit = 140): string {
+function isSentenceTerminatorAt(text: string, index: number, includeLatinPeriod: boolean): boolean {
+  const ch = text[index];
+  if (/[。！？!?\n]/.test(ch)) return true;
+  if (!includeLatinPeriod || ch !== '.') return false;
+  if (
+    index > 0 &&
+    /\d/.test(text[index - 1]) &&
+    index + 1 < text.length &&
+    /\d/.test(text[index + 1])
+  ) {
+    return false;
+  }
+  if (isAbbreviationAt(text, index)) return false;
+  return index === text.length - 1 || /\s/.test(text[index + 1]) || CLOSING_PUNCT_RE.test(text[index + 1]);
+}
+
+function extractSentenceAround(
+  text: string,
+  anchorOffset: number,
+  limit: number,
+  includeLatinPeriod: boolean
+): string {
   if (!text) return '';
-  const delimiters = /[。！？!?\n]/;
-  let start = anchorOffset;
-  while (start > 0 && !delimiters.test(text[start - 1])) {
+  const safeOffset = Math.max(0, Math.min(anchorOffset, text.length));
+  let start = safeOffset;
+  while (start > 0 && !isSentenceTerminatorAt(text, start - 1, includeLatinPeriod)) {
     start -= 1;
   }
-  let end = anchorOffset;
-  while (end < text.length && !delimiters.test(text[end])) {
+  if (includeLatinPeriod && start > 0) {
+    // Skip closing quotes/brackets attached to the preceding sentence terminator.
+    while (start < safeOffset && (CLOSING_PUNCT_RE.test(text[start]) || /\s/.test(text[start]))) {
+      start += 1;
+    }
+  }
+  let end = safeOffset;
+  while (end < text.length && !isSentenceTerminatorAt(text, end, includeLatinPeriod)) {
     end += 1;
   }
-  if (end < text.length && delimiters.test(text[end])) {
+  if (end < text.length && isSentenceTerminatorAt(text, end, includeLatinPeriod)) {
     end += 1;
+    if (includeLatinPeriod) {
+      while (end < text.length && CLOSING_PUNCT_RE.test(text[end])) {
+        end += 1;
+      }
+    }
   }
   return text.slice(start, end).trim().slice(0, limit);
 }
 
-/**
- * Performs caret hit-testing at `(clientX, clientY)` and extracts a contiguous inline text window
- * around the hovered Han character without altering the DOM.
- */
-export function hitTestChineseAtPoint(
+export function extractContextSentence(text: string, anchorOffset: number, limit = 140): string {
+  return extractSentenceAround(text, anchorOffset, limit, false);
+}
+
+export function extractSentenceAtOffset(text: string, anchorOffset: number, limit = Infinity): string {
+  return extractSentenceAround(text, anchorOffset, limit, true);
+}
+
+function hitTestAtPoint(
   doc: Document,
   clientX: number,
-  clientY: number
+  clientY: number,
+  matchChar: (ch: string) => boolean,
+  includeLatinPeriod: boolean
 ): CaretHitResult | null {
   const win = doc.defaultView ?? undefined;
   if (typeof doc.elementFromPoint === 'function') {
@@ -354,7 +400,7 @@ export function hitTestChineseAtPoint(
 
   if (caret.node.nodeType === Node.TEXT_NODE) {
     textNode = caret.node as Text;
-    const picked = pickTargetCharInTextNode(doc, textNode, caret.offset, clientX, clientY);
+    const picked = pickTargetCharInTextNode(doc, textNode, caret.offset, clientX, clientY, matchChar);
     if (!picked) return null;
     charOffset = picked.charOffset;
     anchorRect = picked.anchorRect;
@@ -364,7 +410,8 @@ export function hitTestChineseAtPoint(
       caret.node as Element,
       caret.offset,
       clientX,
-      clientY
+      clientY,
+      matchChar
     );
     if (!picked) return null;
     textNode = picked.textNode;
@@ -374,8 +421,9 @@ export function hitTestChineseAtPoint(
     return null;
   }
 
-  const run = collectInlineRunAround(doc, textNode, charOffset);
-  if (!run.text || !HAN_CHAR_RE.test(run.text[run.anchorOffset] ?? '')) {
+  const run = collectInlineRunAround(doc, textNode, charOffset, includeLatinPeriod);
+  const anchorChar = getCodePointRangeAt(run.text, run.anchorOffset)?.ch ?? '';
+  if (!run.text || !matchChar(anchorChar)) {
     return null;
   }
 
@@ -398,10 +446,36 @@ export function hitTestChineseAtPoint(
     text: run.text,
     anchorOffset: run.anchorOffset,
     sentence: run.sentence,
-    contextSentence: extractContextSentence(run.text, run.anchorOffset),
+    contextSentence: includeLatinPeriod
+      ? extractSentenceAtOffset(run.text, run.anchorOffset, 140)
+      : extractContextSentence(run.text, run.anchorOffset),
     textNode,
     charOffset,
     anchorRect,
     createSpanRange
   };
+}
+
+/**
+ * Performs caret hit-testing at `(clientX, clientY)` and extracts a contiguous inline text window
+ * around the hovered Han character without altering the DOM.
+ */
+export function hitTestChineseAtPoint(
+  doc: Document,
+  clientX: number,
+  clientY: number
+): CaretHitResult | null {
+  return hitTestAtPoint(doc, clientX, clientY, (ch) => HAN_CHAR_RE.test(ch), false);
+}
+
+/**
+ * Performs caret hit-testing at `(clientX, clientY)` for sentence-translation shortcuts,
+ * accepting any non-whitespace character and protecting English abbreviations and decimals.
+ */
+export function hitTestSentenceAtPoint(
+  doc: Document,
+  clientX: number,
+  clientY: number
+): CaretHitResult | null {
+  return hitTestAtPoint(doc, clientX, clientY, (ch) => NON_WHITESPACE_RE.test(ch), true);
 }

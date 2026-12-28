@@ -23,13 +23,20 @@ export interface CaptionSentenceTranslatorAdapter {
   translatePageText: (req: {
     requestId: string;
     text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
     mode?: PageTranslationRequestMode;
     fromCaptionSurface?: boolean;
     explain?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
-  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: {
+    text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    promptDownload?: boolean;
+  }) => void | Promise<void>;
   openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   annotateReading?: (
     texts: string[],

@@ -40,8 +40,10 @@ import {
 } from '../shared/types';
 import {
   extractContextSentence,
+  extractSentenceAtOffset,
   HAN_CHAR_RE,
   hitTestChineseAtPoint,
+  hitTestSentenceAtPoint,
   type CaretHitResult
 } from './caret-hit-test';
 import { isExcludedWebTarget } from './exclusions';
@@ -91,13 +93,20 @@ export interface WebLearningAdapter {
   translatePageText?: (req: {
     requestId: string;
     text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
     mode?: PageTranslationRequestMode;
     explain?: boolean;
     fromCaptionSurface?: boolean;
     allowRemoteFallback?: boolean;
   }) => Promise<PageTranslationResult>;
   cancelPageTranslation?: (requestId: string) => void | Promise<void>;
-  openTranslateInSidePanel?: (req: { text: string; promptDownload?: boolean }) => void | Promise<void>;
+  openTranslateInSidePanel?: (req: {
+    text: string;
+    sourceLanguage?: string;
+    targetLanguage?: string;
+    promptDownload?: boolean;
+  }) => void | Promise<void>;
   openSettingsInSidePanel?: (section: PendingSettingsFocusSection) => void | Promise<void>;
   copyText?: (text: string) => Promise<boolean>;
   annotateReading?: (
@@ -121,6 +130,7 @@ export interface WebLearningControllerOptions {
 
 interface PendingSelection {
   text: string;
+  hasHan: boolean;
   firstHanOffset: number;
   rect: RectSnapshot;
   range: Range;
@@ -153,10 +163,17 @@ function getCleanSelectionText(sel: Selection): string {
   return (fragment.textContent ?? raw).trim();
 }
 
-function extractSelectionContext(range: Range, selectedText: string): string {
+function extractSelectionContext(
+  range: Range,
+  selectedText: string,
+  includeLatinPeriod = false
+): string {
   const containerText = range.startContainer?.textContent;
   if (typeof containerText === 'string' && containerText.length > selectedText.length) {
-    return extractContextSentence(containerText, range.startOffset) || selectedText.slice(0, 140);
+    const sentence = includeLatinPeriod
+      ? extractSentenceAtOffset(containerText, range.startOffset, 140)
+      : extractContextSentence(containerText, range.startOffset);
+    return sentence || selectedText.slice(0, 140);
   }
   return selectedText.slice(0, 140);
 }
@@ -229,6 +246,22 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
 
 const HAN_CHAR_GLOBAL_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/g;
 const PASSAGE_PUNCT_RE = /[，,。？！?!；;：\n]/;
+
+const URL_ONLY_RE =
+  /^(?:(?:https?:\/\/|ftp:\/\/|file:\/\/|mailto:|www\.)\S+|(?:[a-z0-9-]+\.)+(?:[a-z]{2,}(?::\d+)?\/\S*|com|org|net|edu|gov|io|dev|app|co|me|info|biz|tw|cn|jp|uk|de|fr))$/i;
+
+function isExplicitChineseSource(sourceLang?: string): boolean {
+  const clean = (sourceLang || 'zh-TW').trim();
+  return /^zh(?:$|[-_])/i.test(clean);
+}
+
+function isNoisyNonChineseSelection(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || countUnicodeCharacters(trimmed) < 2) return true;
+  if (!/\p{L}/u.test(trimmed)) return true;
+  if (!/\s/.test(trimmed) && URL_ONLY_RE.test(trimmed)) return true;
+  return false;
+}
 
 function isPassageSelection(text: string): boolean {
   if (countUnicodeCharacters(text) > PAGE_TRANSLATION_MAX_CHARS) return true;
@@ -313,7 +346,16 @@ export class WebLearningController {
     }
     this.cancelSentenceHover();
     this.studyHost?.applyAppearance();
-    if (this.pendingSelection) this.showSelectionTrigger(getSelectionRect(this.pendingSelection.range));
+    if (this.pendingSelection) {
+      if (!this.pendingSelection.hasHan && isExplicitChineseSource(nextSettings.sourceLang)) {
+        this.hideSelectionTrigger();
+      } else {
+        this.showSelectionTrigger(
+          getSelectionRect(this.pendingSelection.range),
+          !this.pendingSelection.hasHan
+        );
+      }
+    }
     void this.syncReadingMode(nextSettings);
     if (nextSettings.webHoverLookupEnabled === false) {
       this.win.clearTimeout(this.hoverTimer);
@@ -536,7 +578,7 @@ export class WebLearningController {
       if (revision !== this.readingRevision || reader !== this.readingMode) return;
       if (words) known = words;
     }
-    return reader.setMode(nextMode, prefs, known);
+    return reader.setMode(nextMode, prefs, known, settings.uiLocale || 'vi');
   }
 
   private clearHighlight(): void {
@@ -586,8 +628,15 @@ export class WebLearningController {
   private scheduleSentenceHover(x: number, y: number): void {
     this.win.clearTimeout(this.hoverTimer);
     if (this.popup?.isPinned() || this.studyHost?.isPinned()) return;
-    const hit = hitTestChineseAtPoint(this.doc, x, y);
-    if (!hit || !this.doc.getSelection()?.isCollapsed) {
+    const chineseOnly = isExplicitChineseSource(this.getSettings().sourceLang);
+    const hit = chineseOnly
+      ? hitTestChineseAtPoint(this.doc, x, y)
+      : hitTestSentenceAtPoint(this.doc, x, y);
+    if (
+      !hit ||
+      (!chineseOnly && !HAN_CHAR_RE.test(hit.sentence) && isNoisyNonChineseSelection(hit.sentence)) ||
+      !this.doc.getSelection()?.isCollapsed
+    ) {
       this.cancelSentenceHover();
       return;
     }
@@ -608,9 +657,12 @@ export class WebLearningController {
   ): void {
     const range = hit.createSpanRange(hit.anchorOffset, hit.anchorOffset + 1);
     if (!range) return;
+    const hasHan = HAN_CHAR_RE.test(hit.sentence);
+    const firstHanOffset = hit.sentence.search(HAN_CHAR_RE);
     this.openTranslationForSelection({
       text: hit.sentence,
-      firstHanOffset: hit.sentence.search(HAN_CHAR_RE),
+      hasHan,
+      firstHanOffset: firstHanOffset >= 0 ? firstHanOffset : 0,
       contextSentence: hit.sentence,
       rect: hit.anchorRect,
       range
@@ -797,7 +849,16 @@ export class WebLearningController {
     }
 
     const rawText = getCleanSelectionText(sel);
-    if (!rawText || !HAN_CHAR_RE.test(rawText)) {
+    if (!rawText) {
+      this.hideSelectionTrigger();
+      return;
+    }
+    const hasHan = HAN_CHAR_RE.test(rawText);
+    if (
+      !hasHan &&
+      (isExplicitChineseSource(this.getSettings().sourceLang) ||
+        isNoisyNonChineseSelection(rawText))
+    ) {
       this.hideSelectionTrigger();
       return;
     }
@@ -807,18 +868,25 @@ export class WebLearningController {
     const firstHanOffset = rawText.search(HAN_CHAR_RE);
     this.pendingSelection = {
       text: rawText,
+      hasHan,
       firstHanOffset: firstHanOffset >= 0 ? firstHanOffset : 0,
       rect,
       range: range.cloneRange(),
-      contextSentence: extractSelectionContext(range, rawText)
+      contextSentence: extractSelectionContext(range, rawText, !hasHan)
     };
-    this.showSelectionTrigger(rect);
+    this.showSelectionTrigger(rect, !hasHan);
   }
 
-  private showSelectionTrigger(rect: RectSnapshot): void {
+  private showSelectionTrigger(rect: RectSnapshot, isNonChinese = false): void {
     if (!this.selectionTrigger) return;
     const en = this.getSettings().uiLocale === 'en';
-    const label = en ? 'Look up selected Chinese text' : 'Tra nghĩa đoạn chữ Hán đã chọn';
+    const label = isNonChinese
+      ? en
+        ? 'Translate selected text'
+        : 'Dịch đoạn văn bản đã chọn'
+      : en
+        ? 'Look up selected Chinese text'
+        : 'Tra nghĩa đoạn chữ Hán đã chọn';
     this.selectionTrigger.setAttribute('aria-label', label);
     this.selectionTrigger.title = label;
     this.selectionTrigger.hidden = false;
@@ -853,7 +921,7 @@ export class WebLearningController {
     if (!snapshot || !this.active) return;
     this.hideSelectionTrigger();
     this.lastSelectionSnapshot = snapshot;
-    if (isPassageSelection(snapshot.text)) {
+    if (!snapshot.hasHan || isPassageSelection(snapshot.text)) {
       this.openTranslationForSelection(snapshot);
     } else {
       void this.performSelectionLookup(snapshot);
@@ -985,8 +1053,9 @@ export class WebLearningController {
     popupReqId: number
   ): void {
     if (!this.popup) return;
-    const en = this.getSettings().uiLocale === 'en';
-    const entry = match.entry ?? resolveOfflineDictionaryEntry(match.characters[0], en);
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
+    const entry = match.entry ?? resolveOfflineDictionaryEntry(match.characters[0], en, settings.targetLang || 'vi');
     if (!entry) {
       this.popup.showError(en);
       return;
@@ -1037,7 +1106,8 @@ export class WebLearningController {
     if (!this.popup) return;
     const reqId = ++this.activeRequestId;
     const popupReqId = this.popup.nextRequestId();
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
 
     this.renderAlternativeChips(allWords, word, contextSentence, surrounding);
     this.popup.setHeadword(word, '', contextSentence);
@@ -1046,7 +1116,7 @@ export class WebLearningController {
     try {
       const resolved = await this.adapter.lookupWordOffline(word);
       if (this.isStale(reqId, popupReqId)) return;
-      const entry = resolveOfflineDictionaryEntry(resolved, en);
+      const entry = resolveOfflineDictionaryEntry(resolved, en, settings.targetLang || 'vi');
       if (!entry) {
         this.popup.showError(en);
         return;

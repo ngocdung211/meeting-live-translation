@@ -1,6 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { hitTestChineseAtPoint } from '../src/content-web/caret-hit-test';
+import {
+  extractSentenceAtOffset,
+  hitTestChineseAtPoint,
+  hitTestSentenceAtPoint
+} from '../src/content-web/caret-hit-test';
 import { isExcludedWebTarget } from '../src/content-web/exclusions';
 
 afterEach(() => {
@@ -172,5 +176,43 @@ describe('Caret hit-testing', () => {
     });
 
     expect(hitTestChineseAtPoint(document, 20, 20)).toBeNull();
+  });
+
+  it('extracts non-Chinese sentence at pointer while protecting abbreviations and decimals, keeping hitTestChineseAtPoint Chinese-only', () => {
+    const p = document.createElement('p');
+    p.textContent =
+      'Intro sentence. Dr. Smith visited the U.S. office and grew revenue by 3.14% (e.g. Q4 sales). "Next sentence!"';
+    document.body.append(p);
+    const textNode = p.firstChild as Text;
+
+    vi.spyOn(document, 'elementFromPoint').mockReturnValue(p);
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: textNode, offset: p.textContent!.indexOf('revenue') })
+    });
+
+    expect(hitTestChineseAtPoint(document, 40, 20)).toBeNull();
+    const hit = hitTestSentenceAtPoint(document, 40, 20);
+    expect(hit).not.toBeNull();
+    expect(hit!.sentence).toBe(
+      'Dr. Smith visited the U.S. office and grew revenue by 3.14% (e.g. Q4 sales).'
+    );
+
+    expect(
+      extractSentenceAtOffset('He said "Hello world." Next sentence here.', 30)
+    ).toBe('Next sentence here.');
+    expect(extractSentenceAtOffset('He said "Hello world." Next sentence here.', 10)).toBe(
+      'He said "Hello world."'
+    );
+
+    // Pure whitespace text node returns null
+    const ws = document.createElement('p');
+    ws.textContent = '   ';
+    document.body.append(ws);
+    Object.defineProperty(document, 'caretPositionFromPoint', {
+      configurable: true,
+      value: () => ({ offsetNode: ws.firstChild as Text, offset: 1 })
+    });
+    expect(hitTestSentenceAtPoint(document, 40, 20)).toBeNull();
   });
 });

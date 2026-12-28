@@ -1,3 +1,5 @@
+import { getLanguagePromptName } from './types';
+
 export const DEFAULT_GOOGLE_TIMEOUT_MS = 8_000;
 export const DEFAULT_GEMINI_TIMEOUT_MS = 20_000;
 export const GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -429,7 +431,7 @@ export async function translateWithGeminiHttp(
     throw new Error('Missing Gemini API key');
   }
   const cleanModel = (options.model || 'gemini-2.5-flash').trim();
-  const langLabel = (options.targetLang || 'vi') === 'vi' ? 'Vietnamese' : options.targetLang!;
+  const langLabel = getLanguagePromptName(options.targetLang || 'vi');
   const prompt =
     options.prompt ??
     `Translate the following social media post (Chinese) into natural ${langLabel}. ` +

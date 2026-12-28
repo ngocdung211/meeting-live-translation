@@ -1,5 +1,5 @@
 import { setupHistory, type HistoryViewController } from './history-view';
-import { t, usesTraditionalChinese } from './i18n';
+import { languageLabel, t, usesTraditionalChinese } from './i18n';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
 import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { createLocalTranslatorHost } from '../shared/local-translator-host';
@@ -72,12 +72,6 @@ export class TranslateTabController {
 
   private populateLanguageControls(): void {
     const locale = this.getLocale();
-    const isEn = locale === 'en';
-    const names = usesTraditionalChinese(locale)
-      ? new Intl.DisplayNames(['zh-Hant'], { type: 'language' }) : null;
-    const labelFor = (lang: { code: string; labelEn: string; labelVi: string }) =>
-      names ? (lang.code === 'auto' ? '自動偵測' : names.of(lang.code) || lang.labelEn)
-        : isEn ? lang.labelEn : lang.labelVi;
     const settings = this.deps.getSettings();
     const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
     const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
@@ -88,7 +82,7 @@ export class TranslateTabController {
       for (const lang of SOURCE_LANGUAGES) {
         const opt = document.createElement('option');
         opt.value = lang.code;
-        opt.textContent = labelFor(lang);
+        opt.textContent = languageLabel(lang, locale);
         srcSel.appendChild(opt);
       }
       srcSel.value = settings.sourceLang || 'zh-TW';
@@ -99,7 +93,7 @@ export class TranslateTabController {
       for (const lang of TARGET_LANGUAGES) {
         const opt = document.createElement('option');
         opt.value = lang.code;
-        opt.textContent = labelFor(lang);
+        opt.textContent = languageLabel(lang, locale);
         tgtSel.appendChild(opt);
       }
       tgtSel.value = settings.targetLang || 'en';

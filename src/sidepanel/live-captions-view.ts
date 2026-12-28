@@ -1,3 +1,4 @@
+import { languageLabel, usesTraditionalChinese } from './i18n';
 import { CaptionLookup } from '../shared/caption-lookup';
 import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import {
@@ -234,8 +235,8 @@ export function createLiveCaptionsTab(
     const isEn = settings.uiLocale === 'en';
     const srcObj = SOURCE_LANGUAGES.find((l) => l.code === settings.sourceLang);
     const tgtObj = TARGET_LANGUAGES.find((l) => l.code === settings.targetLang);
-    const srcLabel = srcObj ? (isEn ? srcObj.labelEn : srcObj.labelVi) : settings.sourceLang;
-    const tgtLabel = tgtObj ? (isEn ? tgtObj.labelEn : tgtObj.labelVi) : settings.targetLang;
+    const srcLabel = srcObj ? languageLabel(srcObj, settings.uiLocale) : settings.sourceLang;
+    const tgtLabel = tgtObj ? languageLabel(tgtObj, settings.uiLocale) : settings.targetLang;
     if (pairEl) {
       pairEl.textContent = `${srcLabel} → ${tgtLabel}`;
     }
@@ -400,7 +401,8 @@ export function createLiveCaptionsTab(
     translationEl.textContent =
       block.translatedText || (hasError ? store.t('translationUnavailable') :
         block.segments.every(segment => segment.status === 'local')
-          ? (store.getLocale() === 'en' ? 'Original captions only · Settings' : 'Chỉ hiện phụ đề gốc · Cài đặt')
+          ? usesTraditionalChinese(store.getLocale()) ? '僅顯示原文字幕 · 設定'
+            : (store.getLocale() === 'en' ? 'Original captions only · Settings' : 'Chỉ hiện phụ đề gốc · Cài đặt')
           : '...');
   };
 
@@ -1091,14 +1093,17 @@ export function createLiveCaptionsTab(
       const isEn = store.getLocale() === 'en';
       const targetSession = getViewedSession(expSessionSel.value);
       if (!targetSession || targetSession.segments.length === 0) return;
-      if (!window.confirm(isEn
+      const zh = usesTraditionalChinese(store.getLocale());
+      if (!window.confirm(zh
+        ? '要將逐字稿傳送給 Duno 和 Google Gemini 產生摘要嗎？Google 審查人員可能會查看內容。請只使用公開資料。'
+        : isEn
         ? 'Send this transcript to Duno and Google Gemini for a summary? Google reviewers may see it. Only use public content.'
         : 'Gửi phụ đề tới Duno và Google Gemini để tóm tắt? Người đánh giá của Google có thể xem nội dung. Chỉ dùng nội dung công khai.')) return;
       summaryBtn.disabled = true;
       const origLabel = summaryBtn.textContent;
-      summaryBtn.textContent = isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
+      summaryBtn.textContent = zh ? store.t('summaryWorking') : isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
       summaryBoxEl.classList.remove('hidden');
-      summaryBoxEl.textContent = isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
+      summaryBoxEl.textContent = zh ? store.t('summaryWorking') : isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
 
       try {
         const res = await chrome.runtime.sendMessage({
@@ -1113,7 +1118,8 @@ export function createLiveCaptionsTab(
         }
         summaryBoxEl.textContent = res.summary;
       } catch (err) {
-        summaryBoxEl.textContent = `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
+        summaryBoxEl.textContent = zh ? store.t(err instanceof Error && err.message === 'Local Only'
+          ? 'summaryLocalOnly' : 'summaryUnavailable') : `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
       } finally {
         summaryBtn.textContent = origLabel;
         updateExportButtonsState();

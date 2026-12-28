@@ -27,10 +27,11 @@ export function setupHistory(
   }
 
   let en = initialEn;
+  let zh = en && usesTraditionalChinese('en');
   let revision = 0;
 
   function applyStaticLabels() {
-    const zh = en && usesTraditionalChinese('en');
+    zh = en && usesTraditionalChinese('en');
     summary.textContent = zh ? '翻譯記錄' : en ? 'Translation history' : 'Lịch sử dịch';
     enabledLabel!.textContent = zh ? ' 在此裝置保留最近 500 筆翻譯' : en
       ? ' Save translations on this device (last 500)'
@@ -41,7 +42,7 @@ export function setupHistory(
   }
 
   function failed() {
-    status.textContent = en ? 'Cannot access history.' : 'Không thể truy cập lịch sử.';
+    status.textContent = zh ? '無法讀取翻譯記錄。' : en ? 'Cannot access history.' : 'Không thể truy cập lịch sử.';
   }
 
   async function render() {
@@ -79,12 +80,12 @@ export function setupHistory(
         button.onclick = handler;
         item.append(button);
       }
-      action('copy', en ? 'Copy' : 'Sao chép', async () => {
+      action('copy', zh ? '複製' : en ? 'Copy' : 'Sao chép', async () => {
         const ok = await copy(entry.result);
-        status.textContent = ok ? (en ? 'Copied' : 'Đã chép') : (en ? 'Copy failed' : 'Không thể chép');
+        status.textContent = ok ? (zh ? '已複製' : en ? 'Copied' : 'Đã chép') : (zh ? '複製失敗' : en ? 'Copy failed' : 'Không thể chép');
       });
-      action('retry', en ? 'Retranslate' : 'Dịch lại', () => retry(entry.source, !entry.manual || entry.localOnly));
-      action('delete', en ? 'Delete' : 'Xóa', () => deleteHistory(entry.id).then(render).catch(failed));
+      action('retry', zh ? '重新翻譯' : en ? 'Retranslate' : 'Dịch lại', () => retry(entry.source, !entry.manual || entry.localOnly));
+      action('delete', zh ? '刪除' : en ? 'Delete' : 'Xóa', () => deleteHistory(entry.id).then(render).catch(failed));
       list.append(item);
     }
   }

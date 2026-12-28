@@ -274,3 +274,28 @@ test('failed pack setup keeps a direct local retry and the original text', async
     await ext.close();
   }
 });
+
+test('Traditional Chinese first use localizes the language pair, study settings and empty vocabulary', async () => {
+  const { chromium } = await import('@playwright/test');
+  const { DIST_DIR } = await import('./helpers');
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', locale: 'zh-TW', viewport: { width: 340, height: 720 },
+    args: ['--lang=zh-TW', '--load-extension=' + DIST_DIR, '--disable-extensions-except=' + DIST_DIR]
+  });
+  try {
+    await context.route(/^https?:/, route => route.abort());
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    const panel = await context.newPage();
+    await panel.goto(new URL('sidepanel.html', worker.url()).href);
+    await expect(panel.locator('#lbl-lang-pair')).toHaveText('繁體中文 → 英文');
+    await panel.locator('#top-tab-vocabulary').click();
+    await expect(panel.locator('#vocab-empty-state')).toContainText('尚未儲存');
+    await expect(panel.locator('#known-settings summary')).toHaveText('已學會的字詞');
+    await panel.locator('#top-tab-settings').click();
+    await expect(panel.locator('#sel-source-lang option:checked')).toHaveText('繁體中文');
+    await expect(panel.locator('#top-panel-settings')).not.toContainText(/Hard word|Hide familiar|Advanced settings/);
+    expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
+  } finally {
+    await context.close();
+  }
+});

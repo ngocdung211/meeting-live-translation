@@ -640,6 +640,17 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
 // The shared locale remains English for compatibility with older extension surfaces.
 const traditional: Record<string, string> = {
   ...UI_STRINGS.en,
+  knownSettings: '已學會的字詞', presetCustom: '自訂',
+  lblHighlightHigh: '標示較難的字詞', colHigh: '難詞顏色', readingOpacity: '標示不透明度（%）',
+  lblHardWordThreshold: '難詞分級標準', lblHardWordNumber: '難詞排名門檻',
+  hidepinyin: '隱藏熟悉字詞的拼音', hidehanViet: '隱藏熟悉字詞的漢越音',
+  lblHideFamiliar: '隱藏此級及以下的讀音', lblHidePinyinThreshold: '隱藏拼音的門檻',
+  lblHidePinyinNumber: '隱藏拼音的排名上限', lblShowInlineGloss: '在難詞下方顯示簡短釋義',
+  lblHideLookupFamiliar: '隱藏熟悉字詞的釋義', lblHideLookupThreshold: '隱藏釋義的門檻',
+  lblHideLookupNumber: '隱藏釋義的排名上限', resetAnnotations: '還原標註預設值',
+  viewGroup: '各畫面的設定', viewWeb: '網頁', cardReadings: '翻譯卡', viewPanel: '側邊欄',
+  viewMeet: '會議', viewOnly: '僅調整此畫面的顯示內容', cardChineseSize: '原文',
+  cardVietnameseSize: '譯文', secAdvanced: '進階設定',
   quickTitle: '開始使用 Duno',
   quickRead: '先離線查個字詞。閱讀中文網頁時，只要允許 Duno 存取該網站，就能看到漢語拼音。',
   quickTranslate: '想翻譯句子？開啟「翻譯」，選好語言後貼上文字。',
@@ -694,6 +705,20 @@ const traditional: Record<string, string> = {
 export function usesTraditionalChinese(locale: UiLocale): boolean {
   return locale === 'en' && typeof navigator !== 'undefined' &&
     /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language);
+}
+
+const traditionalLanguageNames: Record<string, string> = {
+  auto: '自動偵測', 'zh-TW': '繁體中文', 'zh-CN': '簡體中文',
+  en: '英文', vi: '越南文', ja: '日文', ko: '韓文', fr: '法文',
+  de: '德文', es: '西班牙文', th: '泰文'
+};
+
+export function languageLabel(
+  lang: { code: string; labelEn: string; labelVi: string },
+  locale: UiLocale
+): string {
+  if (usesTraditionalChinese(locale)) return traditionalLanguageNames[lang.code] ?? lang.labelEn;
+  return locale === 'en' ? lang.labelEn : lang.labelVi;
 }
 
 export function t(key: string, locale: UiLocale = 'vi'): string {

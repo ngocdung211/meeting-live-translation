@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { UI_STRINGS } from '../src/sidepanel/i18n';
 
 const ROOT = resolve(__dirname, '..');
 
@@ -278,5 +279,30 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     expect(upgradedEn.targetLang).toBe('zh-CN');
     expect(upgradedEn.cardHanViet).toBe(false);
     expect(upgradedEn.youtube?.hanViet).toBe(false);
+  });
+});
+
+describe('Side Panel UI_STRINGS & HTML data-i18n* parity', () => {
+  it('keeps identical non-empty keys in vi/en and covers all data-i18n* attributes in sidepanel.html', () => {
+    const viKeys = Object.keys(UI_STRINGS.vi).sort();
+    const enKeys = Object.keys(UI_STRINGS.en).sort();
+    expect(enKeys).toEqual(viKeys);
+
+    const viMap = UI_STRINGS.vi as Record<string, string>;
+    const enMap = UI_STRINGS.en as Record<string, string>;
+    for (const key of viKeys) {
+      expect(viMap[key].trim().length, `empty vi string for "${key}"`).toBeGreaterThan(0);
+      expect(enMap[key].trim().length, `empty en string for "${key}"`).toBeGreaterThan(0);
+    }
+
+    const html = readFileSync(resolve(ROOT, 'src/sidepanel/sidepanel.html'), 'utf8');
+    const htmlKeys = [
+      ...new Set([...html.matchAll(/data-i18n(?:-[a-z]+)?="([^"]+)"/g)].map((m) => m[1]))
+    ];
+    expect(htmlKeys.length).toBeGreaterThan(0);
+    const missingVi = htmlKeys.filter((k) => !(k in viMap));
+    const missingEn = htmlKeys.filter((k) => !(k in enMap));
+    expect(missingVi, 'HTML data-i18n* keys missing from vi').toEqual([]);
+    expect(missingEn, 'HTML data-i18n* keys missing from en').toEqual([]);
   });
 });

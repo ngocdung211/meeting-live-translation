@@ -343,6 +343,47 @@ it('machine-translates English senses for non-vi/non-en targets, falls back to E
   expect(translatedPhone[0]).toMatch(/^ja:/);
 });
 
+it('unifies CC-CEDICT English conversion and formats cross-references consistently', async () => {
+  const { lookupCaptionDictionary } = await import('../src/background/caption-dictionary');
+  const { localizeEntryForDisplay, toEnglishReading } = await import('../src/shared/dictionary-types');
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));
+  vi.stubGlobal('chrome', { runtime: { getURL: (path: string) => 'chrome-extension://test/' + path } });
+
+  const synthetic = {
+    word: '測試',
+    traditional: '測試',
+    simplified: '测试',
+    readings: [
+      {
+        pinyin: 'cè shì',
+        source: 'editorial' as const,
+        senses: [{ meaning: 'kiểm thử' }],
+        english: ['CL:個|个[ge4]', 'see 傳統|传统[chuan2 tong3]']
+      }
+    ]
+  };
+  const formatted = toEnglishReading(synthetic.readings[0], (m) => m.replace('傳統|传统[chuan2 tong3]', '傳統 (传统) — chuán tǒng'));
+  expect(formatted.source).toBe('cedict');
+  expect(formatted.senses).toEqual([{ meaning: 'see 傳統 (传统) — chuán tǒng' }]);
+
+  const localized = localizeEntryForDisplay(synthetic, 'en', {
+    formatMeaning: (m) => m.replace('傳統|传统[chuan2 tong3]', '傳統 (传统) — chuán tǒng')
+  });
+  expect(localized.readings[0].senses).toEqual([{ meaning: 'see 傳統 (传统) — chuán tǒng' }]);
+
+  // Real dictionary entries with reading.english must not expose raw trad|simp[num] cross-refs
+  const rawRefRe = /\p{Script=Han}+\|\p{Script=Han}+\[[a-zA-ZüÜ:0-5 ]+\]/u;
+  const candidates = ['學習', '討論', '電話', '銀行', '潛力', '二線'];
+  for (const word of candidates) {
+    const entry = await lookupCaptionDictionary(word);
+    for (const reading of entry?.readings ?? []) {
+      for (const def of reading.english ?? []) {
+        expect(def, `${word} english cross-ref`).not.toMatch(rawRefRe);
+      }
+    }
+  }
+});
+
 it('resolves longest anchor-spanning match, mixed-script boundaries, homographs, and single-char fallback', async () => {
   const { lookupCaptionDictionary, lookupDictionarySpan } = await import('../src/background/caption-dictionary');
   vi.stubGlobal('fetch', vi.fn(async () => new Response(readFileSync('public/dictionary/entries.json.gz'))));

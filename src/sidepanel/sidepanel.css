@@ -955,11 +955,13 @@ input.box-height-field {
   word-break: break-word;
 }
 .seg-vi:lang(zh-Hans),
-.pv-vi:lang(zh-Hans) {
+.pv-vi:lang(zh-Hans),
+.translate-output-text:lang(zh-Hans) {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
 }
 .seg-vi:lang(zh-Hant),
-.pv-vi:lang(zh-Hant) {
+.pv-vi:lang(zh-Hant),
+.translate-output-text:lang(zh-Hant) {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
 }
 

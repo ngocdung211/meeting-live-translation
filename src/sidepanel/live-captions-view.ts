@@ -948,7 +948,12 @@ export function createLiveCaptionsTab(
           targetNotebookUrl: typedUrl,
           useSampleIfEmpty
         });
-        if (!res?.ok) throw new Error(res?.error || 'Failed to prepare NotebookLM payload');
+        if (!res?.ok) {
+          throw new Error(
+            res?.error ||
+              (isEn ? 'Failed to prepare NotebookLM payload' : 'Không thể chuẩn bị dữ liệu NotebookLM')
+          );
+        }
 
         lastContent = res.content || lastContent;
         if (!copiedToClipboard && res.content) {
@@ -1094,7 +1099,11 @@ export function createLiveCaptionsTab(
           sessionId: targetSession.id,
           meetingCode: targetSession.meetingCode
         });
-        if (!res?.ok) throw new Error(res?.error || 'Could not generate summary');
+        if (!res?.ok) {
+          throw new Error(
+            res?.error || (isEn ? 'Could not generate summary' : 'Không thể tạo tóm tắt')
+          );
+        }
         summaryBoxEl.textContent = res.summary;
       } catch (err) {
         summaryBoxEl.textContent = `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;

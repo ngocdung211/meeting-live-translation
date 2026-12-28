@@ -503,6 +503,8 @@ describe('UX, Accessibility, Clamping & Panel Reading Blocks', () => {
       );
       expect(panelCss).toContain('PingFang SC');
       expect(panelCss).toContain('Noto Sans SC');
+      expect(panelCss).toContain('.translate-output-text:lang(zh-Hans)');
+      expect(panelCss).toContain('.translate-output-text:lang(zh-Hant)');
       expect(panelCss).toContain('Microsoft YaHei');
       expect(panelCss).toContain('.seg-vi:lang(zh-Hans)');
       expect(panelCss).toContain('.seg-vi:lang(zh-Hant)');

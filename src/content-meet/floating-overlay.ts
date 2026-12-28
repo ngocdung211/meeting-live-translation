@@ -3,6 +3,8 @@ import { CaptionLookup } from '../shared/caption-lookup';
 import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import { CaptionSentenceTranslator } from '../shared/caption-sentence-translator';
 import { type CaptionSettings, saveSettings } from '../shared/content-settings';
+import { appendTextWithClauseGaps } from '../shared/clause-gaps';
+export { appendTextWithClauseGaps };
 import {
   DEFAULT_OVERLAY_HEIGHT,
   DEFAULT_OVERLAY_WIDTH,
@@ -36,8 +38,6 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-const CLAUSE_TEXT_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
-const CJK_FULLWIDTH_PUNCT_RE = /^[，、。；？！]$/;
 const NON_CONTAINER_FULLSCREEN_TAGS = new Set([
   'VIDEO',
   'IFRAME',
@@ -88,30 +88,6 @@ export function clampBoxPosition(
     left: Math.round(Math.max(margin, Math.min(maxLeft, left))),
     top: Math.round(Math.max(margin, Math.min(maxTop, top)))
   };
-}
-
-export function appendTextWithClauseGaps(
-  container: HTMLElement,
-  text: string,
-  options: { compactCjkPunct?: boolean } = {}
-): void {
-  container.innerHTML = '';
-  const parts = text.split(CLAUSE_TEXT_SPLIT_RE);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    const isSeparator =
-      i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0;
-    const skipGap = options.compactCjkPunct && CJK_FULLWIDTH_PUNCT_RE.test(part);
-    if (isSeparator && !skipGap) {
-      const span = document.createElement('span');
-      span.className = 'mbt-clause-sep';
-      span.textContent = part;
-      container.appendChild(span);
-    } else {
-      container.appendChild(document.createTextNode(part));
-    }
-  }
 }
 
 function captureTopAnchor(container: HTMLElement): { el: HTMLElement; offset: number } | null {
@@ -1441,16 +1417,19 @@ export class FloatingSubtitleOverlay {
     }
   }
 
+  private getSpeakerSignature(seg: TranscriptSegment): string {
+    return this.settings.showSpeakerInOverlay && seg.speaker
+      ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
+      : '';
+  }
+
   private buildSegmentItemNode(seg: TranscriptSegment): HTMLElement {
     const item = document.createElement('div');
     item.className = 'mbt-item';
     item.dataset.segId = seg.id;
     item.dataset.sourceText = seg.sourceText;
 
-    const spkSig =
-      this.settings.showSpeakerInOverlay && seg.speaker
-        ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
-        : '';
+    const spkSig = this.getSpeakerSignature(seg);
     item.dataset.srcSig = `${spkSig}||${seg.sourceText}`;
     item.dataset.transSig = `${seg.translatedText || ''}||${seg.status}`;
 
@@ -1505,10 +1484,7 @@ export class FloatingSubtitleOverlay {
       existing = null;
     }
 
-    const spkSig =
-      this.settings.showSpeakerInOverlay && seg.speaker
-        ? resolveSpeakerLabel(seg.speaker, this.settings.uiLocale)
-        : '';
+    const spkSig = this.getSpeakerSignature(seg);
     const nextSrcSig = `${spkSig}||${seg.sourceText}`;
     const nextTransSig = `${seg.translatedText || ''}||${seg.status}`;
 

@@ -6,6 +6,7 @@ import {
   type DictionarySynonymGroup,
   formatHanVietLabel,
   formatMachineReadingBadge,
+  getDictionaryTargetLabels,
   localizeEntryForDisplay,
   sortDictionaryReadings
 } from '../shared/dictionary-types';
@@ -13,11 +14,7 @@ import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
 import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { speakWithNotice } from '../shared/speech';
 import { setPendingDictionaryDetails } from '../shared/storage';
-import {
-  getTargetLanguageLabel,
-  type ExtensionSettings,
-  type RuntimeMessage
-} from '../shared/types';
+import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
 import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
 export interface DictionaryDetailsViewData {
@@ -90,8 +87,10 @@ function renderReadingBlock(
   const uiLocale = en ? 'en' : 'vi';
   const isEnglishTarget = targetLang.startsWith('en');
   const isVietnameseTarget = targetLang.startsWith('vi');
-  const targetLabel = getTargetLanguageLabel(targetLang, uiLocale);
-  const targetLabelVi = targetLabel.replace(/^Tiếng/, 'tiếng');
+  const { targetLabel, targetLabelVi, translateButtonLabel } = getDictionaryTargetLabels(
+    targetLang,
+    uiLocale
+  );
 
   const block = doc.createElement('div');
   block.className = 'dict-reading-block';
@@ -142,9 +141,7 @@ function renderReadingBlock(
     const translateBtn = doc.createElement('button');
     translateBtn.type = 'button';
     translateBtn.className = 'btn btn-sm';
-    translateBtn.textContent = en
-      ? `Translate meanings to ${targetLabel}`
-      : `Dịch các nghĩa sang ${targetLabelVi}`;
+    translateBtn.textContent = translateButtonLabel;
     translateBtn.addEventListener('click', async () => {
       translateBtn.disabled = true;
       translateBtn.textContent = en ? 'Translating…' : 'Đang dịch…';

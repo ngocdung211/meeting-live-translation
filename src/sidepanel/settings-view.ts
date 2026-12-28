@@ -1,4 +1,5 @@
 import { analyzeChineseSentence, evaluateTokenVisualStyle } from '../shared/chinese-nlp';
+import { appendTextWithClauseGaps } from '../shared/clause-gaps';
 import {
   countUnicodeCharacters,
   PAGE_TRANSLATION_CONTEXT_MAX_CHARS
@@ -131,8 +132,6 @@ const PREVIEW_INLINE_GLOSS: Record<string, Record<string, string>> = {
 };
 
 const PREVIEW_PUNCT_RE = /^[，,、；;。？！?!：:]$/;
-const PREVIEW_CJK_PUNCT_RE = /^[，、。；？！]$/;
-const PREVIEW_CLAUSE_SPLIT_RE = /([。？！；，、]|[.!?;:]+(?=\s+\S)|,(?!\d)(?=\s+\S))/g;
 
 const FONT_SIZES = [
   { row: 'cardChineseSize', setting: 'cardChineseSize', sizes: [14, 16, 18, 24, 36] },
@@ -159,32 +158,6 @@ function getPreviewSamplePair(sourceLang: string, targetLang: string): { src: st
   const src = SAMPLE_PREVIEW_SRC[srcKey] || SAMPLE_PREVIEW_SRC.en;
   const trans = SAMPLE_PREVIEW_TARGET[targetLang] || SAMPLE_PREVIEW_TARGET.en;
   return { src, trans };
-}
-
-function appendPreviewClauseGaps(
-  el: HTMLElement,
-  text: string,
-  clauseGapPx: number,
-  options: { compactCjkPunct?: boolean } = {}
-): void {
-  el.innerHTML = '';
-  const parts = text.split(PREVIEW_CLAUSE_SPLIT_RE);
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (!part) continue;
-    const isSeparator =
-      i % 2 === 1 && i < parts.length - 1 && parts.slice(i + 1).join('').trim().length > 0;
-    const skipGap = options.compactCjkPunct && PREVIEW_CJK_PUNCT_RE.test(part);
-    if (isSeparator && !skipGap) {
-      const sp = document.createElement('span');
-      sp.className = 'pv-clause-sep';
-      sp.style.marginRight = `${clauseGapPx}px`;
-      sp.textContent = part;
-      el.appendChild(sp);
-    } else {
-      el.appendChild(document.createTextNode(part));
-    }
-  }
 }
 
 function formatSpeechRateLabel(rate: number): string {
@@ -375,7 +348,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       const srcLine = document.createElement('div');
       srcLine.style.fontSize = `${settings.zhFontSize}px`;
       srcLine.style.color = settings.zhColor || '#ffffff';
-      appendPreviewClauseGaps(srcLine, sample.src, clauseGap);
+      appendTextWithClauseGaps(srcLine, sample.src, {
+        className: 'pv-clause-sep',
+        marginRightPx: clauseGap
+      });
       previewBoxEl.appendChild(srcLine);
     }
 
@@ -387,7 +363,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     viLine.classList.toggle('hidden', settings.showSentenceTranslation === false);
     viLine.style.fontSize = `${settings.viFontSize}px`;
     viLine.style.color = settings.viColor || '#cbd5e1';
-    appendPreviewClauseGaps(viLine, sample.trans, clauseGap, {
+    appendTextWithClauseGaps(viLine, sample.trans, {
+      className: 'pv-clause-sep',
+      marginRightPx: clauseGap,
       compactCjkPunct: targetLang.startsWith('zh')
     });
     previewBoxEl.appendChild(viLine);

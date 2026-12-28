@@ -6,6 +6,7 @@ import type { ReadingAnnotationToken, ReadingMode, UiLocale } from '../shared/ty
 import {
   filterClassifierDefinitions,
   formatHanVietLabel,
+  toEnglishReading,
   type CharacterEntry,
   type CharacterRadical,
   type DictionaryEntry,
@@ -230,7 +231,7 @@ function toReading(
     pos: pos ?? undefined,
     source: 'wiktionary'
   }));
-  const english = definitions.length ? definitions.map((d) => d.normalize('NFC')) : undefined;
+  const english = definitions.length ? definitions.map((d) => formatDefinition(d)) : undefined;
 
   if (edited) {
     return {
@@ -873,19 +874,6 @@ export function clearTranslatedSensesCache(): void {
   translatedSensesCache.clear();
 }
 
-function toEnglishReading(reading: DictionaryReading): DictionaryReading {
-  if (reading.source === 'cedict') return { ...reading };
-  if (!reading.english?.length) return { ...reading };
-  const senses = filterClassifierDefinitions(reading.english).map((meaning) => ({
-    meaning: formatDefinition(meaning)
-  }));
-  return {
-    pinyin: reading.pinyin,
-    source: 'cedict',
-    senses
-  };
-}
-
 /**
  * Localizes Dictionary Entry readings into the target language (default Vietnamese)
  * with LRU caching: promotes offline CC-CEDICT English definitions when target is `en`,
@@ -901,7 +889,7 @@ export async function localizeDictionaryEntry(
   if (lang.startsWith('en')) {
     return {
       ...entry,
-      readings: entry.readings.map((reading) => toEnglishReading(reading))
+      readings: entry.readings.map((reading) => toEnglishReading(reading, formatDefinition))
     };
   }
 

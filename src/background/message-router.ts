@@ -177,6 +177,29 @@ function isPassThroughMessage(message: RuntimeMessage): boolean {
   );
 }
 
+function localizeOfflineEntry(
+  dictionary: BackgroundMessageRouterDeps['dictionary'],
+  entry: Parameters<typeof localizeDictionaryEntry>[0],
+  targetLang: string
+) {
+  return dictionary.localizeDictionaryEntry(entry, targetLang, async () => {
+    throw new Error('Offline lookup');
+  });
+}
+
+function localizeOnlineEntry(
+  dictionary: BackgroundMessageRouterDeps['dictionary'],
+  entry: Parameters<typeof localizeDictionaryEntry>[0],
+  targetLang: string
+) {
+  return dictionary.localizeDictionaryEntry(
+    entry,
+    targetLang,
+    async (text, sourceLang) =>
+      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang)).translatedText
+  );
+}
+
 function createSampleNotebookSession(locale: UiLocale = 'vi'): MeetingSession {
   const now = Date.now();
   const isEn = locale === 'en';
@@ -366,30 +389,22 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
       case 'LOOKUP_WORD':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = message.targetLang || settings.targetLang || 'vi';
+          const targetLang = message.targetLang || settings.targetLang || 'en';
           const uiLocale = settings.uiLocale || 'vi';
           const dictionaryEntry = await deps.dictionary
             .lookupCaptionDictionary(message.word, message.candidates, uiLocale)
             .catch(() => undefined);
           if (dictionaryEntry) {
             if (message.offlineOnly) {
-              const offlineEntry = targetLang.startsWith('en')
-                ? await deps.dictionary.localizeDictionaryEntry(
-                    dictionaryEntry,
-                    targetLang,
-                    async () => {
-                      throw new Error('Offline lookup');
-                    }
-                  )
-                : dictionaryEntry;
+              const offlineEntry = targetLang.startsWith('vi')
+                ? dictionaryEntry
+                : await localizeOfflineEntry(deps.dictionary, dictionaryEntry, targetLang);
               return { ok: true, ...offlineEntry };
             }
-            const localized = await deps.dictionary.localizeDictionaryEntry(
+            const localized = await localizeOnlineEntry(
+              deps.dictionary,
               dictionaryEntry,
-              targetLang,
-              async (text, sourceLang) =>
-                (await deps.dictionary.translateGoogleFast(text, targetLang, false, sourceLang))
-                  .translatedText
+              targetLang
             );
             return { ok: true, ...localized };
           }
@@ -425,7 +440,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
       case 'TRANSLATE_DICTIONARY_SENSES':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = message.targetLang || settings.targetLang || 'vi';
+          const targetLang = message.targetLang || settings.targetLang || 'en';
           const senses = await deps.dictionary.translateDictionarySenses(
             message.word,
             message.pinyin,
@@ -439,7 +454,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
       case 'LOOKUP_WORD_GLOSSES':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = message.targetLang || settings.targetLang || 'vi';
+          const targetLang = message.targetLang || settings.targetLang || 'en';
           const words = Array.isArray(message.words)
             ? message.words
                 .filter((entry) => typeof entry?.word === 'string' && entry.word.trim().length > 0)
@@ -467,19 +482,16 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
       case 'LOOKUP_DICTIONARY_DETAILS':
         return (async () => {
           const settings = await deps.storage.getSettings();
-          const targetLang = settings.targetLang || 'vi';
+          const targetLang = settings.targetLang || 'en';
           const uiLocale = settings.uiLocale || 'vi';
           const result = await deps.dictionary.lookupDictionaryDetails(message.query, uiLocale);
-          const entry =
-            result.entry && targetLang.startsWith('en')
-              ? await deps.dictionary.localizeDictionaryEntry(
-                  result.entry,
-                  targetLang,
-                  async () => {
-                    throw new Error('Offline lookup');
-                  }
-                )
-              : result.entry;
+          const entry = !result.entry
+            ? undefined
+            : targetLang.startsWith('en')
+              ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
+              : targetLang.startsWith('vi')
+                ? result.entry
+                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang);
           return { ok: true, ...result, ...(entry ? { entry } : {}) };
         })();
 

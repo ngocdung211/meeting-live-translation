@@ -383,8 +383,12 @@ export async function coordinatePageTranslation(
                 sourceLanguage,
                 targetLanguage,
                 signal,
+                explain,
                 includeStudy,
-                totalTimeoutMs: 12000
+                customContext,
+                firstTokenTimeoutMs: 5000,
+                totalTimeoutMs: 12000,
+                onStream
               })
             : await translatePageTextViaGemini(text, settings, {
                 requestId,

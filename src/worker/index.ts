@@ -75,6 +75,8 @@ export interface HostedTranslateRequest {
   sourceLanguage?: string;
   targetLanguage: string;
   includeStudy?: boolean;
+  explain?: boolean;
+  customContext?: string;
   maxOutputTokens?: number;
 }
 
@@ -220,20 +222,29 @@ export async function handleWorkerRequest(
 
   const targetName = getLanguagePromptName(payload.targetLanguage);
   const sourceName = payload.sourceLanguage ? getLanguagePromptName(payload.sourceLanguage) : 'auto-detected';
-  const prompt = [
-    `Translate the following ${sourceName} passage into ${targetName}.`,
-    'Return valid JSON with key "translation" (string).',
-    payload.includeStudy
-      ? 'Optionally include "vocab" (array of {term, reading, meaning}) and "nuance" (string).'
-      : '',
-    `Text:\n${payload.text}`
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const isExplain = payload.explain === true;
+  const trimmedContext = typeof payload.customContext === 'string' ? payload.customContext.trim().slice(0, 500) : '';
+  const prompt = isExplain
+    ? [
+        `Explain the meaning, grammar, idioms, and nuance of the following ${sourceName} sentence in ${targetName}.`,
+        'Be concise and helpful for a language learner.',
+        `Sentence:\n${payload.text}`
+      ].join('\n')
+    : [
+        `Translate the following ${sourceName} passage into ${targetName}.`,
+        'Return valid JSON with key "translation" (string).',
+        payload.includeStudy
+          ? 'Optionally include "vocab" (array of {term, reading, meaning}) and "nuance" (string).'
+          : '',
+        trimmedContext ? `Context:\n${trimmedContext}` : '',
+        `Text:\n${payload.text}`
+      ]
+        .filter(Boolean)
+        .join('\n');
 
   const fetchImpl = options.fetchImpl ?? fetch;
   const requestBody = JSON.stringify({
-    ...buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: true }),
+    ...buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain }),
     generationConfig: { maxOutputTokens }
   });
 

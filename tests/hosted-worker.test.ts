@@ -91,4 +91,54 @@ describe('Duno hosted AI Worker boundary', () => {
 
     expect(upstreamFetch).not.toHaveBeenCalled();
   });
+
+  it('handles live_caption and meeting_summary operations', async () => {
+    const upstreamFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 'Bản dịch tự nhiên' }] } }]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+    const env = { GEMINI_API_KEYS: 'fake-key-1' };
+
+    const captionReq = new Request('https://worker.example.test/v1/ai/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        operation: 'live_caption',
+        model: 'gemma-4-31b-it',
+        text: 'Let us sync tomorrow.',
+        sourceLanguage: 'en',
+        targetLanguage: 'vi'
+      })
+    });
+    const captionRes = await handleWorkerRequest(captionReq, env, {
+      fetchImpl: upstreamFetch as unknown as typeof fetch
+    });
+    expect(captionRes.status).toBe(200);
+    const captionJson = (await captionRes.json()) as { ok: boolean; translatedText?: string };
+    expect(captionJson.ok).toBe(true);
+    expect(captionJson.translatedText).toBe('Bản dịch tự nhiên');
+
+    const summaryReq = new Request('https://worker.example.test/v1/ai/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        operation: 'meeting_summary',
+        model: 'gemma-4-31b-it',
+        text: 'Alice: Let us sync tomorrow.\nBob: Sounds good.',
+        targetLanguage: 'vi'
+      })
+    });
+    const summaryRes = await handleWorkerRequest(summaryReq, env, {
+      fetchImpl: upstreamFetch as unknown as typeof fetch
+    });
+    expect(summaryRes.status).toBe(200);
+    const summaryJson = (await summaryRes.json()) as { ok: boolean; translatedText?: string };
+    expect(summaryJson.ok).toBe(true);
+    expect(summaryJson.translatedText).toBe('Bản dịch tự nhiên');
+  });
 });
+

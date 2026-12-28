@@ -248,6 +248,10 @@ export class LiveSessionEngine {
       if (found) targetSession = found;
     }
     const settings = await this.deps.storage.getSettings();
+    const isHostedMode = Boolean(settings.hostedAiBaseUrl?.trim());
+    if (isHostedMode && (settings.pageOnlineConsent !== true || settings.pageTranslationMode === 'local_only')) {
+      throw new Error('Remote AI processing is not authorized without online consent.');
+    }
     const summary = await this.deps.translator.generateSummary(
       targetSession.segments,
       targetSession.meetingCode,
@@ -443,10 +447,13 @@ export class LiveSessionEngine {
       await this.deps.broadcast({ type: 'SEGMENT_TRANSLATED', segment: { ...seg } });
     };
 
+    const isHostedMode = Boolean(settings.hostedAiBaseUrl?.trim());
+    const hostedAuthorized =
+      settings.pageOnlineConsent === true && settings.pageTranslationMode !== 'local_only';
     const useAI =
       job.isFinal &&
       settings.translationMode !== 'google_free' &&
-      Boolean(settings.geminiApiKey.trim());
+      (isHostedMode ? hostedAuthorized : Boolean(settings.geminiApiKey.trim()));
     const googleKey = JSON.stringify([
       job.sourceText,
       settings.sourceLang,

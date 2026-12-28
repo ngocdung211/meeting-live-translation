@@ -60,6 +60,7 @@ import {
   translateViaGoogleFast
 } from './gemini';
 import { LiveSessionEngine } from './live-session-engine';
+import { generateSummaryViaHostedAi, translateCaptionViaHostedAi } from './hosted-ai';
 import { createBackgroundMessageHandler } from './message-router';
 import {
   cancelActiveTranslations,
@@ -186,8 +187,14 @@ const liveSession = new LiveSessionEngine({
   },
   translator: {
     translateGoogle: translateViaGoogleFast,
-    translateGemini: translateViaGemini,
-    generateSummary: generateMeetingSummaryWithGemini
+    translateGemini: (text, speaker, context, settings, signal) =>
+      settings.hostedAiBaseUrl?.trim()
+        ? translateCaptionViaHostedAi(text, settings, signal)
+        : translateViaGemini(text, speaker, context, settings, signal),
+    generateSummary: (segments, meetingCode, settings) =>
+      settings.hostedAiBaseUrl?.trim()
+        ? generateSummaryViaHostedAi(segments, settings)
+        : generateMeetingSummaryWithGemini(segments, meetingCode, settings)
   },
   broadcast: broadcastMessage
 });

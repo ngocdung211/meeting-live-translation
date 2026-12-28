@@ -110,3 +110,96 @@ export async function translatePageTextViaHostedAi(
     options.signal?.removeEventListener('abort', onParentAbort);
   }
 }
+
+export async function translateCaptionViaHostedAi(
+  text: string,
+  settings: Pick<ExtensionSettings, 'hostedAiBaseUrl' | 'sourceLang' | 'targetLang' | 'liveModel'>,
+  signal?: AbortSignal
+): Promise<{ translatedText: string; engine: 'gemini' }> {
+  const baseUrl = settings.hostedAiBaseUrl?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('Hosted AI service URL is not configured.');
+  }
+  const model = settings.liveModel || GEMINI_MODELS[0];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HOSTED_AI_TIMEOUT_MS);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+
+  try {
+    const body: HostedTranslateRequest = {
+      operation: 'live_caption',
+      model,
+      text,
+      sourceLanguage: settings.sourceLang,
+      targetLanguage: settings.targetLang
+    };
+    const response = await fetch(`${baseUrl}/v1/ai/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      credentials: 'omit',
+      redirect: 'error'
+    });
+    if (!response.ok) {
+      throw new Error(`Hosted AI caption translation failed (${response.status})`);
+    }
+    const data = (await response.json()) as HostedTranslateResponse;
+    if (!data.ok || !data.translatedText?.trim()) {
+      throw new Error(data.error || 'Hosted AI caption translation returned empty result');
+    }
+    return { translatedText: data.translatedText.trim(), engine: 'gemini' };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+export async function generateSummaryViaHostedAi(
+  segments: Array<{ speaker?: string; sourceText: string; translatedText?: string }>,
+  settings: Pick<ExtensionSettings, 'hostedAiBaseUrl' | 'targetLang' | 'liveModel'>
+): Promise<string> {
+  const baseUrl = settings.hostedAiBaseUrl?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    throw new Error('Hosted AI service URL is not configured.');
+  }
+  const transcript = segments
+    .map((s) => `${s.speaker ? `${s.speaker}: ` : ''}${s.sourceText}${s.translatedText ? ` (${s.translatedText})` : ''}`)
+    .join('\n')
+    .slice(0, 4800);
+  if (!transcript.trim()) {
+    throw new Error('No transcript segments available to summarize.');
+  }
+  const model = settings.liveModel || GEMINI_MODELS[0];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HOSTED_AI_TIMEOUT_MS);
+
+  try {
+    const body: HostedTranslateRequest = {
+      operation: 'meeting_summary',
+      model,
+      text: transcript,
+      targetLanguage: settings.targetLang
+    };
+    const response = await fetch(`${baseUrl}/v1/ai/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      credentials: 'omit',
+      redirect: 'error'
+    });
+    if (!response.ok) {
+      throw new Error(`Hosted AI summary failed (${response.status})`);
+    }
+    const data = (await response.json()) as HostedTranslateResponse;
+    if (!data.ok || !data.translatedText?.trim()) {
+      throw new Error(data.error || 'Hosted AI summary returned empty result');
+    }
+    return data.translatedText.trim();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

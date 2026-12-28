@@ -1,0 +1,11 @@
+name = "duno-ai-worker"
+main = "src/worker/index.ts"
+compatibility_date = "2026-01-01"
+
+# Cloudflare Workers Free tier configuration (zero recurring cost, no paid bindings).
+# Secrets (GEMINI_API_KEYS) must be provisioned via `npx wrangler secret put GEMINI_API_KEYS`,
+# never committed to this file or repository.
+[vars]
+DAILY_QUOTA_LIMIT = "1500"
+MINUTE_QUOTA_LIMIT = "15"
+IP_MINUTE_LIMIT = "10"

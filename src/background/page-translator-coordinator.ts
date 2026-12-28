@@ -377,31 +377,33 @@ export async function coordinatePageTranslation(
           );
           if (!last.ok) localFailure = last;
         } else if (provider === 'gemini') {
-          last = isHostedMode
-            ? await translatePageTextViaHostedAi(text, settings, {
-                requestId,
-                sourceLanguage,
-                targetLanguage,
-                signal,
-                explain,
-                includeStudy,
-                customContext,
-                firstTokenTimeoutMs: 5000,
-                totalTimeoutMs: 12000,
-                onStream
-              })
-            : await translatePageTextViaGemini(text, settings, {
-                requestId,
-                sourceLanguage,
-                targetLanguage,
-                signal,
-                explain,
-                includeStudy,
-                customContext,
-                firstTokenTimeoutMs: 5000,
-                totalTimeoutMs: 12000,
-                onStream
-              });
+          const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
+          last =
+            isHostedMode || !isDevBuild
+              ? await translatePageTextViaHostedAi(text, settings, {
+                  requestId,
+                  sourceLanguage,
+                  targetLanguage,
+                  signal,
+                  explain,
+                  includeStudy,
+                  customContext,
+                  firstTokenTimeoutMs: 5000,
+                  totalTimeoutMs: 12000,
+                  onStream
+                })
+              : await translatePageTextViaGemini(text, settings, {
+                  requestId,
+                  sourceLanguage,
+                  targetLanguage,
+                  signal,
+                  explain,
+                  includeStudy,
+                  customContext,
+                  firstTokenTimeoutMs: 5000,
+                  totalTimeoutMs: 12000,
+                  onStream
+                });
         } else {
           try {
             const googleResult = await translateWithGoogle(text, {

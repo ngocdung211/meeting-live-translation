@@ -667,31 +667,38 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   async function checkKey(keyId: string): Promise<void> {
-    const settings = getSettings();
-    if (!settings?.geminiKeys?.some(key => key.id === keyId && key.enabled)) return;
-    if (keyResults.get(keyId)?.kind === 'testing') return;
-    const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
-    if (!GEMINI_MODELS.includes(model)) return;
-    keyResults.set(keyId, { kind: 'testing' });
-    renderKeys(settings);
-    try {
-      const result = await chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', keyId, model });
-      keyResults.set(keyId, {
-        kind: 'result',
-        model,
-        latencyMs: result.latencyMs,
-        ok: Boolean(result.ok),
-        error: result.error
-      });
-    } catch {
-      keyResults.set(keyId, { kind: 'conn_failed' });
+    if (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true) {
+      const settings = getSettings();
+      if (!settings?.geminiKeys?.some(key => key.id === keyId && key.enabled)) return;
+      if (keyResults.get(keyId)?.kind === 'testing') return;
+      const model = (document.getElementById('sel-live-model') as HTMLSelectElement).value;
+      if (!GEMINI_MODELS.includes(model)) return;
+      keyResults.set(keyId, { kind: 'testing' });
+      renderKeys(settings);
+      try {
+        const result = await chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', keyId, model });
+        keyResults.set(keyId, {
+          kind: 'result',
+          model,
+          latencyMs: result.latencyMs,
+          ok: Boolean(result.ok),
+          error: result.error
+        });
+      } catch {
+        keyResults.set(keyId, { kind: 'conn_failed' });
+      }
+      renderKeys(getSettings());
     }
-    renderKeys(getSettings());
   }
 
   function renderKeys(current: ExtensionSettings): void {
     const list = document.getElementById('key-list')!;
     list.replaceChildren();
+    if (!(typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)) {
+      const keySection = document.getElementById('inp-api-key')?.closest('.setting-group, .card, section, div');
+      if (keySection instanceof HTMLElement) keySection.hidden = true;
+      return;
+    }
     const keys = current.geminiKeys ?? [];
     keys.forEach((key, index) => {
       const row = document.createElement('div');

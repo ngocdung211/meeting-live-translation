@@ -9,6 +9,7 @@
     "check:full": "npm run check && npm run test:e2e",
     "check:guardrails": "node scripts/check-guardrails.mjs",
     "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --profile=development",
     "build:mobile": "node scripts/build-mobile.mjs",
     "build:mobile:check": "node scripts/build-mobile.mjs --check",
     "build:userscript": "node scripts/build-userscript.mjs",

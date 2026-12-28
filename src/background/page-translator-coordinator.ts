@@ -27,6 +27,7 @@ import type {
   RuntimeMessage
 } from '../shared/types';
 import { translatePageTextViaGemini } from './gemini';
+import { translatePageTextViaHostedAi } from './hosted-ai';
 import { openSidePanelWithPending } from './side-panel';
 
 const OFFSCREEN_DOCUMENT_PATH = 'offscreen.html';
@@ -305,13 +306,22 @@ export async function coordinatePageTranslation(
       error: locale === 'en' ? 'Site blocked.' : 'Trang web đã bị chặn.' };
   }
 
+  const isHostedMode = Boolean(settings.hostedAiBaseUrl?.trim());
+  const hasOnlineConsent = isHostedMode
+    ? settings.pageHostedConsent === true
+    : settings.pageOnlineConsent === true;
   const explain = message.explain === true;
-  if (explain && (localOnly || settings.pageOnlineConsent !== true)) {
+  if (explain && (localOnly || !hasOnlineConsent)) {
     return failure('CONSENT_REQUIRED');
   }
   // Legacy explicit one-shot Gemini consent never authorizes automatic fallback.
   const explicit = message.mode === 'remote_fallback';
-  if (explicit && (localOnly || settings.pageOnlineConsent === false || !message.allowRemoteFallback)) {
+  if (
+    explicit &&
+    (localOnly ||
+      (isHostedMode ? settings.pageHostedConsent !== true : settings.pageOnlineConsent === false) ||
+      !message.allowRemoteFallback)
+  ) {
     return failure('CONSENT_REQUIRED');
   }
   const { includeStudy, customContext, contextHash } = resolveStudyAndContext(
@@ -322,7 +332,7 @@ export async function coordinatePageTranslation(
   );
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
-    : localOnly || settings.pageOnlineConsent !== true ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
+    : localOnly || !hasOnlineConsent ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
   const controller = new AbortController();
   const signal = controller.signal;
   activeControllers.set(requestId, controller);
@@ -367,18 +377,27 @@ export async function coordinatePageTranslation(
           );
           if (!last.ok) localFailure = last;
         } else if (provider === 'gemini') {
-          last = await translatePageTextViaGemini(text, settings, {
-            requestId,
-            sourceLanguage,
-            targetLanguage,
-            signal,
-            explain,
-            includeStudy,
-            customContext,
-            firstTokenTimeoutMs: 5000,
-            totalTimeoutMs: 12000,
-            onStream
-          });
+          last = isHostedMode
+            ? await translatePageTextViaHostedAi(text, settings, {
+                requestId,
+                sourceLanguage,
+                targetLanguage,
+                signal,
+                includeStudy,
+                totalTimeoutMs: 12000
+              })
+            : await translatePageTextViaGemini(text, settings, {
+                requestId,
+                sourceLanguage,
+                targetLanguage,
+                signal,
+                explain,
+                includeStudy,
+                customContext,
+                firstTokenTimeoutMs: 5000,
+                totalTimeoutMs: 12000,
+                onStream
+              });
         } else {
           try {
             const googleResult = await translateWithGoogle(text, {

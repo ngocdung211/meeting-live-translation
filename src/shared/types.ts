@@ -285,6 +285,8 @@ export interface ExtensionSettings {
   webLearningEnabled: boolean;
   pageTranslationMode?: PageTranslationMode;
   pageOnlineConsent?: boolean;
+  pageHostedConsent?: boolean;
+  hostedAiBaseUrl?: string;
   pageTranslationIncludeStudy?: boolean;
   pageTranslationContext?: string;
   localOnlySites?: string[];

@@ -1,0 +1,112 @@
+import {
+  formatPageTranslationError,
+  formatPageTranslationProviderLabel,
+  type PageTranslationResult
+} from '../shared/page-translation';
+import { ExtensionSettings, GEMINI_MODELS } from '../shared/types';
+import type { HostedTranslateRequest, HostedTranslateResponse } from '../worker/index';
+
+const HOSTED_AI_TIMEOUT_MS = 12_000;
+
+export async function translatePageTextViaHostedAi(
+  text: string,
+  settings: Pick<ExtensionSettings, 'hostedAiBaseUrl' | 'uiLocale'>,
+  options: {
+    requestId: string;
+    sourceLanguage: string;
+    targetLanguage: string;
+    signal?: AbortSignal;
+    includeStudy?: boolean;
+    totalTimeoutMs?: number;
+  }
+): Promise<PageTranslationResult> {
+  const baseUrl = settings.hostedAiBaseUrl?.trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    return {
+      ok: false,
+      requestId: options.requestId,
+      code: 'REMOTE_ERROR',
+      error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+    };
+  }
+
+  const model = GEMINI_MODELS[0];
+
+  const controller = new AbortController();
+  const timeoutMs = options.totalTimeoutMs ?? HOSTED_AI_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', onParentAbort, { once: true });
+
+  try {
+    const body: HostedTranslateRequest = {
+      operation: 'page_translate',
+      model,
+      text,
+      sourceLanguage: options.sourceLanguage,
+      targetLanguage: options.targetLanguage,
+      ...(options.includeStudy ? { includeStudy: true } : {})
+    };
+
+    const response = await fetch(`${baseUrl}/v1/ai/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+      credentials: 'omit',
+      redirect: 'error'
+    });
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        requestId: options.requestId,
+        code: 'REMOTE_ERROR',
+        error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+      };
+    }
+
+    const data = (await response.json()) as HostedTranslateResponse;
+    if (!data.ok || !data.translatedText?.trim()) {
+      return {
+        ok: false,
+        requestId: options.requestId,
+        code: 'REMOTE_ERROR',
+        error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+      };
+    }
+
+    const resolvedModel = data.model || model;
+    return {
+      ok: true,
+      requestId: options.requestId,
+      sourceText: text,
+      translatedText: data.translatedText.trim(),
+      ...(data.vocab?.length ? { vocab: data.vocab } : {}),
+      ...(data.nuance ? { nuance: data.nuance } : {}),
+      sourceLanguage: options.sourceLanguage,
+      targetLanguage: options.targetLanguage,
+      provider: 'gemini',
+      model: resolvedModel,
+      providerLabel: formatPageTranslationProviderLabel('gemini', settings.uiLocale, resolvedModel)
+    };
+  } catch (err) {
+    if (options.signal?.aborted || (err instanceof Error && err.name === 'AbortError' && options.signal?.aborted)) {
+      return {
+        ok: false,
+        requestId: options.requestId,
+        code: 'CANCELLED',
+        error: formatPageTranslationError('CANCELLED', settings.uiLocale)
+      };
+    }
+    return {
+      ok: false,
+      requestId: options.requestId,
+      code: 'REMOTE_ERROR',
+      error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+    };
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', onParentAbort);
+  }
+}

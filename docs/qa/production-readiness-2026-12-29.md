@@ -1,5 +1,7 @@
 # Duno production readiness - 2026-12-29 (Taipei)
 
+> **Historical baseline.** See the [Linux verification and current decision](linux-2026-12-29.md) for the pushed branch, fixes, screenshots and remaining blockers.
+
 ## Decision
 
 **NO-GO.** The production package builds and most Chromium fixture E2Es pass, but the release gates are not satisfied. Do not publish, merge, or deploy this branch. The branch is local only: GitHub authentication was unavailable, so no remote commit or review link can be verified.

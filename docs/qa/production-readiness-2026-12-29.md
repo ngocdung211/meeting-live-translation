@@ -23,6 +23,9 @@ Verification completed:
 - `npm.cmd run typecheck` — **Pass**.
 - `npm.cmd run check:guardrails` — **Pass**.
 - `git diff --check` — **Pass**.
+- Default regressions in `tests/workspace-store.test.ts` — **Pass**, 7 tests. New installs show all Chinese words, use Pinyin on sites without a saved preference, and keep Hán Việt off by default. An explicit saved site mode still takes precedence.
+- Focused `npm.cmd exec vitest -- run tests/workspace-store.test.ts --reporter=dot` — **Pass**.
+- `npm.cmd run typecheck` after the default changes — **Pass**.
 
 ## Failed and blocked checks
 
@@ -36,7 +39,7 @@ Verification completed:
 
 ## Product issues found by static inspection
 
-The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested Gemini Lite automatic default and removal of user-facing model/key controls. The current baseline HSK hiding threshold is 150. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet fix them.
+The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested Gemini Lite automatic default and removal of user-facing model/key controls. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet fix them.
 
 ## Evidence limitations
 

@@ -190,7 +190,7 @@ export function getReadingModeForHost(
   const normalized = host ? normalizeSiteHostname(host) : null;
   if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
   const mode = settings.siteReadingModes?.[normalized];
-  return isActiveReadingMode(mode) ? mode : 'off';
+  return isActiveReadingMode(mode) ? mode : 'pinyin';
 }
 
 export interface SavedNotebookInfo {
@@ -340,7 +340,7 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   cardWidth: 390,
   cardIconSize: 34,
   cardPinyin: true,
-  cardHanViet: true,
+  cardHanViet: false,
   cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
@@ -415,7 +415,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   cardWidth: 390,
   cardIconSize: 34,
   cardPinyin: true,
-  cardHanViet: true,
+  cardHanViet: false,
   cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
@@ -434,7 +434,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   clauseGapPx: 22,
   sentencesPerBlock: 2,
   minBlockUnits: 12,
-  hidePinyinThreshold: 150,
+  hidePinyinThreshold: 0,
   hideLookupThreshold: 150,
   enableLevelColor: true,
   highLevelThreshold: 600,

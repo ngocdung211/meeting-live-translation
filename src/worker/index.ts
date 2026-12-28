@@ -66,8 +66,10 @@ export interface WorkerRequestOptions {
   onMetric?: (metric: WorkerMetric) => void;
 }
 
+export type HostedAiOperation = 'page_translate' | 'live_caption' | 'meeting_summary';
+
 export interface HostedTranslateRequest {
-  operation: 'page_translate';
+  operation: HostedAiOperation;
   model: string;
   text: string;
   sourceLanguage?: string;
@@ -154,7 +156,8 @@ export async function handleWorkerRequest(
     return jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Invalid JSON body' }, 400);
   }
 
-  if (payload.operation !== 'page_translate') {
+  const supportedOperations: HostedAiOperation[] = ['page_translate', 'live_caption', 'meeting_summary'];
+  if (typeof payload.operation !== 'string' || !supportedOperations.includes(payload.operation as HostedAiOperation)) {
     return jsonResponse({ ok: false, code: 'UNSUPPORTED_OPERATION', error: 'Unsupported operation' }, 400);
   }
   if (typeof payload.model !== 'string' || !GEMINI_MODELS.includes(payload.model)) {

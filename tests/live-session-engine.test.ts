@@ -616,5 +616,135 @@ describe('LiveSessionEngine', () => {
     expect(demoSpeakersVi).toContain('陳總監 (Giám đốc Trần)');
     expect(demoSpeakersVi).toContain('Bạn');
   });
+
+  it('uses hosted AI enhancement without geminiApiKey when pageOnlineConsent is true, and falls back to Google on failure', async () => {
+    let failGemini = false;
+    const { engine, translator, segmentUpdates } = createHarness({
+      settings: {
+        translationMode: 'hybrid',
+        geminiApiKey: '',
+        hostedAiBaseUrl: 'https://worker.example.test',
+        pageOnlineConsent: true
+      },
+      gemini: async (text) => {
+        if (failGemini) throw new Error('429 Too Many Requests');
+        return { translatedText: `HostedAI:${text}`, engine: 'gemini' as const };
+      }
+    });
+
+    await engine.upsertSegment({
+      id: 'seg-hosted-1',
+      meetingCode: 'meet-hosted',
+      speaker: 'Alice',
+      sourceText: 'Hello team',
+      isFinal: true,
+      timestamp: 1000
+    });
+
+    expect(translator.translateGemini).toHaveBeenCalledTimes(1);
+    expect(segmentUpdates('seg-hosted-1').at(-1)).toMatchObject({
+      translatedText: 'HostedAI:Hello team',
+      engine: 'gemini',
+      status: 'done'
+    });
+
+    failGemini = true;
+    await engine.upsertSegment({
+      id: 'seg-hosted-2',
+      meetingCode: 'meet-hosted',
+      speaker: 'Bob',
+      sourceText: 'Fallback test',
+      isFinal: true,
+      timestamp: 2000
+    });
+
+    expect(translator.translateGemini).toHaveBeenCalledTimes(2);
+    expect(segmentUpdates('seg-hosted-2').at(-1)).toMatchObject({
+      translatedText: 'G:Fallback test',
+      engine: 'google_fast',
+      status: 'done'
+    });
+  });
+
+  it('blocks hosted AI enhancement and summary when pageOnlineConsent is missing or pageTranslationMode is local_only', async () => {
+    const { engine, translator, segmentUpdates, storedSession: getStoredSession } = (() => {
+      const h = createHarness({
+        settings: {
+          translationMode: 'hybrid',
+          geminiApiKey: '',
+          hostedAiBaseUrl: 'https://worker.example.test',
+          pageOnlineConsent: false
+        }
+      });
+      return { ...h, storedSession: () => h.storage.getStoredSession() };
+    })();
+
+    await engine.upsertSegment({
+      id: 'seg-no-consent',
+      meetingCode: 'meet-auth',
+      speaker: 'Alice',
+      sourceText: 'Private note',
+      isFinal: true,
+      timestamp: 1000
+    });
+
+    expect(translator.translateGemini).not.toHaveBeenCalled();
+    expect(segmentUpdates('seg-no-consent').at(-1)).toMatchObject({
+      translatedText: 'G:Private note',
+      engine: 'google_fast',
+      status: 'done'
+    });
+
+    await expect(engine.generateSummary({ meetingCode: 'meet-auth' })).rejects.toThrow(/consent|authorized/i);
+    expect(translator.generateSummary).not.toHaveBeenCalled();
+    expect((await getStoredSession())?.aiSummary).toBeUndefined();
+  });
+
+  it('preserves existing session when generateSummary fails and aborts in-flight hosted AI on revocation', async () => {
+    let abortedSignal: AbortSignal | undefined;
+    let resolveGemini: ((val: TranslationResult) => void) | undefined;
+
+    const h = createHarness({
+      settings: {
+        translationMode: 'hybrid',
+        geminiApiKey: '',
+        hostedAiBaseUrl: 'https://worker.example.test',
+        pageOnlineConsent: true
+      },
+      gemini: (_text, _speaker, _ctx, _s, signal) => {
+        abortedSignal = signal;
+        return new Promise<TranslationResult>((resolve) => {
+          resolveGemini = resolve;
+        });
+      },
+      summary: async () => {
+        throw new Error('503 Service Unavailable');
+      }
+    });
+
+    const pending = h.engine.upsertSegment({
+      id: 'seg-revoke',
+      meetingCode: 'meet-revoke',
+      speaker: 'Alice',
+      sourceText: 'In flight',
+      isFinal: true,
+      timestamp: 1000
+    });
+
+    await vi.waitFor(() => {
+      expect(h.translator.translateGemini).toHaveBeenCalledTimes(1);
+    });
+
+    h.engine.handleLanguageChanged();
+    expect(abortedSignal?.aborted).toBe(true);
+    resolveGemini?.({ translatedText: 'Late', engine: 'gemini' });
+    await pending;
+
+    await expect(h.engine.generateSummary({ meetingCode: 'meet-revoke' })).rejects.toThrow('503 Service Unavailable');
+    const state = await h.engine.getSessionState('meet-revoke');
+    expect(state.session?.segments.length).toBe(1);
+    expect(state.session?.aiSummary).toBeUndefined();
+  });
 });
+
 

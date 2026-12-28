@@ -8,6 +8,7 @@ import { defaultSitePermissions, formatOriginHost } from '../shared/site-permiss
 import { listChineseVoices } from '../shared/speech';
 import {
   saveSettings,
+  resetSiteReadingMode,
   setSiteBlacklist,
   setSiteReadingMode,
   setTranslationMode
@@ -386,10 +387,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const resetAllBtn = document.getElementById('btn-reset-all-reading-modes') as HTMLButtonElement | null;
     if (!listEl) return;
 
-    const normalizedMap = new Map<string, Exclude<ReadingMode, 'off'>>();
+    const normalizedMap = new Map<string, ReadingMode>();
     for (const [rawHost, mode] of Object.entries(s.siteReadingModes || {})) {
       const host = normalizeSiteHostname(rawHost);
-      if (!host || !isActiveReadingMode(mode)) continue;
+      if (!host || (mode !== 'off' && !isActiveReadingMode(mode))) continue;
       normalizedMap.set(host, mode);
     }
     const entries = Array.from(normalizedMap.entries()).sort(([a], [b]) => a.localeCompare(b));
@@ -424,7 +425,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         isEn ? `Reading Mode for ${host}` : `Chế độ đọc cho ${host}`
       );
 
-      for (const choice of ACTIVE_READING_MODES) {
+      for (const choice of ['off', ...ACTIVE_READING_MODES] as ReadingMode[]) {
         const option = document.createElement('option');
         option.value = choice;
         option.textContent = readingModeLabel(choice);
@@ -433,7 +434,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       modeSelect.value = mode;
       modeSelect.addEventListener('change', async () => {
         const nextMode = modeSelect.value;
-        if (!isActiveReadingMode(nextMode)) return;
+        if (nextMode !== 'off' && !isActiveReadingMode(nextMode)) return;
         const next = await setSiteReadingMode(host, nextMode);
         setSettings(next);
         const activeSiteState = getActiveSiteState();
@@ -456,7 +457,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         isEn ? `Reset Reading Mode for ${host}` : `Đặt lại chế độ đọc cho ${host}`
       );
       resetBtn.addEventListener('click', async () => {
-        const next = await setSiteReadingMode(host, 'off');
+        const next = await resetSiteReadingMode(host);
         setSettings(next);
         const activeSiteState = getActiveSiteState();
         if (activeSiteState.supported && activeSiteState.hostname === host) {

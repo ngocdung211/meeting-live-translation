@@ -87,7 +87,7 @@ describe('Site hostname normalization, Reading Mode & Site Blacklist storage', (
     await setSiteReadingMode('zh.wikipedia.org', 'off');
     settings = await getSettings();
     expect(getReadingModeForHost(settings, 'zh.wikipedia.org')).toBe('off');
-    expect(settings.siteReadingModes['zh.wikipedia.org']).toBeUndefined();
+    expect(settings.siteReadingModes['zh.wikipedia.org']).toBe('off');
   });
 });
 
@@ -264,7 +264,7 @@ describe('Background Current Site handlers', () => {
       supported: true,
       tabId: 10,
       hasSiteAccess: true,
-      readingMode: 'off',
+      readingMode: 'pinyin',
       blacklisted: false
     });
 

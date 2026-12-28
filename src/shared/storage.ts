@@ -111,8 +111,8 @@ export function detectBrowserUiLanguage(): string {
 
 /**
  * Builds first-run defaults from the browser UI language:
- * `vi*` starts in Vietnamese with Hán Việt enabled across card/reading/caption/YouTube views;
- * all other locales start in English with English target and Hán Việt off.
+ * `vi*` starts in Vietnamese and all other locales start in English. Hán Việt stays off
+ * for new users in every locale and can be enabled in reading preferences.
  */
 export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSettings {
   const lang = (browserLang ?? detectBrowserUiLanguage()).trim().toLowerCase();
@@ -122,11 +122,11 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
     uiLocale: isVietnamese ? 'vi' : 'en',
     sourceLang: 'zh-TW',
     targetLang: isVietnamese ? 'vi' : 'en',
-    cardHanViet: isVietnamese,
+    cardHanViet: false,
     readingAppearance: normalizeReadingAppearance({
       ...DEFAULT_SETTINGS.readingAppearance,
-      translateHanViet: isVietnamese,
-      captionHanViet: isVietnamese,
+      translateHanViet: false,
+      captionHanViet: false,
       filterPinyin: DEFAULT_SETTINGS.hidePinyinThreshold > 0,
       rankLimit: DEFAULT_SETTINGS.hidePinyinThreshold,
       highlightRank: DEFAULT_SETTINGS.enableLevelColor
@@ -138,7 +138,7 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
       enabled: DEFAULT_SETTINGS.showFloatingBox,
       pinyin: DEFAULT_SETTINGS.showPinyin,
       hideNative: DEFAULT_SETTINGS.hideNativeCaptions,
-      hanViet: isVietnamese
+      hanViet: false
     }
   };
 }
@@ -272,11 +272,22 @@ export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promis
   const nextWrite = lastSettingsWrite.then(async () => {
     const current = await getSettings();
     const nextModes = { ...(current.siteReadingModes || {}) };
-    if (mode === 'off') {
-      delete nextModes[host];
-    } else {
-      nextModes[host] = mode;
-    }
+    nextModes[host] = mode;
+    const next = { ...current, siteReadingModes: nextModes };
+    await kvSet({ [SETTINGS_KEY]: next });
+    return next;
+  });
+  lastSettingsWrite = nextWrite.catch(() => {});
+  return nextWrite;
+}
+
+export function resetSiteReadingMode(hostOrUrl: string): Promise<ExtensionSettings> {
+  const host = normalizeSiteHostname(hostOrUrl);
+  if (!host) return getSettings();
+  const nextWrite = lastSettingsWrite.then(async () => {
+    const current = await getSettings();
+    const nextModes = { ...(current.siteReadingModes || {}) };
+    delete nextModes[host];
     const next = { ...current, siteReadingModes: nextModes };
     await kvSet({ [SETTINGS_KEY]: next });
     return next;

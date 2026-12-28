@@ -23,6 +23,8 @@ Verification completed:
 - `npm.cmd run typecheck` — **Pass**.
 - `npm.cmd run check:guardrails` — **Pass**.
 - `git diff --check` — **Pass**.
+- Settings and reading-mode regressions after changing defaults — **Pass**, 46 tests across four files (`settings-panel`, `i18n-defaults`, `workspace-store`, and `background-site-dictionary`).
+- `npm.cmd run typecheck` after the changes — **Pass**.
 - Default regressions in `tests/workspace-store.test.ts` — **Pass**, 7 tests. New installs show all Chinese words, use Pinyin on sites without a saved preference, and keep Hán Việt off by default. An explicit saved site mode still takes precedence.
 - Focused `npm.cmd exec vitest -- run tests/workspace-store.test.ts --reporter=dot` — **Pass**.
 - `npm.cmd run typecheck` after the default changes — **Pass**.
@@ -39,7 +41,7 @@ Verification completed:
 
 ## Product issues found by static inspection
 
-The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested Gemini Lite automatic default and removal of user-facing model/key controls. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet fix them.
+The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested Gemini Lite automatic default and removal of user-facing model/key controls. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet fix them. Fresh defaults now leave Chinese words visible, turn Hán Việt off in every locale, and use Pinyin for sites without a saved mode. An explicit saved per-site Off remains off. Reset removes the site override and returns to the Pinyin default.
 
 ## Evidence limitations
 

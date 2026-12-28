@@ -187,11 +187,7 @@ export function createCurrentSiteBar(store: WorkspaceStore): CurrentSiteBarContr
           });
           const settings = store.getSettings();
           const nextModes = { ...(settings.siteReadingModes || {}) };
-          if (nextMode === 'off') {
-            delete nextModes[activeHost];
-          } else {
-            nextModes[activeHost] = nextMode;
-          }
+          nextModes[activeHost] = nextMode;
           store.setSettings({ ...settings, siteReadingModes: nextModes });
           const menu = btn.closest('details');
           if (menu?.open) {

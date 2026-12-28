@@ -190,7 +190,7 @@ export function getReadingModeForHost(
   const normalized = host ? normalizeSiteHostname(host) : null;
   if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
   const mode = settings.siteReadingModes?.[normalized];
-  return isActiveReadingMode(mode) ? mode : 'pinyin';
+  return mode === 'off' || isActiveReadingMode(mode) ? mode : 'pinyin';
 }
 
 export interface SavedNotebookInfo {

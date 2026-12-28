@@ -192,10 +192,10 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
       expect(settings.uiLocale).toBe('vi');
       expect(settings.sourceLang).toBe('zh-TW');
       expect(settings.targetLang).toBe('vi');
-      expect(settings.cardHanViet).toBe(true);
-      expect(settings.readingAppearance?.translateHanViet).toBe(true);
-      expect(settings.readingAppearance?.captionHanViet).toBe(true);
-      expect(settings.youtube?.hanViet).toBe(true);
+      expect(settings.cardHanViet).toBe(false);
+      expect(settings.readingAppearance?.translateHanViet).toBe(false);
+      expect(settings.readingAppearance?.captionHanViet).toBe(false);
+      expect(settings.youtube?.hanViet).toBe(false);
     }
   });
 
@@ -251,7 +251,7 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     const upgradedLegacy = await (await import('../src/shared/storage')).getSettings();
     expect(upgradedLegacy.uiLocale).toBe('vi');
     expect(upgradedLegacy.targetLang).toBe('vi');
-    expect(upgradedLegacy.cardHanViet).toBe(true);
+    expect(upgradedLegacy.cardHanViet).toBe(false);
     expect(upgradedLegacy.geminiApiKey).toBe('legacy-key');
 
     // Existing English user upgrading on a Vietnamese browser keeps English settings intact.

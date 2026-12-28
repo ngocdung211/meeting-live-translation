@@ -696,8 +696,8 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const list = document.getElementById('key-list')!;
     list.replaceChildren();
     if (!(typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)) {
-      const keySection = document.getElementById('inp-api-key')?.closest('.setting-group, .card, section, div');
-      if (keySection instanceof HTMLElement) keySection.hidden = true;
+      const aiSettings = document.getElementById('ai-settings');
+      if (aiSettings instanceof HTMLElement) aiSettings.hidden = true;
       return;
     }
     const keys = current.geminiKeys ?? [];
@@ -1748,12 +1748,19 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   };
 
   const focusAiSettings = (): void => {
+    const details = document.getElementById('ai-settings') as HTMLDetailsElement | null;
+    if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+      if (details) {
+        details.open = false;
+        details.hidden = true;
+      }
+      return;
+    }
     const search = document.querySelector<HTMLInputElement>('#settings-search');
     if (search) {
       search.value = '';
       search.dispatchEvent(new Event('input'));
     }
-    const details = document.getElementById('ai-settings') as HTMLDetailsElement | null;
     if (details) {
       details.open = true;
       details.scrollIntoView?.({ block: 'start' });
@@ -1761,7 +1768,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const target =
       (document.getElementById('inp-api-key') as HTMLElement | null) ||
       document.querySelector<HTMLElement>('#key-list button');
-    target?.focus();
+    requestAnimationFrame(() => {
+      if (target?.isConnected && !target.closest('[hidden]')) target.focus();
+    });
   };
 
   const renderSiteAccessSettings = async (): Promise<void> => {

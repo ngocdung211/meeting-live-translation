@@ -818,9 +818,9 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await panel.locator('#btn-ui-lang').click();
     }
     await expect(panel.locator('#settings-search')).toHaveAccessibleName('Search settings');
-    await panel.locator('#ai-settings summary').click();
-    await expect(panel.locator('#inp-api-key')).toBeVisible();
-    await expect(panel.locator('#sel-live-model')).toBeVisible();
+    await expect(panel.locator('#ai-settings')).toBeHidden();
+    await expect(panel.locator('#inp-api-key')).toBeHidden();
+    await expect(panel.locator('#sel-live-model')).toBeHidden();
     await panel.close();
   });
 
@@ -1084,15 +1084,15 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     const ctx = panel.locator('#inp-page-translation-context');
     await expect(ctx).toHaveAttribute('maxlength', '1500');
 
-    // Verify SETTINGS_FOCUS_REQUESTED opens AI settings and focuses #inp-api-key
+    // Production builds keep user-facing model and key controls unavailable.
     await panel.locator('#top-tab-translate').click();
     await worker.evaluate(() => chrome.runtime.sendMessage({
       type: 'SETTINGS_FOCUS_REQUESTED',
       section: 'ai'
     }));
     await expect(panel.locator('#top-panel-settings')).toBeVisible();
-    await expect(panel.locator('#ai-settings')).toHaveJSProperty('open', true);
-    await expect(panel.locator('#inp-api-key')).toBeFocused();
+    await expect(panel.locator('#ai-settings')).toBeHidden();
+    await expect(panel.locator('#inp-api-key')).toBeHidden();
 
     // Verify SETTINGS_FOCUS_REQUESTED opens page translation settings and focuses mode select
     await worker.evaluate(() => chrome.runtime.sendMessage({
@@ -1371,7 +1371,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         }
       });
       await expect(panel.locator('#appearance-preview')).toBeVisible();
-      await expect(panel.locator('#ai-settings')).toBeVisible();
+      await expect(panel.locator('#ai-settings')).toBeHidden();
       allLeaks.push(...(await collectVietnameseLeaks('tab:settings-expanded')));
 
       // Also check History management panel opened via #manage-history.

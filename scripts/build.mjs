@@ -1,5 +1,5 @@
 import * as esbuild from 'esbuild';
-import { execSync } from 'node:child_process';
+import { deflateRawSync } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -159,6 +159,86 @@ await Promise.all([
   })
 ]);
 
+// Package the extension with a small ZIP writer so Windows builds do not depend on a
+// separately installed `zip` executable. Entries are UTF-8 and deflated at level 9.
+function createZip(directory) {
+  const files = [];
+  function collect(current, prefix = '') {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      const archivePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) collect(fullPath, archivePath);
+      else if (entry.isFile()) files.push({ fullPath, archivePath });
+    }
+  }
+  collect(directory);
+
+  const localParts = [];
+  const centralParts = [];
+  let localOffset = 0;
+  const dosTime = 0;
+  const dosDate = ((2026 - 1980) << 9) | (1 << 5) | 1;
+  for (const file of files) {
+    const name = Buffer.from(file.archivePath, 'utf8');
+    const source = fs.readFileSync(file.fullPath);
+    const compressed = deflateRawSync(source, { level: 9 });
+    const crc = crc32(source);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(dosTime, 10);
+    local.writeUInt16LE(dosDate, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(source.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.writeUInt16LE(0, 28);
+    localParts.push(local, name, compressed);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(dosTime, 12);
+    central.writeUInt16LE(dosDate, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(source.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(localOffset, 42);
+    centralParts.push(central, name);
+    localOffset += local.length + name.length + compressed.length;
+  }
+
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralSize, 12);
+  end.writeUInt32LE(localOffset, 16);
+  end.writeUInt16LE(0, 20);
+  return Buffer.concat([...localParts, ...centralParts, end]);
+}
+
+function crc32(data) {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 // Also package ready-to-upload Chrome Web Store ZIP archive
 fs.mkdirSync(releaseDir, { recursive: true });
 const { version } = JSON.parse(fs.readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
@@ -167,6 +247,6 @@ const zipName = isDev
   : `meeting-live-translation-v${version}.zip`;
 const zipPath = path.join(releaseDir, zipName);
 if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
-execSync(`cd "${distDir}" && zip -r -q "${zipPath}" .`);
+fs.writeFileSync(zipPath, createZip(distDir));
 
 console.log(`✅ Build & Release ZIP (${profile}) completed -> ${outDirName}/ and release/${zipName}`);

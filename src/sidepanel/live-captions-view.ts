@@ -165,6 +165,7 @@ export function createLiveCaptionsTab(
   const explanations = new Map<string, string>();
 
   let activeLiveSession: MeetingSession | null = null;
+  let summaryPending = false;
   let archivedSessions: MeetingSession[] = [];
   let selectedTranscriptSessionId = 'live';
   let searchQuery = '';
@@ -333,7 +334,7 @@ export function createLiveCaptionsTab(
     if (dlBtn) dlBtn.disabled = !hasSegments;
     if (copyBtn) copyBtn.disabled = !hasSegments;
     if (sumBtn) {
-      sumBtn.disabled = !hasSegments || HOSTED_AI_UNCONFIGURED;
+      sumBtn.disabled = summaryPending || !hasSegments || HOSTED_AI_UNCONFIGURED;
       if (HOSTED_AI_UNCONFIGURED) sumBtn.textContent = store.t('summaryUnavailable');
     }
 
@@ -630,7 +631,12 @@ export function createLiveCaptionsTab(
     updateLiveStatusBar();
     updateExportButtonsState();
     renderTranscript(true);
-    const viewed = getViewedSession();
+    renderExportSummary();
+  };
+
+  const renderExportSummary = (): void => {
+    const selector = document.querySelector<HTMLSelectElement>('#sel-export-session');
+    const viewed = getViewedSession(selector?.value || 'live');
     if (viewed?.aiSummary) {
       summaryBoxEl.classList.remove('hidden');
       summaryBoxEl.textContent = viewed.aiSummary;
@@ -859,7 +865,10 @@ export function createLiveCaptionsTab(
       locale: store.getLocale()
     });
 
-    expSessionSel.addEventListener('change', () => updateExportButtonsState());
+    expSessionSel.addEventListener('change', () => {
+      updateExportButtonsState();
+      renderExportSummary();
+    });
 
     document.getElementById('btn-export-try-sample')?.addEventListener('click', async () => {
       await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
@@ -1097,13 +1106,15 @@ export function createLiveCaptionsTab(
     summaryBtn.addEventListener('click', async () => {
       const isEn = store.getLocale() === 'en';
       const targetSession = getViewedSession(expSessionSel.value);
-      if (!targetSession || targetSession.segments.length === 0) return;
+      if (!targetSession?.id || targetSession.segments.length === 0) return;
       const zh = usesTraditionalChinese(store.getLocale());
-      if (!window.confirm(zh
-        ? '要將逐字稿傳送給 Duno 和 Google Gemini 產生摘要嗎？Google 審查人員可能會查看內容。請只使用公開資料。'
-        : isEn
-        ? 'Send this transcript to Duno and Google Gemini for a summary? Google reviewers may see it. Only use public content.'
-        : 'Gửi phụ đề tới Duno và Google Gemini để tóm tắt? Người đánh giá của Google có thể xem nội dung. Chỉ dùng nội dung công khai.')) return;
+      if (store.getSettings().pageTranslationMode === 'local_only') {
+        summaryBoxEl.classList.remove('hidden');
+        summaryBoxEl.textContent = store.t('summaryLocalOnly');
+        return;
+      }
+      if (!window.confirm(store.t('summaryPrompt'))) return;
+      summaryPending = true;
       summaryBtn.disabled = true;
       const origLabel = summaryBtn.textContent;
       summaryBtn.textContent = zh ? store.t('summaryWorking') : isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
@@ -1121,11 +1132,17 @@ export function createLiveCaptionsTab(
             res?.error || (isEn ? 'Could not generate summary' : 'Không thể tạo tóm tắt')
           );
         }
-        summaryBoxEl.textContent = res.summary;
+        const saved = getViewedSession(targetSession.id);
+        if (saved && saved.id === targetSession.id) saved.aiSummary = res.summary;
+        renderExportSummary();
       } catch (err) {
-        summaryBoxEl.textContent = zh ? store.t(err instanceof Error && err.message === 'Local Only'
-          ? 'summaryLocalOnly' : 'summaryUnavailable') : `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
+        if (getViewedSession(expSessionSel.value)?.id !== targetSession.id) return;
+        summaryBoxEl.classList.remove('hidden');
+        summaryBoxEl.textContent = err instanceof Error && err.message === 'Local Only'
+          ? store.t('summaryLocalOnly')
+          : zh ? store.t('summaryUnavailable') : `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
       } finally {
+        summaryPending = false;
         summaryBtn.textContent = origLabel;
         updateExportButtonsState();
       }

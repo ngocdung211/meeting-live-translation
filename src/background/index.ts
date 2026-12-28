@@ -18,6 +18,7 @@ import {
   renameStoredSession,
   saveSettings,
   saveStoredSession,
+  saveArchivedSummary,
   setKnownWord,
   setPendingDictionaryDetails,
   setPendingNotebookLMPayload,
@@ -179,6 +180,7 @@ const liveSession = new LiveSessionEngine({
   storage: {
     getStoredSession,
     saveStoredSession,
+    saveArchivedSummary,
     getSessionArchive,
     removeArchivedSession,
     renameStoredSession,

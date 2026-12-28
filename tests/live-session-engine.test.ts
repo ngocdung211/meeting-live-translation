@@ -39,6 +39,12 @@ function createHarness(options: {
 
   const storage: LiveSessionStorageAdapter = {
     getStoredSession: vi.fn(async () => (storedSession ? structuredClone(storedSession) : null)),
+    saveArchivedSummary: vi.fn(async (id, summary) => {
+      const session = archive.find(item => item.id === id);
+      if (!session) throw new Error('Session unavailable.');
+      session.aiSummary = summary;
+      return structuredClone(session);
+    }),
     saveStoredSession: vi.fn(async (session) => {
       savedSessions.push(structuredClone(session));
       storedSession = structuredClone(session);
@@ -453,13 +459,30 @@ describe('LiveSessionEngine', () => {
     const { summary, session } = await h.engine.generateSummary({ confirmed: true, sessionId: 'arch-1' });
     expect(summary).toBe('Tóm tắt họp');
     expect(session.aiSummary).toBe('Tóm tắt họp');
-    expect(h.broadcasts.some((m) => m.type === 'SESSION_UPDATED' && m.session.id === 'arch-1')).toBe(
-      true
-    );
+    expect(h.broadcasts.some(m => m.type === 'SESSION_UPDATED' && m.session.id === 'arch-1')).toBe(false);
+    expect((await h.storage.getStoredSession())?.id).not.toBe('arch-1');
+    expect((await h.engine.getArchive())[0].aiSummary).toBe(summary);
 
     await h.engine.runStandaloneDemo();
     const state = await h.engine.getSessionState();
     expect(state.session.segments).toHaveLength(3);
+  });
+
+  it('keeps the new room active when a summary finishes after switching rooms', async () => {
+    const h = createHarness({
+      summary: async () => {
+        await h.engine.ensureSession('xyz-abcd-efg');
+        return 'First room summary';
+      }
+    });
+    await h.engine.upsertSegment({
+      id: 'first', meetingCode: 'abc-defg-hij', speaker: 'Host',
+      sourceText: 'First room', isFinal: true, timestamp: 1000
+    });
+    const { session } = await h.engine.generateSummary({ confirmed: true });
+    expect(session.meetingCode).toBe('abc-defg-hij');
+    expect(session.aiSummary).toBe('First room summary');
+    expect((await h.storage.getStoredSession())?.meetingCode).toBe('xyz-abcd-efg');
   });
 
   it('aborts in-flight requests and draft timers on handleLanguageChanged, retries unfinished segments, and preserves done segments', async () => {

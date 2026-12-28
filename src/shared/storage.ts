@@ -487,6 +487,16 @@ export function computeChronologicalSessionTitles(
   return out;
 }
 
+export async function saveArchivedSummary(sessionId: string, summary: string): Promise<MeetingSession> {
+  // Re-read after the network round trip to preserve renames and respect deletion.
+  const archive = await getSessionArchive();
+  const session = archive.find(entry => entry.id === sessionId);
+  if (!session) throw new Error('Session unavailable.');
+  session.aiSummary = summary;
+  await kvSet({ [SESSION_ARCHIVE_KEY]: archive });
+  return session;
+}
+
 export async function removeArchivedSession(sessionId: string): Promise<MeetingSession[]> {
   const archive = await getSessionArchive();
   const filtered = archive.filter((s) => s.id !== sessionId);

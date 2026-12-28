@@ -392,3 +392,73 @@ test('failed privacy writes restore saved consent and warn before retry', async 
     await ext.close();
   }
 });
+
+test('archived summary needs confirmation and stays separate from the live meeting', async () => {
+  const ext = await launchHostedFixture();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      const meeting = (id: string) => ({
+        id, meetingCode: id, title: id, startedAt: 1000, updatedAt: 2000,
+        segments: [{
+          id, meetingCode: id, sourceText: id + ' example', translatedText: '',
+          speaker: 'Host', status: 'local', timestamp: 1000, isFinal: true
+        }]
+      });
+      await chrome.storage.local.set({
+        mbt_settings_v1: { uiLocale: 'en' },
+        mbt_active_session_v1: meeting('current'),
+        mbt_session_archive_v1: [meeting('current'), meeting('previous')]
+      });
+      const sent: string[] = [];
+      Object.assign(globalThis, { sent });
+      const original = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith('chrome-extension:')) return original(url, init);
+        sent.push(JSON.parse(String(init?.body)).text);
+        return Response.json({ ok: true, translatedText: 'Previous summary' });
+      };
+    });
+    const requests = () => worker.evaluate(() => (globalThis as any).sent);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    const select = page.locator('#sel-export-session');
+    const output = page.locator('#summary-output');
+    const generate = page.locator('#btn-generate-summary');
+    await page.locator('[data-tab="export"]').click();
+    await select.selectOption('previous');
+    let disclosure = '';
+    page.once('dialog', dialog => {
+      disclosure = dialog.message();
+      return dialog.dismiss();
+    });
+    await generate.click();
+    expect(disclosure).toContain('including captions kept on this device');
+    expect(disclosure).toContain('Google reviewers');
+    expect(await requests()).toEqual([]);
+    page.once('dialog', dialog => dialog.accept());
+    await generate.click();
+    await expect(output).toHaveText('Previous summary');
+    expect(await requests()).toEqual(['previous example']);
+    expect(await worker.evaluate(async () =>
+      (await chrome.storage.local.get('mbt_active_session_v1')).mbt_active_session_v1.id
+    )).toBe('current');
+    await select.selectOption('live');
+    await expect(output).toBeHidden();
+    await page.reload();
+    await page.locator('[data-tab="export"]').click();
+    await select.selectOption('previous');
+    await expect(output).toBeVisible();
+    await expect(output).toHaveText('Previous summary');
+    await page.locator('#top-tab-settings').click();
+    await page.locator('#sel-page-translation-mode').selectOption('local_only');
+    await expect(page.locator('#sel-page-translation-mode')).toBeEnabled();
+    await page.locator('#top-tab-live').click();
+    await page.locator('[data-tab="export"]').click();
+    await generate.click();
+    await expect(output).toContainText('privacy settings');
+    expect(await requests()).toEqual(['previous example']);
+  } finally {
+    await ext.close();
+  }
+});

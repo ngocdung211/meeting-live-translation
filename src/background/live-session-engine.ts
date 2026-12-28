@@ -14,6 +14,7 @@ import type { TranslationResult } from './gemini';
 
 export interface LiveSessionStorageAdapter {
   getStoredSession(): Promise<MeetingSession | null>;
+  saveArchivedSummary(sessionId: string, summary: string): Promise<MeetingSession>;
   saveStoredSession(session: MeetingSession): Promise<void>;
   getSessionArchive(): Promise<MeetingSession[]>;
   removeArchivedSession(sessionId: string): Promise<MeetingSession[]>;
@@ -274,6 +275,7 @@ export class LiveSessionEngine {
       if (!found) throw new Error('Session unavailable.');
       targetSession = found;
     }
+    if (!targetSession.id) throw new Error('Session unavailable.');
     const settings = await this.deps.storage.getSettings();
     if (settings.pageTranslationMode === 'local_only' ||
         targetSession.segments.some(segment => mustStayLocal(segment, settings))) {
@@ -287,6 +289,12 @@ export class LiveSessionEngine {
       signal
     );
     signal.throwIfAborted();
+    // A meeting switch during generation must not replace the new active transcript.
+    if (!this.activeSession || targetSession.id !== this.activeSession.id) {
+      const session = await this.deps.storage.saveArchivedSummary(targetSession.id, summary);
+      return { summary, session };
+    }
+    targetSession = this.activeSession;
     targetSession.aiSummary = summary;
     targetSession.updatedAt = this.now();
     await this.deps.storage.saveStoredSession(targetSession);

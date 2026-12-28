@@ -1,3 +1,5 @@
+import { durableQuotaStore, type QuotaNamespace } from './quota';
+export { SharedQuota } from './quota';
 import {
   buildGeminiGenerateUrl,
   buildGeminiRequestBody,
@@ -8,11 +10,11 @@ import {
   validatePageTranslationText,
   type PageTranslationVocabItem
 } from '../shared/page-translation';
-import { GEMINI_MODELS, getLanguagePromptName } from '../shared/types';
+import { GEMINI_MODELS, SOURCE_LANGUAGES, TARGET_LANGUAGES, getLanguagePromptName } from '../shared/types';
 
 export interface QuotaStore {
   tryConsumeBudget(key: string, limit: number): Promise<boolean> | boolean;
-  tryConsumeRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> | boolean;
+  tryConsumeRateLimit(key: string, limit: number, windowMs: number, now?: number): Promise<boolean> | boolean;
 }
 
 export class InMemoryQuotaStore implements QuotaStore {
@@ -45,6 +47,7 @@ export interface WorkerMetric {
   status: number;
   code?: string;
   attemptCount: number;
+  upstreamStatus?: number;
   model: string;
 }
 
@@ -54,7 +57,11 @@ export interface WorkerEnv {
   SHARED_BUDGET_LIMIT?: string;
   PER_IP_RATE_LIMIT?: string;
   PER_INSTALL_RATE_LIMIT?: string;
-  QUOTA_STORE?: QuotaStore;
+  DAILY_QUOTA_LIMIT?: string;
+  MINUTE_QUOTA_LIMIT?: string;
+  IP_MINUTE_LIMIT?: string;
+  INSTALL_MINUTE_LIMIT?: string;
+  SHARED_QUOTA?: QuotaNamespace;
 }
 
 export interface WorkerRequestOptions {
@@ -138,6 +145,15 @@ function isRetryableStatus(status: number): boolean {
   return status === 401 || status === 403 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
+const quotaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
+
+async function counterId(kind: string, value: string, now: number): Promise<string> {
+  // Only pseudonymous counters reach durable storage.
+  const bytes = new TextEncoder().encode(`${quotaDate.format(now)}:${kind}:${value}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return kind + ':' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export async function handleWorkerRequest(
   request: Request,
   env: WorkerEnv,
@@ -153,18 +169,35 @@ export async function handleWorkerRequest(
 
   let payload: Partial<HostedTranslateRequest>;
   try {
-    payload = (await request.json()) as Partial<HostedTranslateRequest>;
+    const reader = request.body?.getReader();
+    if (!reader) return jsonResponse({ ok: false, code: 'BAD_REQUEST' }, 400);
+    const decoder = new TextDecoder();
+    let size = 0;
+    let json = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 32_768) {
+        await reader.cancel();
+        return jsonResponse({ ok: false, code: 'BODY_TOO_LARGE' }, 413);
+      }
+      json += decoder.decode(value, { stream: true });
+    }
+    payload = JSON.parse(json + decoder.decode());
   } catch {
     return jsonResponse({ ok: false, code: 'BAD_REQUEST', error: 'Invalid JSON body' }, 400);
   }
 
   const supportedOperations: HostedAiOperation[] = ['page_translate', 'live_caption', 'meeting_summary'];
-  if (typeof payload.operation !== 'string' || !supportedOperations.includes(payload.operation as HostedAiOperation)) {
+  if (!payload || typeof payload.operation !== 'string' || !supportedOperations.includes(payload.operation as HostedAiOperation)) {
     return jsonResponse({ ok: false, code: 'UNSUPPORTED_OPERATION', error: 'Unsupported operation' }, 400);
   }
   if (typeof payload.model !== 'string' || !GEMINI_MODELS.includes(payload.model)) {
     return jsonResponse({ ok: false, code: 'UNSUPPORTED_MODEL', error: 'Unsupported model' }, 400);
   }
+  // Older clients can still send a saved choice. Never invoke the legacy model.
+  payload.model = GEMINI_MODELS[0];
   if (typeof payload.text !== 'string') {
     return jsonResponse({ ok: false, code: 'INVALID_INPUT', error: 'Missing text' }, 400);
   }
@@ -172,7 +205,10 @@ export async function handleWorkerRequest(
   if (!validation.ok) {
     return jsonResponse({ ok: false, code: validation.code, error: 'Invalid text input' }, 400);
   }
-  if (typeof payload.targetLanguage !== 'string' || !payload.targetLanguage.trim()) {
+  if (payload.sourceLanguage !== undefined && !SOURCE_LANGUAGES.some(lang => lang.code === payload.sourceLanguage)) {
+    return jsonResponse({ ok: false, code: 'INVALID_SOURCE' }, 400);
+  }
+  if (!payload.targetLanguage || !TARGET_LANGUAGES.some(lang => lang.code === payload.targetLanguage)) {
     return jsonResponse({ ok: false, code: 'INVALID_TARGET', error: 'Missing targetLanguage' }, 400);
   }
 
@@ -183,7 +219,7 @@ export async function handleWorkerRequest(
 
   const nowFn = options.nowFn ?? Date.now;
   const deadlineMs = nowFn() + (options.requestTimeoutMs ?? 15_000);
-  const quotaStore = options.quotaStore ?? env.QUOTA_STORE;
+  const quotaStore = options.quotaStore;
 
   const parseLimit = (raw: string | undefined, fallback: number): number => {
     if (!raw) return fallback;
@@ -194,25 +230,24 @@ export async function handleWorkerRequest(
   if (quotaStore) {
     const ip =
       request.headers.get('CF-Connecting-IP')?.trim() ||
-      request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
       'unknown';
-    const ipLimit = parseLimit(env.PER_IP_RATE_LIMIT, 30);
-    if (!(await quotaStore.tryConsumeRateLimit(`ip:${ip}`, ipLimit, 60_000))) {
+    const ipLimit = parseLimit(env.IP_MINUTE_LIMIT ?? env.PER_IP_RATE_LIMIT, 10);
+    if (!(await quotaStore.tryConsumeRateLimit(await counterId('ip', ip, nowFn()), ipLimit, 60_000, nowFn()))) {
       options.onMetric?.({ event: 'ai_request', status: 429, code: 'RATE_LIMITED', attemptCount: 0, model: payload.model });
       return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded' }, 429);
     }
 
     const installId = request.headers.get('X-Duno-Install-Id')?.trim();
     if (installId) {
-      const installLimit = parseLimit(env.PER_INSTALL_RATE_LIMIT, 30);
-      if (!(await quotaStore.tryConsumeRateLimit(`install:${installId}`, installLimit, 60_000))) {
+      const installLimit = parseLimit(env.INSTALL_MINUTE_LIMIT ?? env.PER_INSTALL_RATE_LIMIT, 10);
+      if (!(await quotaStore.tryConsumeRateLimit(await counterId('install', installId, nowFn()), installLimit, 60_000, nowFn()))) {
         options.onMetric?.({ event: 'ai_request', status: 429, code: 'RATE_LIMITED', attemptCount: 0, model: payload.model });
         return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded' }, 429);
       }
     }
   }
 
-  const sharedBudgetLimit = parseLimit(env.SHARED_BUDGET_LIMIT, 1000);
+  const sharedBudgetLimit = parseLimit(env.DAILY_QUOTA_LIMIT ?? env.SHARED_BUDGET_LIMIT, 1000);
   const keyPool = getServerKeyPool(env);
   const firstKey = pickRandomKey(keyPool, options.randomFn);
   if (!firstKey) {
@@ -222,7 +257,7 @@ export async function handleWorkerRequest(
 
   const targetName = getLanguagePromptName(payload.targetLanguage);
   const sourceName = payload.sourceLanguage ? getLanguagePromptName(payload.sourceLanguage) : 'auto-detected';
-  const isExplain = payload.explain === true;
+  const isExplain = payload.operation === 'page_translate' && payload.explain === true;
   const trimmedContext = typeof payload.customContext === 'string' ? payload.customContext.trim().slice(0, 500) : '';
   const prompt = isExplain
     ? [
@@ -231,7 +266,9 @@ export async function handleWorkerRequest(
         `Sentence:\n${payload.text}`
       ].join('\n')
     : [
-        `Translate the following ${sourceName} passage into ${targetName}.`,
+        payload.operation === 'meeting_summary'
+          ? `Summarize this meeting in ${targetName}, including decisions and action items supported by the transcript.`
+          : `Translate the following ${sourceName} passage into ${targetName}.`,
         'Return valid JSON with key "translation" (string).',
         payload.includeStudy
           ? 'Optionally include "vocab" (array of {term, reading, meaning}) and "nuance" (string).'
@@ -243,9 +280,10 @@ export async function handleWorkerRequest(
         .join('\n');
 
   const fetchImpl = options.fetchImpl ?? fetch;
+  const body = buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain });
   const requestBody = JSON.stringify({
-    ...buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain }),
-    generationConfig: { maxOutputTokens }
+    ...body,
+    generationConfig: { ...body.generationConfig as object, maxOutputTokens }
   });
 
   let currentKey: string | null = firstKey;
@@ -254,11 +292,20 @@ export async function handleWorkerRequest(
     if (attempt > 0 && nowFn() >= deadlineMs) {
       break;
     }
-    if (quotaStore && !(await quotaStore.tryConsumeBudget('global', sharedBudgetLimit))) {
+    if (quotaStore && !(await quotaStore.tryConsumeRateLimit('global', parseLimit(env.MINUTE_QUOTA_LIMIT, 15), 60_000, nowFn()))) {
+      options.onMetric?.({ event: 'ai_request', status: 429, code: 'RATE_LIMITED', attemptCount, model: payload.model });
+      return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Rate limit exceeded' }, 429);
+    }
+    if (quotaStore && !(await quotaStore.tryConsumeBudget('global:' + quotaDate.format(nowFn()), sharedBudgetLimit))) {
       options.onMetric?.({ event: 'ai_request', status: 429, code: 'BUDGET_EXCEEDED', attemptCount, model: payload.model });
       return jsonResponse({ ok: false, code: 'BUDGET_EXCEEDED', error: 'Shared service budget exceeded' }, 429);
     }
+    if (request.signal?.aborted) return jsonResponse({ ok: false, code: 'CANCELLED' }, 499);
     attemptCount++;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    request.signal?.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, Math.max(0, deadlineMs - nowFn()));
     try {
       const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(payload.model), {
         method: 'POST',
@@ -267,7 +314,8 @@ export async function handleWorkerRequest(
           'x-goog-api-key': currentKey
         },
         body: requestBody,
-        signal: request.signal
+        redirect: 'manual',
+        signal: controller.signal
       });
 
       if (upstreamRes.status === 429) {
@@ -276,14 +324,20 @@ export async function handleWorkerRequest(
       }
 
       if (!upstreamRes.ok) {
-        if (attempt === 0 && isRetryableStatus(upstreamRes.status) && nowFn() < deadlineMs) {
+        let retryable = isRetryableStatus(upstreamRes.status);
+        if (upstreamRes.status === 400) {
+          const detail = await upstreamRes.json().catch(() => null) as { error?: { details?: { reason?: string }[] } } | null;
+          const reasons = detail?.error?.details;
+          retryable = Array.isArray(reasons) && reasons.some(item => item?.reason === 'API_KEY_INVALID');
+        }
+        if (attempt === 0 && retryable && nowFn() < deadlineMs) {
           const nextKey = pickRandomKey(keyPool, options.randomFn, currentKey);
           if (nextKey) {
             currentKey = nextKey;
             continue;
           }
         }
-        options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
+        options.onMetric?.({ event: 'ai_request', status: 502, upstreamStatus: upstreamRes.status, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
         return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
       }
 
@@ -294,21 +348,27 @@ export async function handleWorkerRequest(
         return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Empty upstream response' }, 502);
       }
       const parsed = parseStructuredAiPageTranslation(rawText);
-      let translatedText = parsed?.translatedText?.trim() || '';
-      if (rawText.trim().startsWith('{')) {
-        try {
-          const obj = JSON.parse(rawText) as { translation?: string; translatedText?: string };
-          const extracted = (obj.translatedText || obj.translation || '').trim();
-          if (extracted) translatedText = extracted;
-        } catch {
-          // Keep parsed fallback
+      if (parsed.translatedText.startsWith('{')) {
+        const obj = JSON.parse(parsed.translatedText);
+        const text = obj.translatedText ?? obj.translation;
+        parsed.translatedText = typeof text === 'string' ? text.trim() : '';
+        if (Array.isArray(obj.vocab)) {
+          for (const item of obj.vocab.slice(0, 30)) {
+            const word = item?.term ?? item?.word;
+            const pinyin = item?.reading ?? item?.pinyin ?? '';
+            if (typeof word === 'string' && typeof pinyin === 'string' && typeof item?.meaning === 'string') {
+              parsed.vocab.push({ word, pinyin, meaning: item.meaning });
+            }
+          }
         }
+        if (typeof obj.nuance === 'string') parsed.nuance = obj.nuance.trim();
       }
+      if (!parsed.translatedText) return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR' }, 502);
       options.onMetric?.({ event: 'ai_request', status: 200, attemptCount, model: payload.model });
       return jsonResponse(
         {
           ok: true,
-          translatedText,
+          translatedText: parsed.translatedText,
           model: payload.model,
           ...(parsed?.vocab?.length ? { vocab: parsed.vocab } : {}),
           ...(parsed?.nuance ? { nuance: parsed.nuance } : {})
@@ -316,6 +376,10 @@ export async function handleWorkerRequest(
         200
       );
     } catch (err) {
+      if (controller.signal.aborted && !request.signal?.aborted) {
+        options.onMetric?.({ event: 'ai_request', status: 504, code: 'TIMEOUT', attemptCount, model: payload.model });
+        return jsonResponse({ ok: false, code: 'TIMEOUT' }, 504);
+      }
       if (request.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
         options.onMetric?.({ event: 'ai_request', status: 499, code: 'CANCELLED', attemptCount, model: payload.model });
         return jsonResponse({ ok: false, code: 'CANCELLED', error: 'Request cancelled' }, 499);
@@ -329,6 +393,9 @@ export async function handleWorkerRequest(
       }
       options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
       return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream request failed' }, 502);
+    } finally {
+      clearTimeout(timer);
+      request.signal?.removeEventListener('abort', cancel);
     }
   }
 
@@ -337,7 +404,13 @@ export async function handleWorkerRequest(
 }
 
 export default {
-  fetch(request: Request, env: WorkerEnv): Promise<Response> {
-    return handleWorkerRequest(request, env);
+  async fetch(request: Request, env: WorkerEnv): Promise<Response> {
+    const unavailable = () => jsonResponse({ ok: false, code: 'SERVICE_UNAVAILABLE' }, 503);
+    if (!env.SHARED_QUOTA) return unavailable();
+    try {
+      return await handleWorkerRequest(request, env, { quotaStore: durableQuotaStore(env.SHARED_QUOTA) });
+    } catch {
+      return unavailable();
+    }
   }
 };

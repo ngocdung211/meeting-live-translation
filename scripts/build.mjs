@@ -10,6 +10,12 @@ if (profile !== 'production' && profile !== 'development') {
 }
 const isDev = profile === 'development';
 
+// Only a public Worker origin belongs in a client build. Reject credentials, paths and queries.
+const hostedOrigin = process.env.DUNO_WORKER_ORIGIN || '';
+if (hostedOrigin && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.workers\.dev$/.test(hostedOrigin)) {
+  throw new Error('DUNO_WORKER_ORIGIN must be a bare HTTPS workers.dev origin.');
+}
+
 const rootDir = process.cwd();
 const outDirName = isDev ? 'dist-dev' : 'dist';
 const distDir = path.join(rootDir, outDirName);
@@ -21,7 +27,7 @@ fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 // Copy & transform manifest for target profile
 const baseManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/manifest.json'), 'utf8'));
 const hostPermissions = new Set(baseManifest.host_permissions || []);
-hostPermissions.add('https://*.workers.dev/*');
+hostPermissions.add(hostedOrigin ? hostedOrigin + '/*' : 'https://*.workers.dev/*');
 if (isDev) {
   hostPermissions.add('https://generativelanguage.googleapis.com/*');
 } else {
@@ -42,10 +48,16 @@ for (const size of [16, 32, 48, 128]) {
     path.join(distDir, 'icons', `icon${size}.png`)
   );
 }
-fs.copyFileSync(
-  path.join(rootDir, 'src/sidepanel/sidepanel.html'),
-  path.join(distDir, 'sidepanel.html')
-);
+const sidePanelHtmlPath = path.join(rootDir, 'src/sidepanel/sidepanel.html');
+let sidePanelHtml = fs.readFileSync(sidePanelHtmlPath, 'utf8');
+if (!isDev) {
+  const aiSettingsBlock = /\s*<details id="ai-settings">[\s\S]*?<\/details>/;
+  if (!aiSettingsBlock.test(sidePanelHtml)) {
+    throw new Error('Production packaging could not remove the development-only AI settings UI.');
+  }
+  sidePanelHtml = sidePanelHtml.replace(aiSettingsBlock, '');
+}
+fs.writeFileSync(path.join(distDir, 'sidepanel.html'), sidePanelHtml);
 fs.copyFileSync(
   path.join(rootDir, 'src/sidepanel/sidepanel.css'),
   path.join(distDir, 'sidepanel.css')
@@ -60,6 +72,7 @@ fs.copyFileSync(
 );
 
 const define = {
+  __DUNO_WORKER_ORIGIN__: JSON.stringify(hostedOrigin),
   __DEV_BUILD__: isDev ? 'true' : 'false'
 };
 

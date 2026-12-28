@@ -225,13 +225,12 @@ describe('Side Panel Vocabulary tab', () => {
     const env = setupPanelWithMockRuntime([existing]);
 
     const createdUrls: Blob[] = [];
-    vi.stubGlobal('URL', {
-      createObjectURL: vi.fn((blob: Blob) => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob: Blob | MediaSource) => {
+        if (!(blob instanceof Blob)) throw new Error('Expected a vocabulary file');
         createdUrls.push(blob);
         return 'blob:test-url';
-      }),
-      revokeObjectURL: vi.fn()
     });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     document.body.innerHTML = loadSidePanelHtml();

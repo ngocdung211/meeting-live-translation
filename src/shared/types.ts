@@ -286,6 +286,7 @@ export interface ExtensionSettings {
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
   pageTranslationMode?: PageTranslationMode;
+  captionOnlineConsent?: boolean;
   pageOnlineConsent?: boolean;
   pageHostedConsent?: boolean;
   hostedAiBaseUrl?: string;
@@ -321,6 +322,7 @@ export type WebLearningPublicSettings = Pick<
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
   | 'pageOnlineConsent'
+  | 'pageHostedConsent'
   | 'localOnlySites'
   | 'siteReadingModes'
   | 'siteBlacklist'
@@ -381,6 +383,7 @@ export function pickWebLearningPublicSettings(
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
+    ...(typeof s.pageHostedConsent === 'boolean' && { pageHostedConsent: s.pageHostedConsent }),
     ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
     localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
     pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
@@ -397,6 +400,11 @@ export function pickWebLearningPublicSettings(
   };
 }
 
+// Legacy model IDs are accepted only by the Worker migration and developer tooling.
+export const GEMINI_MODELS = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+  ? ['gemini-3.1-flash-lite']
+  : ['gemini-3.1-flash-lite', 'gemma-4-31b-it'];
+
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLocale: 'vi',
   geminiApiKey: '',
@@ -404,7 +412,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   translationMode: 'google_free',
   liveModel: 'gemini-3.1-flash-lite',
   fallbackLiveModel: 'gemini-3.1-flash-lite',
-  availableModels: ['gemma-4-31b-it', 'gemini-3.1-flash-lite'],
+  availableModels: [...GEMINI_MODELS],
   sourceLang: 'zh-TW',
   targetLang: 'vi',
   meetingContext: '',
@@ -531,6 +539,7 @@ export interface PendingPageTranslation {
 }
 
 export interface TranscriptSegment {
+  sourceHost?: string;
   id: string;
   meetingCode: string;
   speaker: string;
@@ -539,7 +548,7 @@ export interface TranscriptSegment {
   translatedText: string;
   pinyin?: string;
   isFinal: boolean;
-  status: 'pending' | 'draft' | 'translating' | 'done' | 'error';
+  status: 'local' | 'pending' | 'draft' | 'translating' | 'done' | 'error';
   engine?: 'gemini' | 'google_fast';
   timestamp: number;
 }
@@ -614,11 +623,13 @@ export type RuntimeMessage =
     }
   | {
       type: 'GENERATE_SUMMARY';
+      confirmed?: boolean;
       sessionId?: string;
       meetingCode?: string;
     }
   | {
       type: 'EXPLAIN_SEGMENT';
+      sourceHosts?: Array<string | undefined>;
       segmentId: string;
       sourceText: string;
       contextText: string;
@@ -883,7 +894,6 @@ export type RuntimeMessage =
       type: 'VOCABULARY_UPDATED';
     };
 
-export const GEMINI_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
 
 export interface GeminiKey {
   id: string;

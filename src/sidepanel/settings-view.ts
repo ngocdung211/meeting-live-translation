@@ -248,7 +248,8 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const warning = document.getElementById('page-online-consent-warning');
     if (!mode || !consent || !warning) return;
     const needsOnline = mode.value === 'ai_first' || mode.value === 'google_first';
-    warning.classList.toggle('hidden', !(needsOnline && !consent.checked));
+    warning.classList.toggle('hidden', !(needsOnline && !consent.checked &&
+      !document.querySelector<HTMLInputElement>('#page-hosted-consent')?.checked));
   }
 
   function updatePageContextCounter(locale = getSettings()?.uiLocale): void {
@@ -693,13 +694,11 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function renderKeys(current: ExtensionSettings): void {
-    const list = document.getElementById('key-list')!;
-    list.replaceChildren();
     if (!(typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)) {
-      const aiSettings = document.getElementById('ai-settings');
-      if (aiSettings instanceof HTMLElement) aiSettings.hidden = true;
       return;
     }
+    const list = document.getElementById('key-list')!;
+    list.replaceChildren();
     const keys = current.geminiKeys ?? [];
     keys.forEach((key, index) => {
       const row = document.createElement('div');
@@ -957,15 +956,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function setupSettingsActions(): void {
-    const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
-    const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
-    const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
-    const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
-
-    const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement;
-    const toggleGroqKeyBtn = document.getElementById('btn-toggle-groq-key') as HTMLButtonElement;
-    const testGroqKeyBtn = document.getElementById('btn-test-groq-key') as HTMLButtonElement;
-    const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement;
+    const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+    const toggleGroqKeyBtn = document.getElementById('btn-toggle-groq-key') as HTMLButtonElement | null;
+    const testGroqKeyBtn = document.getElementById('btn-test-groq-key') as HTMLButtonElement | null;
+    const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement | null;
     const opacityInp = document.getElementById('inp-opacity') as HTMLInputElement;
     const opacityLbl = document.getElementById('lbl-opacity') as HTMLSpanElement;
     const speechRateRng = document.getElementById('rng-speech-rate') as HTMLInputElement | null;
@@ -1114,68 +1108,77 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       bindSave();
     });
 
-    toggleKeyBtn.addEventListener('click', () => {
-      const isPwd = apiKeyInp.type === 'password';
-      apiKeyInp.type = isPwd ? 'text' : 'password';
-      toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
-    });
+    if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
+      const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
+      const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
+      const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
+      const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
 
-    document.getElementById('btn-save-key')!.onclick = async () => {
-      const apiKey = apiKeyInp.value.trim();
-      const keys = getSettings()?.geminiKeys ?? [];
-      if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
-        testResultEl.textContent = t('keyEnterNew');
-        return;
-      }
-      if (await persistKeys([...keys, {
-        id: crypto.randomUUID(), name: `Key ${keys.length + 1}`, apiKey, enabled: true
-      }])) {
-        apiKeyInp.value = '';
-        apiKeyInp.type = 'password';
-        toggleKeyBtn.textContent = t('btnShowKey');
-      }
-    };
+      toggleKeyBtn.addEventListener('click', () => {
+        const isPwd = apiKeyInp.type === 'password';
+        apiKeyInp.type = isPwd ? 'text' : 'password';
+        toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
+      });
 
-    testKeyBtn.onclick = async () => {
-      testKeyBtn.disabled = true;
-      try {
-        for (const key of getSettings()?.geminiKeys ?? []) {
-          if (key.enabled) await checkKey(key.id);
+      document.getElementById('btn-save-key')!.onclick = async () => {
+        const apiKey = apiKeyInp.value.trim();
+        const keys = getSettings()?.geminiKeys ?? [];
+        if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
+          testResultEl.textContent = t('keyEnterNew');
+          return;
         }
-      } finally {
-        testKeyBtn.disabled = false;
-      }
-    };
+        if (await persistKeys([...keys, {
+          id: crypto.randomUUID(), name: `Key ${keys.length + 1}`, apiKey, enabled: true
+        }])) {
+          apiKeyInp.value = '';
+          apiKeyInp.type = 'password';
+          toggleKeyBtn.textContent = t('btnShowKey');
+        }
+      };
 
-    toggleGroqKeyBtn.addEventListener('click', () => {
-      const isPwd = groqKeyInp.type === 'password';
-      groqKeyInp.type = isPwd ? 'text' : 'password';
-      toggleGroqKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
-    });
+      testKeyBtn.onclick = async () => {
+        testKeyBtn.disabled = true;
+        try {
+          for (const key of getSettings()?.geminiKeys ?? []) {
+            if (key.enabled) await checkKey(key.id);
+          }
+        } finally {
+          testKeyBtn.disabled = false;
+        }
+      };
+    }
 
-    testGroqKeyBtn.addEventListener('click', async () => {
-      const settings = getSettings();
-      const isEn = settings?.uiLocale === 'en';
-      const key = groqKeyInp.value.trim() || settings?.groqApiKey;
-      if (!key) {
-        groqTestResultEl.textContent = isEn
-          ? 'Please enter a Groq API Key first'
-          : 'Hãy nhập Groq API Key trước';
-        return;
-      }
+    if ((typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) && groqKeyInp && toggleGroqKeyBtn && testGroqKeyBtn && groqTestResultEl) {
+      toggleGroqKeyBtn.addEventListener('click', () => {
+        const isPwd = groqKeyInp.type === 'password';
+        groqKeyInp.type = isPwd ? 'text' : 'password';
+        toggleGroqKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
+      });
 
-      testGroqKeyBtn.disabled = true;
-      groqTestResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
-      try {
-        const { testGroqApiKey } = await import('../shared/groq-whisper');
-        const res = await testGroqApiKey(key);
-        groqTestResultEl.textContent = res.ok ? 'OK' : t('groqCheckError');
-      } catch {
-        groqTestResultEl.textContent = t('groqStorageCheckError');
-      } finally {
-        testGroqKeyBtn.disabled = false;
-      }
-    });
+      testGroqKeyBtn.addEventListener('click', async () => {
+        const settings = getSettings();
+        const isEn = settings?.uiLocale === 'en';
+        const key = groqKeyInp.value.trim() || settings?.groqApiKey;
+        if (!key) {
+          groqTestResultEl.textContent = isEn
+            ? 'Please enter a Groq API Key first'
+            : 'Hãy nhập Groq API Key trước';
+          return;
+        }
+
+        testGroqKeyBtn.disabled = true;
+        groqTestResultEl.textContent = isEn ? 'Testing...' : 'Đang kiểm tra...';
+        try {
+          const { testGroqApiKey } = await import('../shared/groq-whisper');
+          const res = await testGroqApiKey(key);
+          groqTestResultEl.textContent = res.ok ? 'OK' : t('groqCheckError');
+        } catch {
+          groqTestResultEl.textContent = t('groqStorageCheckError');
+        } finally {
+          testGroqKeyBtn.disabled = false;
+        }
+      });
+    }
 
     const bindSave = () => {
       const settings = getSettings();
@@ -1241,9 +1244,9 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       const next: Partial<ExtensionSettings> = {
         sourceLang: srcLang,
         targetLang: pair.targetLang,
-        liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement).value || settings!.liveModel,
-        fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement).value || settings!.fallbackLiveModel,
-        meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement).value,
+        liveModel: (document.getElementById('sel-live-model') as HTMLSelectElement)?.value || settings!.liveModel,
+        fallbackLiveModel: (document.getElementById('sel-fallback-model') as HTMLSelectElement)?.value || settings!.fallbackLiveModel,
+        meetingContext: (document.getElementById('inp-meeting-context') as HTMLInputElement)?.value ?? settings!.meetingContext,
         hideNativeCaptions: (document.getElementById('chk-hide-native') as HTMLInputElement).checked,
         showFloatingBox: (document.getElementById('chk-show-floating') as HTMLInputElement).checked,
         showSentenceTranslation,
@@ -1315,22 +1318,24 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       saveSettings({ readingAppearance }).catch(console.warn);
     });
 
-    document.getElementById('remove-groq')!.onclick = () => {
-      groqKeyInp.value = '';
-      groqKeyInp.dispatchEvent(new Event('change'));
-    };
-    groqKeyInp.onchange = async () => {
-      try {
-        const groqApiKey = groqKeyInp.value.trim();
-        await saveSettings({ groqApiKey });
+    if ((typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) && groqKeyInp && toggleGroqKeyBtn && groqTestResultEl) {
+      document.getElementById('remove-groq')!.onclick = () => {
         groqKeyInp.value = '';
-        groqKeyInp.type = 'password';
-        toggleGroqKeyBtn.textContent = t('btnShowKey');
-        groqTestResultEl.textContent = groqApiKey ? t('keySaved') : t('keyRemoved');
-      } catch {
-        groqTestResultEl.textContent = t('groqStorageError');
-      }
-    };
+        groqKeyInp.dispatchEvent(new Event('change'));
+      };
+      groqKeyInp.onchange = async () => {
+        try {
+          const groqApiKey = groqKeyInp.value.trim();
+          await saveSettings({ groqApiKey });
+          groqKeyInp.value = '';
+          groqKeyInp.type = 'password';
+          toggleGroqKeyBtn.textContent = t('btnShowKey');
+          groqTestResultEl.textContent = groqApiKey ? t('keySaved') : t('keyRemoved');
+        } catch {
+          groqTestResultEl.textContent = t('groqStorageError');
+        }
+      };
+    }
     for (const id of ['cardWidth', 'cardIconSize']) {
       const input = document.querySelector<HTMLInputElement>('#' + id);
       input?.addEventListener('change', () => {
@@ -1346,13 +1351,31 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
     const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+    const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
+    captions.onchange = () => {
+      saveSettings({ captionOnlineConsent: captions.checked }).catch(() => {
+        captions.checked = false;
+      });
+    };
+    const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
+    if (hosted) {
+      hosted.onchange = () => {
+        updateConsentWarning();
+        saveSettings({ pageHostedConsent: hosted.checked }).catch(console.warn);
+      };
+    }
     mode.onchange = () => {
       consent.disabled = mode.value === 'local_only';
-      if (consent.disabled) consent.checked = false;
+      captions.disabled = consent.disabled;
+      if (consent.disabled) captions.checked = consent.checked = false;
+      if (hosted) {
+        hosted.disabled = consent.disabled;
+        if (hosted.disabled) hosted.checked = false;
+      }
       updateConsentWarning();
       saveSettings({
         pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
-        ...(consent.disabled ? { pageOnlineConsent: false } : {})
+        ...(consent.disabled ? { pageOnlineConsent: false, pageHostedConsent: false, captionOnlineConsent: false } : {})
       }).catch(console.warn);
     };
     consent.onchange = () => {
@@ -1492,26 +1515,29 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function populate(s: ExtensionSettings): void {
-    const modelPool = GEMINI_MODELS;
-    document.getElementById('model-warning')!.textContent =
-      !modelPool.includes(s.liveModel) ||
-      (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
-        ? t('modelWarningUnsupported') : '';
+    const devBuild = typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__;
+    if (devBuild) {
+      const modelPool = GEMINI_MODELS;
+      document.getElementById('model-warning')!.textContent =
+        !modelPool.includes(s.liveModel) ||
+        (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
+          ? t('modelWarningUnsupported') : '';
 
-    syncModelSelectOptions(
-      document.getElementById('sel-live-model') as HTMLSelectElement,
-      modelPool,
-      s.liveModel || 'gemma-4-31b-it'
-    );
-    syncModelSelectOptions(
-      document.getElementById('sel-fallback-model') as HTMLSelectElement,
-      modelPool,
-      s.fallbackLiveModel || 'gemini-3.1-flash-lite',
-      {
-        value: 'none',
-        label: s.uiLocale === 'en' ? 'Google Translate only' : 'Chỉ Google Translate'
-      }
-    );
+      syncModelSelectOptions(
+        document.getElementById('sel-live-model') as HTMLSelectElement,
+        modelPool,
+        s.liveModel || 'gemini-3.1-flash-lite'
+      );
+      syncModelSelectOptions(
+        document.getElementById('sel-fallback-model') as HTMLSelectElement,
+        modelPool,
+        s.fallbackLiveModel || 'gemini-3.1-flash-lite',
+        {
+          value: 'none',
+          label: s.uiLocale === 'en' ? 'Google Translate only' : 'Chỉ Google Translate'
+        }
+      );
+    }
 
     const srcLang = s.sourceLang || 'zh-TW';
     (document.getElementById('sel-source-lang') as HTMLSelectElement).value = srcLang;
@@ -1529,7 +1555,15 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       pageModeSel.value = s.pageTranslationMode ?? 'auto_local';
       const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
       consent.disabled = pageModeSel.value === 'local_only';
+      const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
+      captions.disabled = consent.disabled;
+      captions.checked = !captions.disabled && s.captionOnlineConsent === true;
       consent.checked = !consent.disabled && s.pageOnlineConsent === true;
+      const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
+      if (hosted) {
+        hosted.disabled = consent.disabled;
+        hosted.checked = !hosted.disabled && s.pageHostedConsent === true;
+      }
       updateConsentWarning();
     }
     const includeStudyChk = document.getElementById(
@@ -1579,16 +1613,21 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const speechRateLbl = document.getElementById('lbl-speech-rate');
     if (speechRateRng) speechRateRng.value = String(speechRate);
     if (speechRateLbl) speechRateLbl.textContent = formatSpeechRateLabel(speechRate);
-    (document.getElementById('inp-groq-api-key') as HTMLInputElement).placeholder = s.groqApiKey
-      ? t('groqPlaceholderSaved')
-      : t('groqPlaceholderEmpty');
+    const groqKeyInput = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+    if (groqKeyInput) {
+      groqKeyInput.placeholder = s.groqApiKey
+        ? t('groqPlaceholderSaved')
+        : t('groqPlaceholderEmpty');
+    }
     (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
       s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
-    geminiGroupEl.classList.remove('hidden');
-    advancedAiGroupEl.classList.remove('hidden');
+    if (devBuild) {
+      geminiGroupEl.classList.remove('hidden');
+      advancedAiGroupEl.classList.remove('hidden');
+    }
 
-    (document.getElementById('inp-meeting-context') as HTMLInputElement).value =
-      s.meetingContext || '';
+    const contextInput = document.querySelector<HTMLInputElement>('#inp-meeting-context');
+    if (contextInput) contextInput.value = s.meetingContext || '';
     (document.getElementById('chk-hide-native') as HTMLInputElement).checked = s.hideNativeCaptions;
     (document.getElementById('chk-show-floating') as HTMLInputElement).checked = s.showFloatingBox;
     (document.getElementById('chk-show-speaker') as HTMLInputElement).checked =
@@ -1856,15 +1895,17 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         refreshTranslationCacheStats().catch(() => {});
       }
       const current = getSettings();
-      const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement | null;
-      const toggleKeyBtn = document.getElementById('btn-toggle-key');
-      if (apiKeyInp && toggleKeyBtn) {
-        toggleKeyBtn.textContent = apiKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
-      }
-      const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
-      const toggleGroqBtn = document.getElementById('btn-toggle-groq-key');
-      if (groqKeyInp && toggleGroqBtn) {
-        toggleGroqBtn.textContent = groqKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
+      if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
+        const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement | null;
+        const toggleKeyBtn = document.getElementById('btn-toggle-key');
+        if (apiKeyInp && toggleKeyBtn) {
+          toggleKeyBtn.textContent = apiKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
+        }
+        const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+        const toggleGroqBtn = document.getElementById('btn-toggle-groq-key');
+        if (groqKeyInp && toggleGroqBtn) {
+          toggleGroqBtn.textContent = groqKeyInp.type === 'text' ? t('btnHideKey') : t('btnShowKey');
+        }
       }
       populateSpeechVoiceOptions(current);
       renderSiteReadingModes(current);

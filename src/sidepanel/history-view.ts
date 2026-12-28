@@ -1,3 +1,4 @@
+import { usesTraditionalChinese } from './i18n';
 import { deleteHistory, historyEnabled, readHistory } from '../shared/translation-history';
 
 export interface HistoryViewController {
@@ -29,13 +30,14 @@ export function setupHistory(
   let revision = 0;
 
   function applyStaticLabels() {
-    summary.textContent = en ? 'Translation history' : 'Lịch sử dịch';
-    enabledLabel!.textContent = en
+    const zh = en && usesTraditionalChinese('en');
+    summary.textContent = zh ? '翻譯記錄' : en ? 'Translation history' : 'Lịch sử dịch';
+    enabledLabel!.textContent = zh ? ' 在此裝置保留最近 500 筆翻譯' : en
       ? ' Save translations on this device (last 500)'
       : ' Lưu 500 bản dịch gần nhất trên thiết bị';
-    search.placeholder = en ? 'Search history' : 'Tìm trong lịch sử';
+    search.placeholder = zh ? '搜尋翻譯記錄' : en ? 'Search history' : 'Tìm trong lịch sử';
     search.setAttribute('aria-label', search.placeholder);
-    clear.textContent = en ? 'Clear all' : 'Xóa tất cả';
+    clear.textContent = zh ? '全部清除' : en ? 'Clear all' : 'Xóa tất cả';
   }
 
   function failed() {

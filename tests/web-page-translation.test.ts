@@ -74,7 +74,7 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
       lookupSpan: vi.fn(async () => makeSpanMatch('台灣', makeEntry('台灣', 'tái wān', 'Đài Loan'))),
       lookupWordOffline: async word => word === '台灣' ? makeEntry(word, 'tái wān', 'Đài Loan') : null,
       translatePageText,
-      annotateReading: async () => [[{text: '台灣', reading: 'tái wān'}, {text: p.textContent!.slice(2)}]],
+      annotateReading: async ([text]) => [[{text: '台灣', reading: 'tái wān'}, {text: text.slice(2)}]],
       copyText
     };
 
@@ -144,7 +144,7 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledWith({
       type: 'VOCABULARY_SAVE',
-      item: expect.objectContaining({word: '台灣', contextSentence: p.textContent, meaning: 'Đài Loan'})
+      item: expect.objectContaining({word: '台灣', contextSentence: '台灣的半導體產業發展非常迅速。', meaning: 'Đài Loan'})
     });
     vi.unstubAllGlobals();
     study.open = false;

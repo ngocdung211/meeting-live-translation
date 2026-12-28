@@ -918,7 +918,9 @@ export class TranslationCard {
   private canExplain(): boolean {
     const settings = this.getSettings();
     const host = this.hooks.getSourceHostname?.() ?? this.win.location.hostname;
-    return settings.pageOnlineConsent === true && settings.pageTranslationMode !== 'local_only' &&
+    const consent = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+      ? settings.pageHostedConsent : settings.pageOnlineConsent;
+    return consent === true && settings.pageTranslationMode !== 'local_only' &&
       !isHostnameBlacklisted(host, settings.localOnlySites) &&
       !isHostnameBlacklisted(host, settings.siteBlacklist);
   }
@@ -1078,7 +1080,8 @@ export class TranslationCard {
             settings.pageTranslationMode === 'local_only' ||
             isHostnameBlacklisted(host, settings.localOnlySites);
           if (!isLocalOnly) {
-            if (settings.pageOnlineConsent !== false) {
+            if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+                ? settings.pageHostedConsent === true : settings.pageOnlineConsent !== false) {
               this.translateAiButton.hidden = false;
               this.prioritizeAiButton.hidden = false;
             } else {

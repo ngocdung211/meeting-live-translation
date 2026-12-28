@@ -306,12 +306,13 @@ export async function coordinatePageTranslation(
       error: locale === 'en' ? 'Site blocked.' : 'Trang web đã bị chặn.' };
   }
 
-  const isHostedMode = Boolean(settings.hostedAiBaseUrl?.trim());
-  const hasOnlineConsent = isHostedMode
+  const isHostedMode = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) ||
+    Boolean(settings.hostedAiBaseUrl?.trim());
+  const hasAiConsent = isHostedMode
     ? settings.pageHostedConsent === true
     : settings.pageOnlineConsent === true;
   const explain = message.explain === true;
-  if (explain && (localOnly || !hasOnlineConsent)) {
+  if (explain && (localOnly || !hasAiConsent)) {
     return failure('CONSENT_REQUIRED');
   }
   // Legacy explicit one-shot Gemini consent never authorizes automatic fallback.
@@ -332,7 +333,11 @@ export async function coordinatePageTranslation(
   );
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
-    : localOnly || !hasOnlineConsent ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
+    : localOnly || (!hasAiConsent && settings.pageOnlineConsent !== true)
+      ? orders.local_only
+      : (orders[effectiveMode] ?? orders.local_only).filter(provider =>
+          provider === 'local_translator' ||
+          (provider === 'google' ? settings.pageOnlineConsent === true : hasAiConsent));
   const controller = new AbortController();
   const signal = controller.signal;
   activeControllers.set(requestId, controller);
@@ -466,7 +471,7 @@ export async function coordinatePageTranslation(
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };
     }
     if (localFailure && !localFailure.ok) {
-      return { ...localFailure, canOfferRemoteFallback: !localOnly && settings.pageOnlineConsent === undefined };
+      return { ...localFailure, canOfferRemoteFallback: !isHostedMode && !localOnly && settings.pageOnlineConsent === undefined };
     }
     return last;
   } finally {

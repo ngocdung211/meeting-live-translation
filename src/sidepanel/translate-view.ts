@@ -1,5 +1,5 @@
 import { setupHistory, type HistoryViewController } from './history-view';
-import { t } from './i18n';
+import { t, usesTraditionalChinese } from './i18n';
 import { annotateWords, highlightReading, knownReadings, readingVisibility } from '../shared/learning-readings';
 import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { createLocalTranslatorHost } from '../shared/local-translator-host';
@@ -73,6 +73,11 @@ export class TranslateTabController {
   private populateLanguageControls(): void {
     const locale = this.getLocale();
     const isEn = locale === 'en';
+    const names = usesTraditionalChinese(locale)
+      ? new Intl.DisplayNames(['zh-Hant'], { type: 'language' }) : null;
+    const labelFor = (lang: { code: string; labelEn: string; labelVi: string }) =>
+      names ? (lang.code === 'auto' ? '自動偵測' : names.of(lang.code) || lang.labelEn)
+        : isEn ? lang.labelEn : lang.labelVi;
     const settings = this.deps.getSettings();
     const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
     const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
@@ -83,7 +88,7 @@ export class TranslateTabController {
       for (const lang of SOURCE_LANGUAGES) {
         const opt = document.createElement('option');
         opt.value = lang.code;
-        opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+        opt.textContent = labelFor(lang);
         srcSel.appendChild(opt);
       }
       srcSel.value = settings.sourceLang || 'zh-TW';
@@ -94,7 +99,7 @@ export class TranslateTabController {
       for (const lang of TARGET_LANGUAGES) {
         const opt = document.createElement('option');
         opt.value = lang.code;
-        opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+        opt.textContent = labelFor(lang);
         tgtSel.appendChild(opt);
       }
       tgtSel.value = settings.targetLang || 'en';
@@ -191,10 +196,16 @@ export class TranslateTabController {
       void this.refreshAvailability();
     }
     void this.refreshReadings();
-    const localOnly = this.localOnly ||
+    const localOnly = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     const remoteBtn = this.getEl<HTMLButtonElement>('btn-translate-remote');
-    if (remoteBtn) remoteBtn.hidden = localOnly;
+    if (remoteBtn) {
+      if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+        remoteBtn.hidden = this.localOnly;
+        remoteBtn.textContent = usesTraditionalChinese(this.getLocale()) ? '線上翻譯設定'
+          : this.isEn() ? 'Online settings' : 'Cài đặt dịch trực tuyến';
+      } else remoteBtn.hidden = localOnly;
+    }
     if (localOnly) {
       this.getEl<HTMLElement>('translate-remote-prompt')?.classList.add('hidden');
     }
@@ -339,6 +350,15 @@ export class TranslateTabController {
     sourceLang: string,
     targetLang: string
   ): string {
+    if (usesTraditionalChinese(this.getLocale())) {
+      return {
+        available: '可在此裝置上翻譯',
+        downloadable: '首次翻譯需要下載語言套件',
+        downloading: '正在下載語言套件…',
+        unavailable: '裝置不支援這組語言',
+        unsupported: '此瀏覽器不支援離線翻譯'
+      }[status];
+    }
     switch (status) {
       case 'available':
         return en ? 'Local Translator: Ready (On-device)' : 'Local Translator: Sẵn sàng (Trên thiết bị)';
@@ -367,7 +387,12 @@ export class TranslateTabController {
     countEl.classList.toggle('over-limit', count > PAGE_TRANSLATION_MAX_CHARS);
   }
 
+  private downloadHintTimer?: number;
+
   private setBusy(busy: boolean, label?: string): void {
+    if (!busy) window.clearTimeout(this.downloadHintTimer);
+    const downloadBtn = this.getEl<HTMLButtonElement>('btn-translate-download');
+    if (downloadBtn) downloadBtn.disabled = busy;
     const statusBox = this.getEl<HTMLElement>('translate-loading-row');
     const statusLabel = this.getEl<HTMLElement>('lbl-translate-loading');
     const cancelBtn = this.getEl<HTMLButtonElement>('btn-translate-cancel');
@@ -568,13 +593,23 @@ export class TranslateTabController {
     const requestId = `sp-dl-${crypto.randomUUID()}`;
     this.activeLocalDownloadRequestId = requestId;
 
-    this.updateDownloadProgress(0);
-    this.setBusy(
-      true,
-      en
-        ? 'Downloading language pack & translating on-device…'
-        : 'Đang tải gói ngôn ngữ & dịch trên thiết bị…'
-    );
+    const downloading = usesTraditionalChinese(locale) ? '正在下載語言套件，稍後會在裝置上翻譯…'
+      : en ? 'Downloading the language pack to translate on this device…'
+        : 'Đang tải gói ngôn ngữ để dịch trên thiết bị…';
+    // Chrome controls download speed. Offer recovery without interrupting a slow transfer.
+    const showProgress = (loaded: number) => {
+      this.updateDownloadProgress(loaded);
+      this.setBusy(true, downloading);
+      window.clearTimeout(this.downloadHintTimer);
+      this.downloadHintTimer = window.setTimeout(() => {
+        if (seq !== this.requestSeq) return;
+        this.setBusy(true, usesTraditionalChinese(locale)
+          ? '還在等待 Chrome。可以按「取消」並檢查網路，原文會保留。'
+          : en ? 'Still waiting for Chrome. You can cancel and check your connection. Your text will stay here.'
+            : 'Vẫn đang chờ Chrome. Bạn có thể huỷ và kiểm tra kết nối. Văn bản sẽ được giữ lại.');
+      }, 12000);
+    };
+    showProgress(0);
 
     const result = await this.localHost.translate({
       requestId,
@@ -585,7 +620,7 @@ export class TranslateTabController {
       locale,
       onDownloadProgress: (loaded) => {
         if (seq === this.requestSeq) {
-          this.updateDownloadProgress(loaded);
+          showProgress(loaded);
         }
       }
     });
@@ -621,7 +656,7 @@ export class TranslateTabController {
       return;
     }
 
-    const hideRemotePrompt = this.localOnly || settings.pageOnlineConsent !== undefined;
+    const hideRemotePrompt = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly || settings.pageOnlineConsent !== undefined;
     if (result.code === 'LOCAL_DOWNLOADABLE' || result.code === 'LOCAL_DOWNLOADING') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
       this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', hideRemotePrompt);
@@ -647,6 +682,10 @@ export class TranslateTabController {
 
   async runRemoteTranslation(bypassCache = false, explicit = true): Promise<void> {
     const localOnly = this.localOnly;
+    if (explicit && typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+      this.deps.onOpenSettings?.();
+      return;
+    }
     if (explicit && localOnly) {
       return;
     }
@@ -741,7 +780,7 @@ export class TranslateTabController {
         if (response.canOfferRemoteFallback) {
           this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
         } else {
-          this.showError(response.error, { showRetry: true });
+          this.showError(response.error, { showRetry: true, showSettings: !this.localOnly });
         }
         void this.refreshAvailability();
         return;
@@ -796,7 +835,7 @@ export class TranslateTabController {
     this.hidePrompts();
 
     const avail = await this.refreshAvailability();
-    const localOnly = this.localOnly ||
+    const localOnly = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     if (pending.promptDownload || avail === 'downloadable' || avail === 'downloading') {
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');

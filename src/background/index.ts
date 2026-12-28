@@ -193,10 +193,10 @@ const liveSession = new LiveSessionEngine({
         ? translateCaptionViaHostedAi(text, settings, signal)
         : translateViaGemini(text, speaker, context, settings, signal);
     },
-    generateSummary: (segments, meetingCode, settings) => {
+    generateSummary: (segments, meetingCode, settings, signal) => {
       const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
       return settings.hostedAiBaseUrl?.trim() || !isDevBuild
-        ? generateSummaryViaHostedAi(segments, settings)
+        ? generateSummaryViaHostedAi(segments, settings, signal)
         : generateMeetingSummaryWithGemini(segments, meetingCode, settings);
     }
   },
@@ -217,6 +217,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     const pagePolicyChanged = [
       'pageOnlineConsent',
+      'pageHostedConsent',
       'localOnlySites',
       'siteBlacklist',
       'pageTranslationMode'
@@ -228,6 +229,8 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     }
     if (langChanged) {
       liveSession.handleLanguageChanged();
+    } else if (pagePolicyChanged || change.oldValue?.captionOnlineConsent !== change.newValue?.captionOnlineConsent) {
+      liveSession.handlePrivacyChanged();
     }
   }
   if (area !== 'local' || !changes.mbt_notebooklm_payload_v1?.newValue) return;

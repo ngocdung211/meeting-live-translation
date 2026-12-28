@@ -435,7 +435,7 @@ describe('createBackgroundMessageHandler', () => {
 
   it('uses active targetLang and uiLocale across dictionary lookup and sense translation routes', async () => {
     const h = createRouterHarness();
-    await h.deps.storage.saveSettings({ targetLang: 'ja', uiLocale: 'en' });
+    await h.deps.storage.saveSettings({ pageOnlineConsent: true, targetLang: 'ja', uiLocale: 'en' });
 
     vi.mocked(h.deps.dictionary.translateDictionarySenses).mockImplementationOnce(
       async (_word, _pinyin, translate) => [await translate('telephone')]

@@ -400,7 +400,7 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     });
 
     const harness = await createBackgroundHarness({
-      initialSettings: { translationMode: 'google_free' },
+      initialSettings: { translationMode: 'google_free', captionOnlineConsent: true },
       fetchImpl: fetchSpy
     });
 
@@ -911,4 +911,17 @@ it('honors active Translation Pair across Google, Local offscreen, Gemini, cache
     sourceLanguage: 'en',
     targetLanguage: 'zh-TW'
   });
+});
+
+it.each([
+  {},
+  { pageOnlineConsent: false },
+  { pageOnlineConsent: true, pageTranslationMode: 'local_only' },
+  { pageOnlineConsent: true, localOnlySites: ['example.org'] }
+])('keeps dictionary misses offline under %j', async initialSettings => {
+  const network = vi.fn(async (_url: RequestInfo | URL) => new Response('', { status: 503 }));
+  const harness = await createBackgroundHarness({ initialSettings, fetchImpl: network });
+  await harness.sendToBg({ type: 'LOOKUP_WORD', word: '測試生詞甲乙丙' },
+    { url: 'https://example.org/lesson' });
+  expect(network.mock.calls.filter(([url]) => /^https?:/.test(String(url)))).toHaveLength(0);
 });

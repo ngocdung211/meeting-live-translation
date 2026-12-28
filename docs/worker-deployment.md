@@ -1,55 +1,23 @@
-# Duno AI Worker — Free-Tier Deployment & Release Verification
+# Duno hosted translation release checks
 
-This guide documents the repeatable, zero-cost deployment and release verification procedure for the Duno serverless AI translation Worker (`src/worker/index.ts`) on **Cloudflare Workers Free**.
+**No deployment has been verified.** A maintainer must confirm service eligibility, available project quota, platform limits and cost before authorizing a deployment. The [Gemini API terms](https://ai.google.dev/gemini-api/terms) restrict intended use, age and availability. Review consumer and student distribution, under-18 access and the paid-service requirement for the EEA, UK and Switzerland. Unpaid submissions may be reviewed by people or used to improve products. Do not submit personal, sensitive or confidential content.
 
-## 1. Free-Tier Limits & Quota Behavior
+## Local checks
 
-- **Cloudflare Workers Free**: 100,000 requests/day, 10 ms CPU time per invocation, no paid dependencies (no Durable Objects, no paid KV, no automatic paid-tier upgrade).
-- **Gemini API Free Tier**: Rate limits (RPM, RPD, TPM) are enforced **per Google Cloud project**, not per API key. Multiple keys in the same project share the same project quota.
-- **Conservative Worker Defaults** (configured in `wrangler.toml` `[vars]`):
-  - `DAILY_QUOTA_LIMIT = "1500"`
-  - `MINUTE_QUOTA_LIMIT = "15"`
-  - `IP_MINUTE_LIMIT = "10"`
-- **Exhaustion Behavior**: When the Worker's shared quota or Gemini's project quota (`429`) is exhausted, the Worker returns a bounded `429` / unavailable response without retrying `429`s, and the extension gracefully falls back to the next authorized provider (Google Translate or Local Translator).
+Run `npm run check:full` and `node scripts/verify-release.mjs`. For the isolated Worker integration check, install Miniflare outside the checkout and pass its package directory.
 
-## 2. Secure Provisioning & Deployment
-
-> **Never** commit real Gemini API keys to the repository, `wrangler.toml`, client bundles, logs, or release ZIPs.
-
-1. Authenticate with Cloudflare:
-   ```bash
-   npx wrangler login
-   ```
-2. Provision production Gemini API keys as a Worker secret (comma-separated if using a pool):
-   ```bash
-   npx wrangler secret put GEMINI_API_KEYS
-   ```
-3. Deploy the Worker:
-   ```bash
-   npx wrangler deploy
-   ```
-4. Record the deployed `*.workers.dev` URL and ensure the production extension build targets that verified URL.
-
-## 3. Deployed-Endpoint Smoke Test
-
-After deploying, run a small, non-sensitive smoke test against the deployed endpoint:
-
-```bash
-curl -sS -X POST "https://<your-worker-subdomain>.workers.dev/api/translate" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"你好","targetLang":"vi","model":"gemini-2.5-flash"}'
+```sh
+qa_dir=$(mktemp -d)
+npm install --prefix "$qa_dir" miniflare@4.20260730.0
+node scripts/qa-worker-local.mjs "$qa_dir"
 ```
 
-Verify:
-- Returns HTTP 200 with a valid translation payload and no secret leakage.
-- Sending requests beyond `IP_MINUTE_LIMIT` returns HTTP 429, confirming rate-limit fallback.
+The script intercepts every upstream call. It exercises local workerd and the SQLite Durable Object with synthetic requests and reduced caps. Never run failure injection, concurrency or quota exhaustion against a live service.
 
-## 4. Release Verification
+## Configuration for review
 
-Run the automated checks and release artifact verifier before packaging for Chrome Web Store:
-
-```bash
-npm run check
-node scripts/verify-release.mjs
-npm run test:e2e
-```
+- [Worker configuration](../wrangler.toml) binds SHARED_QUOTA to [SharedQuota](../src/worker/quota.ts). The production handler fails closed with HTTP 503 if this binding is missing or unavailable. Check SQLite migration support, storage, alarms and billing eligibility before deployment.
+- Set server secrets through the authorized platform secret store only. The Worker accepts GEMINI_API_KEY or a comma-separated GEMINI_API_KEYS pool. Keys on one project share quota. Rotation cannot increase the project allowance.
+- The configured caps of 10 requests per IP and installation per minute, 15 upstream attempts per minute and 1,500 per Pacific calendar day are local policy. Confirm actual Gemini project limits separately. The installation marker is client-supplied and resettable. IP and global caps still apply. These controls do not authenticate users.
+- Build with `DUNO_WORKER_ORIGIN=https://YOUR-SERVICE.YOUR-SUBDOMAIN.workers.dev npm run build` after replacing the placeholder with the verified lowercase public origin. The configured build restricts Worker host permission to that origin. An unconfigured fresh installation has no Duno endpoint. Never insert a key in the client build.
+- A bounded authorized smoke check uses public text via the extension, which posts to `/v1/ai/translate`. Check status and timing only. Confirm consent, revoke, Local Only and provider fallback before considering release. Do not retain payloads, headers or identifiers.

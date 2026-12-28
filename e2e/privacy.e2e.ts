@@ -1,0 +1,202 @@
+import { expect, test } from '@playwright/test';
+import { launchExtensionContext } from './helpers';
+
+test('upgrade keeps study choices and revoking Duno stops an in-flight translation', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      const local = chrome.storage.local;
+      await local.remove([
+        'mbt_shared_readings_v21',
+        'mbt_gemma4_clean_v10',
+        'mbt_overlay_size_v2'
+      ]);
+      await local.set({
+        mbt_settings_v1: {
+          uiLocale: 'en',
+          sourceLang: 'zh-TW',
+          targetLang: 'en',
+          hidePinyinThreshold: 150,
+          siteReadingModes: { 'example.org': 'off' },
+          pageTranslationMode: 'ai_first',
+          hostedAiBaseUrl: 'https://fixture.workers.dev',
+          pageOnlineConsent: true
+        },
+        mbt_known_words_v1: ['銀行']
+      });
+      const calls = { hosted: 0, other: 0, aborted: 0 };
+      Object.assign(globalThis, { calls });
+      const original = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        if (!String(input).startsWith('https://fixture.workers.dev/')) {
+          calls.other++;
+          return new Response('', { status: 503 });
+        }
+        calls.hosted++;
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            calls.aborted++;
+            reject(new DOMException('Cancelled', 'AbortError'));
+          });
+        });
+      };
+    });
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    await page.reload();
+    await page.locator('#top-tab-settings').click();
+    const consent = page.locator('#page-hosted-consent');
+    await expect(consent).not.toBeChecked();
+    await expect(page.locator('#caption-online-consent')).not.toBeChecked();
+    const state = () =>
+      worker.evaluate(async () => {
+        const data = await chrome.storage.local.get(['mbt_settings_v1', 'mbt_known_words_v1']);
+        return {
+          words: data.mbt_known_words_v1,
+          mode: data.mbt_settings_v1.siteReadingModes['example.org'],
+          threshold: data.mbt_settings_v1.hidePinyinThreshold,
+          hosted: data.mbt_settings_v1.pageHostedConsent
+        };
+      });
+    const counts = () =>
+      worker.evaluate(
+        () => (globalThis as typeof globalThis & { calls: Record<string, number> }).calls
+      );
+    await expect.poll(state).toMatchObject({ words: ['銀行'], mode: 'off', threshold: 150 });
+    expect(await counts()).toEqual({ hosted: 0, other: 0, aborted: 0 });
+    await consent.check();
+    await expect.poll(state).toMatchObject({ hosted: true });
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '今天的天氣很好。');
+    await page.locator('#btn-translate-local').click();
+    await expect.poll(counts).toMatchObject({ hosted: 1 });
+    await page.locator('#top-tab-settings').click();
+    await consent.uncheck();
+    await expect.poll(state).toMatchObject({ hosted: false });
+    await expect.poll(counts, { timeout: 2500 }).toEqual({ hosted: 1, other: 0, aborted: 1 });
+    await page.locator('#top-tab-translate').click();
+    await expect(page.locator('#translate-loading-row')).toBeHidden();
+    await expect(page.locator('#translate-result-card')).toBeHidden();
+    expect(await counts()).toEqual({ hosted: 1, other: 0, aborted: 1 });
+  } finally {
+    await ext.close();
+  }
+});
+
+for (const deadline of [5000, 12000]) {
+  test(`hosted timeout at ${deadline} ms shows an authorized fallback in Translate`, async () => {
+    const ext = await launchExtensionContext();
+    try {
+      const worker = ext.context.serviceWorkers()[0];
+      await worker.evaluate(async (ms) => {
+        const local = chrome.storage.local;
+        const { mbt_settings_v1 } = await local.get('mbt_settings_v1');
+        await local.set({
+          mbt_settings_v1: {
+            ...mbt_settings_v1,
+            sourceLang: 'zh-TW',
+            targetLang: 'en',
+            pageTranslationMode: 'ai_first',
+            pageHostedConsent: true,
+            pageOnlineConsent: true,
+            hostedAiBaseUrl: 'https://fixture.workers.dev'
+          }
+        });
+        const original = globalThis.fetch;
+        const events: string[] = [];
+        Object.assign(globalThis, { events });
+        globalThis.fetch = async (input, init) => {
+          if (String(input).startsWith('chrome-extension:')) return original(input, init);
+          if (String(input).startsWith('https://translate.googleapis.com/')) {
+            events.push('fallback');
+            return Response.json([[['A sunny day.']]]);
+          }
+          events.push('waiting');
+          const pending = new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              events.push('aborted');
+              reject(new DOMException('Cancelled', 'AbortError'));
+            });
+          });
+          if (ms === 5000) return pending;
+          return { ok: true, json: () => pending } as Response;
+        };
+      }, deadline);
+      const page = await ext.context.newPage();
+      await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+      await page.locator('#top-tab-translate').click();
+      await page.fill('#inp-translate-source', '晴天。');
+      const start = Date.now();
+      await page.locator('#btn-translate-local').click();
+      await expect(page.locator('#btn-translate-cancel')).toBeVisible();
+      await expect(page.locator('#translate-output-text')).toHaveText('A sunny day.', {
+        timeout: deadline + 3000
+      });
+      expect(Date.now() - start).toBeGreaterThanOrEqual(deadline - 100);
+      await expect(page.locator('#lbl-translate-provider')).toContainText('Google Translate');
+      expect(
+        await worker.evaluate(() => (globalThis as typeof globalThis & { events: string[] }).events)
+      ).toEqual(['waiting', 'aborted', 'fallback']);
+    } finally {
+      await ext.close();
+    }
+  });
+}
+
+test('offline first use keeps built-in word lookup available without a key', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    await ext.context.setOffline(true);
+    const panel = await ext.context.newPage();
+    await panel.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await panel.locator('#quick-skip').click();
+    await expect(panel.locator('#quick-word')).toBeHidden();
+    await panel.locator('#quick-start summary').click();
+    await panel.locator('#quick-word').click();
+    await expect(panel.locator('#dict-details-container')).toContainText('qián lì');
+    await panel.locator('#top-tab-translate').click();
+    await panel.locator('#btn-translate-remote').click();
+    await expect(panel.locator('#page-hosted-consent')).toBeVisible();
+    await expect(panel.locator('#page-hosted-consent')).not.toBeChecked();
+    await expect(panel.locator('#page-online-consent')).not.toBeChecked();
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});
+
+test('a stalled language pack can be cancelled without losing the passage', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const page = await ext.context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'Translator', {
+        value: {
+          availability: async () => 'downloadable',
+          create: ({ signal }: { signal: AbortSignal }) =>
+            new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+        }
+      });
+    });
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '晴天。');
+    await page.locator('#btn-translate-local').click();
+    const download = page.locator('#btn-translate-download');
+    await download.click();
+    await expect(download).toBeDisabled();
+    await expect(page.locator('#lbl-translate-loading')).toContainText(/Cancel|Huỷ|取消/i, {
+      timeout: 15000
+    });
+    await page.locator('#btn-translate-cancel').click();
+    await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
+    await expect(download).toBeEnabled();
+    await expect(page.locator('#translate-loading-row')).toBeHidden();
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});

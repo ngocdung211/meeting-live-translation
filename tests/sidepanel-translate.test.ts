@@ -615,6 +615,7 @@ it('keeps unattributed history local across retry and language pack download', a
       type: 'TRANSLATE_PAGE_TEXT', mode: 'local_only'
     })));
   }
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('#btn-translate-download')!.disabled).toBe(false));
   click('#btn-translate-download');
   await vi.waitFor(async () => expect((await readHistory())[0]).toMatchObject({
     result: 'local result', localOnly: true

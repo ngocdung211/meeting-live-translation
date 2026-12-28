@@ -398,7 +398,10 @@ export function createLiveCaptionsTab(
     }
     translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
     translationEl.textContent =
-      block.translatedText || (hasError ? store.t('translationUnavailable') : '...');
+      block.translatedText || (hasError ? store.t('translationUnavailable') :
+        block.segments.every(segment => segment.status === 'local')
+          ? (store.getLocale() === 'en' ? 'Original captions only · Settings' : 'Chỉ hiện phụ đề gốc · Cài đặt')
+          : '...');
   };
 
   const renderBlockBodyContent = (bodyEl: HTMLElement, block: ReadingBlock): void => {
@@ -507,6 +510,7 @@ export function createLiveCaptionsTab(
       try {
         const res = await chrome.runtime.sendMessage({
           type: 'EXPLAIN_SEGMENT',
+          sourceHosts: block.segments.map(segment => segment.sourceHost),
           segmentId: block.groupId,
           sourceText: card.dataset.copySource || block.sourceText,
           contextText: ctx
@@ -1087,6 +1091,9 @@ export function createLiveCaptionsTab(
       const isEn = store.getLocale() === 'en';
       const targetSession = getViewedSession(expSessionSel.value);
       if (!targetSession || targetSession.segments.length === 0) return;
+      if (!window.confirm(isEn
+        ? 'Send this transcript to Duno and Google Gemini for a summary? Google reviewers may see it. Only use public content.'
+        : 'Gửi phụ đề tới Duno và Google Gemini để tóm tắt? Người đánh giá của Google có thể xem nội dung. Chỉ dùng nội dung công khai.')) return;
       summaryBtn.disabled = true;
       const origLabel = summaryBtn.textContent;
       summaryBtn.textContent = isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
@@ -1095,7 +1102,7 @@ export function createLiveCaptionsTab(
 
       try {
         const res = await chrome.runtime.sendMessage({
-          type: 'GENERATE_SUMMARY',
+          type: 'GENERATE_SUMMARY', confirmed: true,
           sessionId: targetSession.id,
           meetingCode: targetSession.meetingCode
         });

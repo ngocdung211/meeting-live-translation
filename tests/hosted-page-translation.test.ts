@@ -100,7 +100,8 @@ describe('Hosted Side Panel page translation integration', () => {
       })
     );
     expect(legacyConsentResult.ok).toBe(false);
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.every(([url]) => String(url).includes("google"))).toBe(true);
+    fetchSpy.mockClear();
 
     const localOnlyResult = await coordinatePageTranslation(
       {
@@ -118,6 +119,16 @@ describe('Hosted Side Panel page translation integration', () => {
     );
     expect(localOnlyResult.ok).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('never forwards a hosted failure to Google Translate without its consent', async () => {
+    const network = vi.fn(async (_url: RequestInfo | URL) => new Response('', { status: 502 }));
+    globalThis.fetch = network;
+    const result = await coordinatePageTranslation({
+      type: 'TRANSLATE_PAGE_TEXT', requestId: 'hosted-only', text: 'Hello'
+    }, makeSettings({ pageOnlineConsent: false }));
+    expect(result.ok).toBe(false);
+    expect(network.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['worker.example.test']);
   });
 
   it('falls back to authorized ordinary translation when hosted service is unavailable', async () => {
@@ -150,7 +161,7 @@ describe('Hosted Side Panel page translation integration', () => {
         targetLanguage: 'vi',
         mode: 'ai_first'
       },
-      makeSettings()
+      makeSettings({ pageOnlineConsent: true })
     );
 
     expect(result.ok).toBe(true);

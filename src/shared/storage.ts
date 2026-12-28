@@ -119,6 +119,7 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
   const isVietnamese = /^vi(?:[-_]|$)/.test(lang);
   return {
     ...DEFAULT_SETTINGS,
+    ...(typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__ && { translationMode: 'hybrid' as const }),
     uiLocale: isVietnamese ? 'vi' : 'en',
     sourceLang: 'zh-TW',
     targetLang: isVietnamese ? 'vi' : 'en',
@@ -144,6 +145,15 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
 }
 
 export async function getSettings(): Promise<ExtensionSettings> {
+  const settings = await readStoredSettings();
+  // A configured release pins the reviewed endpoint across upgrades.
+  if (typeof __DUNO_WORKER_ORIGIN__ === 'string' && __DUNO_WORKER_ORIGIN__) {
+    settings.hostedAiBaseUrl = __DUNO_WORKER_ORIGIN__;
+  }
+  return settings;
+}
+
+async function readStoredSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
     SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);

@@ -1403,9 +1403,9 @@ export class FloatingSubtitleOverlay {
       viEl.removeAttribute('lang');
     }
     viEl.className = 'mbt-vi';
-    viEl.classList.toggle('pending', !hasTrans && seg.status !== 'error');
+    viEl.classList.toggle('pending', !hasTrans && seg.status !== 'error' && seg.status !== 'local');
     viEl.classList.toggle('translation-error', seg.status === 'error');
-    viEl.classList.toggle('hidden', this.settings.showSentenceTranslation === false);
+    viEl.classList.toggle('hidden', this.settings.showSentenceTranslation === false || seg.status === 'local');
     if (hasTrans) {
       appendTextWithClauseGaps(viEl, seg.translatedText, {
         compactCjkPunct: targetLang.startsWith('zh')

@@ -297,6 +297,7 @@ export function formatPageTranslationProviderLabel(
     return en ? 'Local Translator (On-device)' : 'Local Translator (Trên thiết bị)';
   }
   if (provider === 'google') return 'Google Translate';
+  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) return 'Duno';
   const suffix = model ? ` · ${model}` : '';
   return `Gemini${suffix}`;
 }
@@ -307,6 +308,22 @@ export function formatPageTranslationError(
   meta?: { charCount?: number; maxChars?: number; retryAfterMs?: number; detail?: string }
 ): string {
   const en = locale === 'en';
+  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+    switch (code) {
+      case 'LOCAL_UNAVAILABLE':
+        return en ? 'This device cannot translate this language pair. Try another pair.'
+          : 'Thiết bị chưa hỗ trợ cặp ngôn ngữ này. Hãy thử cặp khác.';
+      case 'AUTH_ERROR':
+      case 'MISSING_API_KEY':
+      case 'REMOTE_ERROR':
+        return en ? 'Online translation is unavailable. Try again later or use on-device translation.'
+          : 'Chưa thể dịch trực tuyến. Hãy thử lại sau hoặc dịch trên thiết bị.';
+      case 'RATE_LIMITED':
+      case 'QUOTA_EXCEEDED':
+        return en ? 'The service is busy. Try again later or translate on this device.'
+          : 'Dịch vụ đang bận. Hãy thử lại sau hoặc dịch trên thiết bị.';
+    }
+  }
   switch (code) {
     case 'EMPTY_TEXT':
       return en ? 'Enter or select text to translate.' : 'Hãy nhập hoặc chọn đoạn văn cần dịch.';

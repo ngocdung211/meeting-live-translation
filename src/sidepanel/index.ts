@@ -180,6 +180,19 @@ export async function bootstrapSidePanel(): Promise<void> {
   const settingsView = createSettingsView(store);
   const liveTab = createLiveCaptionsTab(store, {
     onNeedGroqKey: () => {
+      if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+        store.setActiveTab('live');
+        const status = document.getElementById('lbl-live-status');
+        if (status) {
+          const locale = store.getLocale();
+          status.textContent = locale === 'en'
+            ? 'Microphone translation is unavailable in this release.'
+            : navigator.language.toLowerCase().startsWith('zh')
+              ? '此版本尚未提供麥克風翻譯。'
+              : 'Dịch bằng mic chưa khả dụng trong phiên bản này.';
+        }
+        return;
+      }
       store.setActiveTab('settings');
       const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
       const groqRes = document.getElementById('groq-key-test-result');
@@ -258,6 +271,26 @@ export async function bootstrapSidePanel(): Promise<void> {
     await saveSettings({ uiLocale: nextLocale });
   });
 
+  const guide = document.querySelector<HTMLDetailsElement>('#quick-start');
+  if (guide) {
+    const preference = 'dunoQuickStartClosed';
+    guide.open = !localStorage.getItem(preference);
+    guide.addEventListener('toggle', () => {
+      if (guide.open) localStorage.removeItem(preference);
+      else localStorage.setItem(preference, '1');
+    });
+    document.getElementById('quick-skip')?.addEventListener('click', () => {
+      guide.open = false;
+      guide.querySelector('summary')?.focus();
+    });
+    document.getElementById('quick-word')?.addEventListener('click', () => {
+      store.setActiveTab('dictionary');
+      const input = document.querySelector<HTMLInputElement>('#inp-dict-search')!;
+      if (!input.value.trim()) input.value = '潛力';
+      document.getElementById('btn-dict-search')?.click();
+      input.select();
+    });
+  }
   dictionaryTab.setup();
   vocabularyTab.setup();
   liveTab.setup();

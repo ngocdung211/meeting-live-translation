@@ -200,3 +200,77 @@ test('a stalled language pack can be cancelled without losing the passage', asyn
     await ext.close();
   }
 });
+
+test('offline vocabulary survives export, deletion, reimport and reopening', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    await ext.context.setOffline(true);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-vocabulary').click();
+    const cards = page.locator('#vocab-list .vocab-card');
+    const importFile = async (name: string, mimeType: string, buffer: Buffer) => {
+      const choose = page.waitForEvent('filechooser');
+      await page.locator('#btn-vocab-import-choose').click();
+      await (await choose).setFiles({ name, mimeType, buffer });
+      await page.locator('#btn-vocab-import-confirm').click();
+      await expect(cards).toHaveCount(1);
+      await expect(cards).toContainText('學習');
+    };
+    const csv = 'word,traditional,simplified,pinyin,hanViet,meaning,contextSentence\n' +
+      '學習,學習,学习,xué xí,học tập,học tập,我每天學習。';
+    await importFile('study.csv', 'text/csv', Buffer.from(csv));
+    for (const format of ['json', 'csv']) {
+      const downloading = page.waitForEvent('download');
+      await page.locator('#btn-vocab-export-' + format).click();
+      const stream = await (await downloading).createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      const data = Buffer.concat(chunks);
+      expect(data.toString()).toContain('我每天學習。');
+      await cards.locator('.vocab-remove-btn').click();
+      await expect(cards).toHaveCount(0);
+      await importFile('study.' + format, format === 'json' ? 'application/json' : 'text/csv', data);
+      await page.reload();
+      await page.locator('#top-tab-vocabulary').click();
+      await expect(cards).toHaveCount(1);
+      await expect(cards).toContainText('xué xí');
+    }
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});
+
+test('failed pack setup keeps a direct local retry and the original text', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const page = await ext.context.newPage();
+    await page.addInitScript(() => {
+      let attempts = 0;
+      Object.defineProperty(window, 'Translator', {
+        value: {
+          availability: async () => 'downloadable',
+          create: async () => {
+            if (++attempts === 1) throw new DOMException('Unavailable', 'NotSupportedError');
+            return { translate: async () => 'Pack ready.', destroy() {} };
+          }
+        }
+      });
+    });
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '晴天。');
+    await page.locator('#btn-translate-local').click();
+    const download = page.locator('#btn-translate-download');
+    await download.click();
+    await expect(page.locator('#translate-error-box')).toBeVisible();
+    await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
+    await expect(download).toBeVisible();
+    await download.click();
+    await expect(page.locator('#translate-output-text')).toHaveText('Pack ready.');
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});

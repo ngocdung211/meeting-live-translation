@@ -665,12 +665,14 @@ export class TranslateTabController {
     }
 
     if (result.code === 'LOCAL_UNAVAILABLE') {
-      this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
-      if (hideRemotePrompt) {
-        this.showError(result.error, { showRetry: true });
-      } else {
-        this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
-      }
+      // Retry the user's explicit pack download without invoking any online provider.
+      this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
+      this.getEl<HTMLElement>('translate-download-progress')?.classList.add('hidden');
+      this.getEl<HTMLElement>('lbl-translate-download-progress')?.classList.add('hidden');
+      this.showError(usesTraditionalChinese(locale)
+        ? 'Chrome 無法準備語言套件。請檢查網路連線，再按一次下載，或改選其他語言。'
+        : en ? 'Chrome couldn’t prepare this language pack. Check your connection and try the download again, or choose another language.'
+          : 'Chrome chưa thể tải gói ngôn ngữ. Hãy kiểm tra kết nối và tải lại hoặc chọn ngôn ngữ khác.');
       void this.refreshAvailability();
       return;
     }

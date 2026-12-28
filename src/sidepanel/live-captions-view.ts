@@ -1124,41 +1124,43 @@ export function createLiveCaptionsTab(
   return {
     id: 'live',
     setup(): void {
-      micController = new MicGroqController({
-        getSettings: () => store.getSettings(),
-        onStateChange: (state, detail) => {
-          micCaptureState = state;
-          micCaptureError = state === 'error' ? detail || '' : '';
-          updateLiveStatusBar();
-        },
-        onLevel: (level) => {
-          const fill = document.getElementById('mic-level-fill');
-          if (fill) fill.style.width = `${Math.round(level * 100)}%`;
-        },
-        onTranscript: (text) => {
-          const isEn = store.getLocale() === 'en';
-          micSeq += 1;
-          chrome.runtime
-            .sendMessage({
-              type: 'CAPTION_SEGMENT_UPSERT',
-              segment: {
-                id: `mic-${Date.now()}-${micSeq}`,
-                meetingCode: 'mic-session',
-                speaker: isEn ? 'Speaker' : 'Giảng viên',
-                sourceText: text,
-                isFinal: true,
-                timestamp: Date.now()
-              }
-            })
-            .catch(() => {});
-        },
-        onPermissionNeeded: () => {
-          chrome.tabs
-            .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
-            .catch(() => {});
-        }
-      });
-      window.addEventListener('pagehide', () => micController?.stop());
+      if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
+        micController = new MicGroqController({
+          getSettings: () => store.getSettings(),
+          onStateChange: (state, detail) => {
+            micCaptureState = state;
+            micCaptureError = state === 'error' ? detail || '' : '';
+            updateLiveStatusBar();
+          },
+          onLevel: (level) => {
+            const fill = document.getElementById('mic-level-fill');
+            if (fill) fill.style.width = `${Math.round(level * 100)}%`;
+          },
+          onTranscript: (text) => {
+            const isEn = store.getLocale() === 'en';
+            micSeq += 1;
+            chrome.runtime
+              .sendMessage({
+                type: 'CAPTION_SEGMENT_UPSERT',
+                segment: {
+                  id: `mic-${Date.now()}-${micSeq}`,
+                  meetingCode: 'mic-session',
+                  speaker: isEn ? 'Speaker' : 'Giảng viên',
+                  sourceText: text,
+                  isFinal: true,
+                  timestamp: Date.now()
+                }
+              })
+              .catch(() => {});
+          },
+          onPermissionNeeded: () => {
+            chrome.tabs
+              .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
+              .catch(() => {});
+          }
+        });
+        window.addEventListener('pagehide', () => micController?.stop());
+      }
       setupTranscriptActions();
       setupExportActions();
       meetStatusTimer = setInterval(() => void refreshMeetStatus(), 5000);

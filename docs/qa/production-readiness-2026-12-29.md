@@ -1,55 +1,66 @@
-# Duno production readiness — 2026-12-29
+# Duno production readiness - 2026-12-29 (Taipei)
 
-## Status
+## Decision
 
-**No-go.** This branch contains one verified Windows packaging fix. The release candidate has not passed the requested product, privacy, service, or browser gates. Do not publish or deploy based on this report.
+**NO-GO.** The production package builds and most Chromium fixture E2Es pass, but the release gates are not satisfied. Do not publish, merge, or deploy this branch. The branch is local only: GitHub authentication was unavailable, so no remote commit or review link can be verified.
 
-## Environment and branch
+## Environment and source control
 
-- Windows, Node.js 24.19.0, npm dependencies already present.
-- Base: `feat/serverless-ai-translation` at `fb083344794545dbe41142683d13006b272a76b0`.
+- A400, Windows, Node.js 24.19.0, npm dependencies already installed.
+- Started from `feat/serverless-ai-translation` at `fb083344794545dbe41142683d13006b272a76b0`.
 - Work branch: `production-readiness-2026-12-29`.
-- Isolated test profile attempts used fresh temporary user-data directories. No personal profile, account, key, private transcript, or meeting was used.
-- CUA browser host reported unavailable. Playwright Chromium and installed Chrome did not start the extension service worker in this environment. No first-use screenshots or persona outcomes are available.
+- Remote: `https://github.com/ngocdung211/meeting-live-translation.git`.
+- `git ls-remote --heads origin production-readiness-2026-12-29` failed with `SEC_E_NO_CREDENTIALS`; no push was made.
+- Test Chrome contexts use fresh temporary Playwright user-data directories. No personal profile, account, key, private transcript, or meeting was used.
+- The requested blind three-persona baseline was **not performed** before repository inspection. No persona task times, screenshots, or language-specific visual review are available.
 
-## Verified change
+## Changes on the branch
 
-`npm run build` failed on Windows after compilation because the script invoked a missing system `zip` executable. `scripts/build.mjs` now writes the archive with Node's built-in `zlib` and a small ZIP writer.
+- `scripts/build.mjs`: create the release ZIP with Node's built-in zlib instead of requiring an external `zip` command on Windows.
+- Fresh settings default to Gemini Lite, show Chinese words by default, use Pinyin for webpage reading mode when there is no saved site choice, and turn Hán Việt off. Explicit saved site mode is retained; resetting a site mode returns to the default.
+- Production hides the Gemini model/key disclosure and ignores AI-settings deep links. The development build retains those controls. This is a UI visibility change; old key/model settings remain in storage for migration compatibility.
+- One existing selection-to-translation card interaction remains a reproduced failure in the E2E suite.
 
-Verification completed:
+## Verification matrix
 
-- `npm.cmd run build` — **Pass** when run outside the filesystem sandbox. Output included `dist/` and `release/meeting-live-translation-v2.2.0.zip`.
-- ZIP opened with .NET `System.IO.Compression.ZipFile` — **Pass**, 28 entries and `manifest.json` present. Archive size was 10,451,894 bytes.
-- `npm.cmd run typecheck` — **Pass**.
-- `npm.cmd run check:guardrails` — **Pass**.
-- `git diff --check` — **Pass**.
-- Settings and reading-mode regressions after changing defaults — **Pass**, 46 tests across four files (`settings-panel`, `i18n-defaults`, `workspace-store`, and `background-site-dictionary`).
-- `npm.cmd run typecheck` after the changes — **Pass**.
-- Default regressions in `tests/workspace-store.test.ts` — **Pass**, 7 tests. New installs show all Chinese words, use Pinyin on sites without a saved preference, and keep Hán Việt off by default. An explicit saved site mode still takes precedence.
-- Focused `npm.cmd exec vitest -- run tests/workspace-store.test.ts --reporter=dot` — **Pass**.
-- `npm.cmd run typecheck` after the default changes — **Pass**.
+| Check | Result | Evidence / limit |
+| --- | --- | --- |
+| `npm.cmd run typecheck` | Pass | Completed on the current worktree. |
+| `npm.cmd run check:guardrails` | Pass | Guardrails passed. |
+| `npm.cmd audit --omit=dev --audit-level=moderate` | Pass | 0 production dependency vulnerabilities reported. Dev dependency audit was not used to claim a clean full audit. |
+| `npm.cmd run build` | Pass | Required running outside the restricted filesystem sandbox because esbuild could not traverse dependencies inside it. |
+| Production ZIP structure | Pass | 28 entries; `manifest.json` present. `tests/build-profiles.test.ts` passed in sequential Vitest run and checks the production host permission and direct-key runtime path. |
+| `npm.cmd run test:e2e` | Fail | 21 passed, 1 failed (22 total), Playwright Chromium extension context with fresh temporary profile. Failure: selection lookup's “translate” action leaves `.mbt-tr-card` hidden at `e2e/extension.e2e.ts:615`. No live service was contacted. |
+| `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Fail | 438 passed, 8 failed, 4 unhandled errors (446 tests). Sequential run avoids shared `dist/` build-profile collisions. |
+| Production AI disclosure UI | Pass, limited | Fresh English E2E and responsive/deep-link E2Es confirm the controls are hidden in the production artifact. No manual visual screenshot was captured. |
+| 3 blind first-time personas, narrow screenshots, EN/VI/Traditional Chinese visual audit | Not tested | No claim of first-use task success or screenshot evidence. |
+| Live Gemini/Cloudflare 502, project quota, key rotation/retry, latency sample, semantic evaluation | Not tested | No authorized AI Studio quota access or bounded production checks. Worker behavior was not exercised against production. |
+| Local Worker limits, concurrency, reset boundary, abuse, log redaction | Not tested | No isolated Worker fault-injection results captured in this run. |
+| Meet/Teams/Zoom/YouTube | Partial, simulated | Meet and YouTube fixture E2Es passed; Teams and Zoom fixture E2Es passed. These use synthetic public-like fixtures, not signed-in platforms or real captions. PiP, long summary, and 30-60 minute soak were not tested. |
+| Privacy revoke-mid-request, offline, site restriction, migration, asset license/size review | Not tested | Existing Local Only tests passed, but this is not full privacy or migration evidence. |
 
-## Failed and blocked checks
+## Unit-test failures
 
-- `npm.cmd test -- --reporter=dot` — **Fail**, 443 passed and 2 failed. Both failures in dictionary-build tests invoke `python3`; Windows reported Python was not found. The environment exposed NVIDIA-bundled Python executables but no `python3` or `py` launcher. No Python shim or unrelated interpreter substitution was made.
-- Playwright extension UI baseline — **Blocked**. `cua.getState()` reported browser access host unavailable. A fresh Playwright Chromium profile launched, but the browser supplied by Playwright did not load extensions. Installed Chrome also exited immediately with code `-2147483645` when started with the extension and a fresh profile. The cause is not determined.
-- `npm.cmd run test:e2e` after the production AI disclosure and hosted mock changes — **Fail**, 20 passed and 2 failed (22 total). Production hides the user-facing model/key disclosure, including on AI deep-links. Responsive controls and consent/deep-link tests now pass. One remaining failure is selection translation-card visibility. The second was a stale locale E2E expectation that the production AI disclosure is visible and is being updated to assert it stays hidden. This is automated fixture evidence and does not replace first-time-persona testing.
-- Targeted E2E rechecks after updating the production disclosure expectation — responsive controls **Pass**, consent/deep-link **Pass**, English fresh-install locale **Pass**. The selection-trigger test still fails when its translation card remains hidden because the fixture does not provide a successful translation result. Full suite has not yet been rerun after the expectation update.
-- After changing the AI card fixture to use an explicit hosted endpoint and synthetic Worker JSON response, `npm.cmd exec playwright -- test --grep "TranslationCard renders 3-section AI output" --reporter=list` — **Pass**, 1 test. This targeted pass does not establish that the other three full-suite failures are resolved.
-- Three blind nontechnical persona tasks and language-specific visual review — **Not tested**.
-- AI service 502 diagnosis, randomized key/retry behavior, quota and timeout checks, 20–30 sentence latency sample, semantic evaluation — **Not tested**. No production calls or project quota access were made.
-- Cloudflare limits, concurrency, reset boundary, abuse protection, sanitized logging — **Not tested**.
-- Meet, Teams, Zoom and YouTube synthetic fixture coverage — **Partially tested** in E2E. PiP transfer, long summary, and 30–60 minute soak — **Not tested**.
-- Privacy consent/revocation, Local Only, site restrictions, offline behavior, migration, dictionary assets, dependency exposure and ZIP secret scan — **Not tested**.
+The sequential full suite failures need follow-up before release:
 
-## Product issues found by static inspection
+- 2 dictionary-builder tests cannot find `python3` on this Windows installation.
+- 2 reading-mode failures: one expects `off` without an explicit saved preference (new default is Pinyin); one exceeds its `getComputedStyle` call bound (8228 vs 4844).
+- 3 live-translation recovery tests expect Gemma to be included in fallback/cooling behavior. Reconcile these with the requested Gemini Lite-only user experience and safe fallback contract; do not silently restore a Gemma choice.
+- 1 web page translation test expects a translated output but receives `undefined`.
+- 4 unhandled “Extension runtime unavailable” rejections were reported from reading-mode test timers.
 
-The HTML source retains AI settings markup for development, but the production bundle now hides the entire AI settings disclosure and production AI deep-links do not reopen it. E2E verifies that production key/model controls remain hidden. Fresh defaults select Gemini Lite, leave Chinese words visible, turn Hán Việt off in every locale, and use Pinyin for sites without a saved mode. An explicit saved per-site Off remains off. Reset removes the site override and returns to the Pinyin default. Existing stored model preferences remain intact during migration. Groq mic-key UI is separate and remains available when the microphone feature is opened.
+The full E2E suite's remaining selection-card failure is separate from those unit failures. Reproduce and fix it, then rerun both suites.
 
-## Evidence limitations
+## Privacy and service notes
 
-No screenshot evidence is available. Test fixture runs must be labeled simulated. Production service availability, quotas, and content handling cannot be inferred from local unit tests or manifest contents. This report makes no production-ready claim.
+No production translation request, key, quota probe, live Worker mutation, or authenticated meeting was used. The E2E provider tests are synthetic fixtures. An archive text scan found no API-key-looking literal; it did find legacy key-related UI/help strings in bundled code, while production browser tests show the AI disclosure hidden. The key UI's complete removal from the production artifact has not been verified, so this remains a review item. No claim is made about Google's unpaid Gemini terms, project quota, Cloudflare limits, data retention, or live service availability.
 
-## Release decision
+## Next review steps
 
-**No-go.** Complete the blocked first-use browser baseline, implement and regress the requested settings/default changes, resolve or provision the Python test dependency, inspect privacy and service behavior, run full E2E and platform checks, then update this report with evidence and commit IDs.
+1. Resolve the selection-card E2E and the unit failures above; ensure fallback behavior matches Gemini Lite-only UX.
+2. Install or provision a supported Python launcher and rerun dictionary builder tests.
+3. Run the three blind personas from a clean install, capture sanitized screenshots, repeat after fixes, and record steps/time/confusion in EN, VI, and Traditional Chinese.
+4. Complete isolated Worker fault-injection and privacy tests; perform only authorized, bounded production observations.
+5. Run captions/PiP/summary and long-soak checks with synthetic/public fixtures, then inspect CPU/RAM and package contents.
+6. Re-run typecheck, guardrails, full unit tests, full Playwright E2Es, production build and ZIP checks; inspect worktree and commit SHAs.
+7. Push the verified branch once GitHub credentials are available. Do not merge, publish, or deploy without human approval.

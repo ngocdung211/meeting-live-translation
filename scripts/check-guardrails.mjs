@@ -100,16 +100,89 @@ for (const blanket of ['http://*/*', 'https://*/*', '<all_urls>']) {
 }
 const localesDir = path.join(rootDir, 'public/_locales');
 if (fs.existsSync(localesDir)) {
+  const localeMaps = new Map();
   for (const entry of fs.readdirSync(localesDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const msgFile = path.join(localesDir, entry.name, 'messages.json');
     if (!fs.existsSync(msgFile)) continue;
     const messages = JSON.parse(fs.readFileSync(msgFile, 'utf8'));
+    localeMaps.set(entry.name, messages);
     const desc = messages.extDesc?.message ?? '';
     if (!desc || desc.length > 132) {
       errors.push(`public/_locales/${entry.name}/messages.json: extDesc must be 1..132 chars (got ${desc.length})`);
     }
   }
+  const baseMessages = localeMaps.get('en');
+  if (baseMessages) {
+    const baseKeys = Object.keys(baseMessages).sort();
+    for (const [locale, messages] of localeMaps.entries()) {
+      const keys = Object.keys(messages).sort();
+      const missing = baseKeys.filter((k) => !keys.includes(k));
+      const extra = keys.filter((k) => !baseKeys.includes(k));
+      if (missing.length > 0 || extra.length > 0) {
+        errors.push(
+          `public/_locales/${locale}/messages.json: key mismatch vs en (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`
+        );
+      }
+      for (const [key, entry] of Object.entries(messages)) {
+        if (typeof entry?.message !== 'string' || !entry.message.trim()) {
+          errors.push(`public/_locales/${locale}/messages.json: key "${key}" has empty message`);
+        }
+      }
+    }
+  }
+}
+
+// 5. Verify relative file links and #L line anchors in docs/architecture.md
+const archPath = path.join(rootDir, 'docs/architecture.md');
+if (fs.existsSync(archPath)) {
+  const archDir = path.dirname(archPath);
+  const archContent = fs.readFileSync(archPath, 'utf8');
+  const lineCache = new Map();
+  const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
+  for (const match of archContent.matchAll(linkRe)) {
+    const rawTarget = match[1].trim();
+    if (/^(?:https?:|mailto:|#)/i.test(rawTarget)) continue;
+    const [relPath, hash = ''] = rawTarget.split('#');
+    if (!relPath) continue;
+    const resolved = path.resolve(archDir, relPath);
+    if (!fs.existsSync(resolved)) {
+      errors.push(`docs/architecture.md: broken link target "${rawTarget}"`);
+      continue;
+    }
+    const lineMatch = hash.match(/^L(\d+)(?:-L(\d+))?$/);
+    if (lineMatch) {
+      let totalLines = lineCache.get(resolved);
+      if (totalLines === undefined) {
+        totalLines = fs.readFileSync(resolved, 'utf8').split(/\r?\n/).length;
+        lineCache.set(resolved, totalLines);
+      }
+      const start = Number(lineMatch[1]);
+      const end = lineMatch[2] ? Number(lineMatch[2]) : start;
+      if (start < 1 || end < start || end > totalLines) {
+        errors.push(`docs/architecture.md: out-of-range anchor "${rawTarget}" (file has ${totalLines} lines)`);
+      }
+    }
+  }
+}
+
+// 6. Prevent hardcoded 'vi' target fallbacks in generalized multilingual coordinators/routers (ADR-0007)
+const multilingualGuardFiles = [
+  'src/shared/page-translation.ts',
+  'src/shared/local-translator-host.ts',
+  'src/background/page-translator-coordinator.ts',
+  'src/background/message-router.ts'
+];
+const viFallbackRe = /\btargetLang(?:uage)?\s*(?:=|\|\||\?\?)\s*'vi'/;
+for (const rel of multilingualGuardFiles) {
+  const full = path.join(rootDir, rel);
+  if (!fs.existsSync(full)) continue;
+  const lines = fs.readFileSync(full, 'utf8').split(/\r?\n/);
+  lines.forEach((line, idx) => {
+    if (viFallbackRe.test(line)) {
+      errors.push(`${rel}:${idx + 1}: avoid hardcoded 'vi' target fallback in generalized multilingual module (use 'en' or explicit target)`);
+    }
+  });
 }
 
 if (errors.length > 0) {

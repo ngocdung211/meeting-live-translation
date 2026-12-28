@@ -15,7 +15,9 @@
     "build:userscript:check": "node scripts/build-userscript.mjs --check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "hooks:install": "node scripts/install-git-hooks.mjs",
+    "prepare": "node scripts/install-git-hooks.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

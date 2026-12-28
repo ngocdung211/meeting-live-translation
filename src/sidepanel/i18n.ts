@@ -2,9 +2,8 @@ import type { ReadingMode, UiLocale } from '../shared/types';
 
 export type Locale = UiLocale;
 
-export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
-  vi: {
-    siteLabel: 'Trang:',
+const VI_STRINGS = {
+  siteLabel: 'Trang:',
     siteUnsupported: 'Trang trình duyệt (không hỗ trợ)',
     btnBlacklistSite: 'Chặn trang',
     btnUnblacklistSite: 'Bỏ chặn',
@@ -296,8 +295,11 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblHideLookupThreshold: 'Ngưỡng ẩn nghĩa ngắn',
     lblHideLookupNumber: 'Giá trị ngưỡng ẩn nghĩa ngắn',
     lblMinUnits: 'Độ dài tối thiểu'
-  },
-  en: {
+} as const;
+
+export type UiStringKey = keyof typeof VI_STRINGS;
+
+const EN_STRINGS: Record<UiStringKey, string> = {
     siteLabel: 'Site:',
     siteUnsupported: 'Unsupported browser page',
     btnBlacklistSite: 'Blacklist',
@@ -590,11 +592,17 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     lblHideLookupThreshold: 'Hide lookup threshold',
     lblHideLookupNumber: 'Hide lookup number',
     lblMinUnits: 'Min units'
-  }
+};
+
+export const UI_STRINGS: Record<UiLocale, Record<UiStringKey, string>> = {
+  vi: VI_STRINGS,
+  en: EN_STRINGS
 };
 
 export function t(key: string, locale: UiLocale = 'vi'): string {
-  return UI_STRINGS[locale]?.[key] || UI_STRINGS.vi[key] || key;
+  const dict: Record<string, string> = UI_STRINGS[locale] || UI_STRINGS.vi;
+  const viDict: Record<string, string> = UI_STRINGS.vi;
+  return dict[key] || viDict[key] || key;
 }
 
 export function readingModeLabel(mode: ReadingMode, locale: UiLocale = 'vi'): string {
@@ -617,7 +625,7 @@ const RICH_HTML_I18N_KEYS = new Set([
 
 export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): void {
   doc.documentElement.lang = locale;
-  const dict = UI_STRINGS[locale] || UI_STRINGS.vi;
+  const dict: Record<string, string> = UI_STRINGS[locale] || UI_STRINGS.vi;
   const langBtn = doc.getElementById('btn-ui-lang');
   if (langBtn) langBtn.textContent = locale.toUpperCase();
 
@@ -653,7 +661,7 @@ export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): vo
     settingsSearch.dispatchEvent(new Event('input'));
   }
 
-  const placeholders: Array<[string, string]> = [
+  const placeholders: Array<[string, UiStringKey]> = [
     ['search-input', 'searchPlaceholder'],
     ['inp-dict-search', 'dictSearchPlaceholder'],
     ['inp-translate-source', 'translateSourcePlaceholder'],

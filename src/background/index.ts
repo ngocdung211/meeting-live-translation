@@ -187,14 +187,18 @@ const liveSession = new LiveSessionEngine({
   },
   translator: {
     translateGoogle: translateViaGoogleFast,
-    translateGemini: (text, speaker, context, settings, signal) =>
-      settings.hostedAiBaseUrl?.trim()
+    translateGemini: (text, speaker, context, settings, signal) => {
+      const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
+      return settings.hostedAiBaseUrl?.trim() || !isDevBuild
         ? translateCaptionViaHostedAi(text, settings, signal)
-        : translateViaGemini(text, speaker, context, settings, signal),
-    generateSummary: (segments, meetingCode, settings) =>
-      settings.hostedAiBaseUrl?.trim()
+        : translateViaGemini(text, speaker, context, settings, signal);
+    },
+    generateSummary: (segments, meetingCode, settings) => {
+      const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
+      return settings.hostedAiBaseUrl?.trim() || !isDevBuild
         ? generateSummaryViaHostedAi(segments, settings)
-        : generateMeetingSummaryWithGemini(segments, meetingCode, settings)
+        : generateMeetingSummaryWithGemini(segments, meetingCode, settings);
+    }
   },
   broadcast: broadcastMessage
 });
@@ -280,8 +284,21 @@ chrome.runtime.onMessage.addListener(
       translateGoogleFast: translateViaGoogleFast
     },
     ai: {
-      explainSegment: explainSegmentWithGemini,
-      testGeminiApiKey
+      explainSegment:
+        (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)
+          ? explainSegmentWithGemini
+          : async () => {
+              throw new Error('Direct Gemini explain is disabled in production builds.');
+            },
+      testGeminiApiKey:
+        (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)
+          ? testGeminiApiKey
+          : async () => ({
+              ok: false,
+              latencyMs: 0,
+              usedModel: '',
+              error: 'Manual API key testing is disabled in production builds.'
+            })
     },
     storage: {
       getSettings,

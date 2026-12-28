@@ -17,5 +17,6 @@ Chạy `npm run check:full` trên commit dự kiến phát hành. Nạp lại `d
 | Từ vựng và Từ đã biết còn sau khi mở lại. Bỏ đánh dấu một từ giữ nguyên các từ còn lại | ⬜ | ⬜ | |
 | Userscript Threads trên Safari iOS (`docs/threads-pinyin.user.js`): bật **Keep Downloaded** trên iCloud Drive, mở `threads.com`/`threads.net` trong Safari thấy thanh nút nổi, Pinyin Phồn thể đúng (ví dụ `什麼` → `shén me`), dịch chọn/chạm bằng Google/Gemini không nhảy trang; debug qua `Mac → Safari → Develop → iPhone` Web Inspector nếu cần | ⬜ | ⬜ | |
 | Bản ZIP giải nén được, manifest đúng phiên bản, nạp được trên hồ sơ sạch | ⬜ | ⬜ | |
+| Kiểm tra tách biệt build: `npm run build` (`dist/` & ZIP công khai) không có `generativelanguage.googleapis.com` hay UI nhập key thủ công; `npm run build:dev` (`dist-dev/` & `-dev.zip`) giữ quy trình key thủ công cho dev | ⬜ | ⬜ | |
 
 Ghi rõ các mục còn thiếu trước khi quyết định phát hành. Dùng [kịch bản v2](acceptance-v2.md) để kiểm tra sâu khi thay đổi dịch thuật, quyền riêng tư hoặc lưu trữ. Chỉ lưu bằng chứng đã loại bỏ khóa, dữ liệu riêng tư và nội dung cuộc họp.

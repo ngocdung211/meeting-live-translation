@@ -3,15 +3,33 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+const profileArg = process.argv.find((arg) => arg.startsWith('--profile='));
+const profile = (profileArg ? profileArg.split('=')[1] : process.env.BUILD_PROFILE) || 'production';
+if (profile !== 'production' && profile !== 'development') {
+  throw new Error(`Unsupported build profile "${profile}". Expected "production" or "development".`);
+}
+const isDev = profile === 'development';
+
 const rootDir = process.cwd();
-const distDir = path.join(rootDir, 'dist');
+const outDirName = isDev ? 'dist-dev' : 'dist';
+const distDir = path.join(rootDir, outDirName);
 const releaseDir = path.join(rootDir, 'release');
 
 fs.rmSync(distDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 
-// Copy static files, icons, dictionaries & i18n locales
-fs.copyFileSync(path.join(rootDir, 'public/manifest.json'), path.join(distDir, 'manifest.json'));
+// Copy & transform manifest for target profile
+const baseManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/manifest.json'), 'utf8'));
+const hostPermissions = new Set(baseManifest.host_permissions || []);
+hostPermissions.add('https://*.workers.dev/*');
+if (isDev) {
+  hostPermissions.add('https://generativelanguage.googleapis.com/*');
+} else {
+  hostPermissions.delete('https://generativelanguage.googleapis.com/*');
+}
+baseManifest.host_permissions = [...hostPermissions];
+fs.writeFileSync(path.join(distDir, 'manifest.json'), JSON.stringify(baseManifest, null, 2) + '\n');
+
 if (fs.existsSync(path.join(rootDir, 'public/_locales'))) {
   fs.cpSync(path.join(rootDir, 'public/_locales'), path.join(distDir, '_locales'), {
     recursive: true
@@ -41,6 +59,10 @@ fs.copyFileSync(
   path.join(distDir, 'offscreen.html')
 );
 
+const define = {
+  __DEV_BUILD__: isDev ? 'true' : 'false'
+};
+
 await Promise.all([
   esbuild.build({
     entryPoints: ['src/background/index.ts'],
@@ -48,7 +70,8 @@ await Promise.all([
     minify: true,
     format: 'esm',
     target: 'chrome120',
-    outfile: 'dist/background.js'
+    define,
+    outfile: `${outDirName}/background.js`
   }),
   esbuild.build({
     entryPoints: ['src/sidepanel/index.ts'],
@@ -57,7 +80,8 @@ await Promise.all([
     splitting: true,
     format: 'esm',
     target: 'chrome120',
-    outdir: 'dist',
+    define,
+    outdir: outDirName,
     entryNames: 'sidepanel',
     chunkNames: 'chunks/[name]-[hash]'
   }),
@@ -67,7 +91,8 @@ await Promise.all([
     minify: true,
     format: 'esm',
     target: 'chrome120',
-    outfile: 'dist/mic-permission.js'
+    define,
+    outfile: `${outDirName}/mic-permission.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-meet/index.ts'],
@@ -75,7 +100,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-meet.js'
+    define,
+    outfile: `${outDirName}/content-meet.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-teams/index.ts'],
@@ -83,7 +109,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-teams.js'
+    define,
+    outfile: `${outDirName}/content-teams.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-zoom/index.ts'],
@@ -91,7 +118,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-zoom.js'
+    define,
+    outfile: `${outDirName}/content-zoom.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-youtube/index.ts'],
@@ -99,7 +127,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-youtube.js'
+    define,
+    outfile: `${outDirName}/content-youtube.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-notebooklm/index.ts'],
@@ -107,7 +136,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-notebooklm.js'
+    define,
+    outfile: `${outDirName}/content-notebooklm.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-web/index.ts'],
@@ -115,7 +145,8 @@ await Promise.all([
     minify: true,
     format: 'iife',
     target: 'chrome120',
-    outfile: 'dist/content-web.js'
+    define,
+    outfile: `${outDirName}/content-web.js`
   }),
   esbuild.build({
     entryPoints: ['src/offscreen/offscreen.ts'],
@@ -123,16 +154,19 @@ await Promise.all([
     minify: true,
     format: 'esm',
     target: 'chrome120',
-    outfile: 'dist/offscreen.js'
+    define,
+    outfile: `${outDirName}/offscreen.js`
   })
 ]);
 
 // Also package ready-to-upload Chrome Web Store ZIP archive
 fs.mkdirSync(releaseDir, { recursive: true });
 const { version } = JSON.parse(fs.readFileSync(path.join(distDir, 'manifest.json'), 'utf8'));
-const zipName = `meeting-live-translation-v${version}.zip`;
+const zipName = isDev
+  ? `meeting-live-translation-v${version}-dev.zip`
+  : `meeting-live-translation-v${version}.zip`;
 const zipPath = path.join(releaseDir, zipName);
 if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
 execSync(`cd "${distDir}" && zip -r -q "${zipPath}" .`);
 
-console.log(`✅ Build & Release ZIP completed -> dist/ and release/${zipName}`);
+console.log(`✅ Build & Release ZIP (${profile}) completed -> ${outDirName}/ and release/${zipName}`);

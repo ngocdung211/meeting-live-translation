@@ -2,6 +2,8 @@ import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
 import type { PageTranslationVocabItem } from './page-translation';
 import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
 
+declare const __DEV_BUILD__: boolean | undefined;
+
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';

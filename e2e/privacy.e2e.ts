@@ -462,3 +462,61 @@ test('archived summary needs confirmation and stays separate from the live meeti
     await ext.close();
   }
 });
+
+test('changing the target language retires the old pack and translation but keeps the passage', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    // Playwright opens the panel document in a tab. Route local work to that
+    // document so both language probes and translation use the same test API.
+    await ext.context.serviceWorkers()[0].evaluate(() => {
+      const contexts = chrome.runtime.getContexts.bind(chrome.runtime);
+      Object.assign(chrome.runtime, {
+        getContexts: (filter: chrome.runtime.ContextFilter) =>
+          filter.contextTypes?.includes(chrome.runtime.ContextType.SIDE_PANEL)
+            ? contexts({ documentUrls: [chrome.runtime.getURL('sidepanel.html')] })
+            : contexts(filter)
+      });
+    });
+    const page = await ext.context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'Translator', {
+        value: {
+          availability: async ({ targetLanguage }: { targetLanguage: string }) =>
+            targetLanguage === 'en' ? 'downloadable' : 'available',
+          create: async ({ targetLanguage, signal }: { targetLanguage: string; signal: AbortSignal }) => {
+            if (targetLanguage === 'en') {
+              document.body.dataset.pack = 'running';
+              await new Promise((_, reject) => signal.addEventListener('abort', () => {
+                document.body.dataset.pack = 'cancelled';
+                reject(signal.reason);
+              }));
+            }
+            return { translate: async () => 'Trời nắng.', destroy() {} };
+          }
+        }
+      });
+    });
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    const input = page.locator('#inp-translate-source');
+    const translate = page.locator('#btn-translate-local');
+    const target = page.locator('#sel-translate-target-lang');
+    await input.fill('晴天。');
+    await translate.click();
+    await page.locator('#btn-translate-download').click();
+    await expect(page.locator('body')).toHaveAttribute('data-pack', 'running');
+    await target.selectOption('vi');
+    await expect(page.locator('body')).toHaveAttribute('data-pack', 'cancelled');
+    await expect(page.locator('#translate-download-prompt')).toBeHidden();
+    await expect(translate).toBeEnabled();
+    await expect(page.locator('#sel-target-lang')).toHaveValue('vi');
+    await translate.click();
+    await expect(page.locator('#translate-output-text')).toHaveText('Trời nắng.');
+    await target.selectOption('en');
+    await expect(page.locator('#translate-result-card')).toBeHidden();
+    await expect(input).toHaveValue('晴天。');
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});

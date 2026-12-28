@@ -67,7 +67,6 @@ export class TranslateTabController {
     });
     this.updateCharCounter();
     this.syncSettingsState();
-    void this.refreshAvailability();
   }
 
   private populateLanguageControls(): void {
@@ -137,7 +136,15 @@ export class TranslateTabController {
     return false;
   }
 
+  private resetTranslation(): void {
+    this.cancelActiveRequest();
+    this.hidePrompts();
+    this.hideError();
+    this.hideResult();
+  }
+
   private async persistPair(sourceLang: string, targetLang: string): Promise<void> {
+    this.resetTranslation();
     const srcSel = this.getEl<HTMLSelectElement>('sel-translate-source-lang');
     const tgtSel = this.getEl<HTMLSelectElement>('sel-translate-target-lang');
     if (srcSel) srcSel.value = sourceLang;
@@ -187,6 +194,7 @@ export class TranslateTabController {
   syncSettingsState(): void {
     const pairChanged = this.syncLanguageControls();
     if (pairChanged) {
+      this.resetTranslation();
       void this.refreshAvailability();
     }
     void this.refreshReadings();
@@ -246,20 +254,16 @@ export class TranslateTabController {
     textarea?.addEventListener('input', () => {
       if (!textarea.value.trim()) this.restrictedSource = false;
       this.syncSettingsState();
-      this.cancelActiveRequest();
-      this.hideResult();
+      this.resetTranslation();
       this.updateCharCounter();
     });
 
     this.getEl<HTMLButtonElement>('btn-translate-clear')?.addEventListener('click', () => {
-      this.cancelActiveRequest();
+      this.resetTranslation();
       if (textarea) textarea.value = '';
       this.restrictedSource = false;
       this.syncSettingsState();
       this.updateCharCounter();
-      this.hidePrompts();
-      this.hideError();
-      this.hideResult();
     });
 
     this.getEl<HTMLButtonElement>('btn-translate-local')?.addEventListener('click', () => {
@@ -326,7 +330,7 @@ export class TranslateTabController {
     this.lastProbedPair = `${sourceLang}->${targetLang}`;
     const probe = await this.localHost.probe(sourceLang, targetLang);
 
-    if (statusEl) {
+    if (statusEl && this.lastProbedPair === `${sourceLang}->${targetLang}`) {
       statusEl.dataset.availability = probe.availability;
       statusEl.textContent = this.formatAvailabilityLabel(
         probe.availability,
@@ -384,7 +388,11 @@ export class TranslateTabController {
   private downloadHintTimer?: number;
 
   private setBusy(busy: boolean, label?: string): void {
-    if (!busy) window.clearTimeout(this.downloadHintTimer);
+    if (!busy) {
+      window.clearTimeout(this.downloadHintTimer);
+      this.getEl('translate-download-progress')?.classList.add('hidden');
+      this.getEl('lbl-translate-download-progress')?.classList.add('hidden');
+    }
     const downloadBtn = this.getEl<HTMLButtonElement>('btn-translate-download');
     if (downloadBtn) downloadBtn.disabled = busy;
     const statusBox = this.getEl<HTMLElement>('translate-loading-row');
@@ -475,6 +483,9 @@ export class TranslateTabController {
 
   private hideResult(): void {
     this.getEl<HTMLElement>('translate-result-card')?.classList.add('hidden');
+    this.readingRevision++;
+    this.getEl('translate-source-preview')?.replaceChildren();
+    this.getEl('translate-output-text')?.replaceChildren();
     this.setOutputLangTag(this.getEl<HTMLElement>('translate-output-text'));
     this.clearStudySections();
     this.savedVocabWords.clear();
@@ -661,8 +672,6 @@ export class TranslateTabController {
     if (result.code === 'LOCAL_UNAVAILABLE') {
       // Retry the user's explicit pack download without invoking any online provider.
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
-      this.getEl<HTMLElement>('translate-download-progress')?.classList.add('hidden');
-      this.getEl<HTMLElement>('lbl-translate-download-progress')?.classList.add('hidden');
       this.showError(usesTraditionalChinese(locale)
         ? 'Chrome 無法準備語言套件。請檢查網路連線，再按一次下載，或改選其他語言。'
         : en ? 'Chrome couldn’t prepare this language pack. Check your connection and try the download again, or choose another language.'
@@ -826,11 +835,10 @@ export class TranslateTabController {
       textarea.value = pending.text || '';
       this.updateCharCounter();
     }
-    this.hideError();
-    this.hideResult();
-    this.hidePrompts();
-
+    this.resetTranslation();
+    const seq = this.requestSeq;
     const avail = await this.refreshAvailability();
+    if (seq !== this.requestSeq) return;
     const localOnly = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     if (pending.promptDownload || avail === 'downloadable' || avail === 'downloading') {

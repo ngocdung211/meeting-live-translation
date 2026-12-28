@@ -27,6 +27,7 @@ import {
 import type { DictionaryEntry } from './dictionary-types';
 import {
   getHtmlLangTag,
+  HOSTED_AI_UNCONFIGURED,
   type PendingSettingsFocusSection,
   type SaveVocabularyInput,
   type PageTranslationRequestMode,
@@ -1052,7 +1053,7 @@ export class TranslationCard {
       this.loadingEl.hidden = true;
 
       if (result.ok) {
-        this.explainButton.hidden = false;
+        this.explainButton.hidden = HOSTED_AI_UNCONFIGURED;
         this.explainButton.disabled = !this.canExplain();
         this.explainButton.textContent = en ? 'Deep Explain · Gemini' : 'Giải thích sâu hơn · Gemini';
         this.currentTranslatedText = result.translatedText;
@@ -1080,8 +1081,8 @@ export class TranslationCard {
             settings.pageTranslationMode === 'local_only' ||
             isHostnameBlacklisted(host, settings.localOnlySites);
           if (!isLocalOnly) {
-            if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
-                ? settings.pageHostedConsent === true : settings.pageOnlineConsent !== false) {
+            if (!HOSTED_AI_UNCONFIGURED && (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+                ? settings.pageHostedConsent === true : settings.pageOnlineConsent !== false)) {
               this.translateAiButton.hidden = false;
               this.prioritizeAiButton.hidden = false;
             } else {

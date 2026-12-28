@@ -8,6 +8,7 @@ import { defaultSitePermissions, formatOriginHost } from '../shared/site-permiss
 import { listChineseVoices } from '../shared/speech';
 import {
   saveSettings,
+  getSettings as readSavedSettings,
   resetSiteReadingMode,
   setSiteBlacklist,
   setSiteReadingMode,
@@ -21,6 +22,7 @@ import {
   GEMINI_MODELS,
   type GeminiKey,
   getHtmlLangTag,
+  HOSTED_AI_UNCONFIGURED,
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
@@ -240,6 +242,28 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
   function truncatePageContext(raw: string): string {
     return Array.from(raw).slice(0, PAGE_TRANSLATION_CONTEXT_MAX_CHARS).join('');
+  }
+
+  function renderPrivacy(s: ExtensionSettings): void {
+    const pageModeSel = document.getElementById(
+      'sel-page-translation-mode'
+    ) as HTMLSelectElement | null;
+    if (pageModeSel) {
+      pageModeSel.value = s.pageTranslationMode ?? 'auto_local';
+      const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
+      consent.disabled = pageModeSel.value === 'local_only';
+      const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
+      captions.disabled = consent.disabled;
+      captions.checked = !captions.disabled && s.captionOnlineConsent === true;
+      consent.checked = !consent.disabled && s.pageOnlineConsent === true;
+      const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
+      if (hosted) {
+        hosted.checked = !consent.disabled && s.pageHostedConsent === true;
+        // An upgraded user can still revoke previously granted permission.
+        hosted.disabled = consent.disabled || (HOSTED_AI_UNCONFIGURED && !hosted.checked);
+      }
+      updateConsentWarning();
+    }
   }
 
   function updateConsentWarning(): void {
@@ -988,6 +1012,13 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     setupFontSizes();
     const engineSelect = document.getElementById('sel-translation-mode') as HTMLSelectElement;
     const engineStatus = document.getElementById('engine-save-status') as HTMLElement;
+    if (HOSTED_AI_UNCONFIGURED) {
+      engineSelect.disabled = true;
+      document.querySelector<HTMLOptionElement>('#sel-page-translation-mode option[value="ai_first"]')!.disabled = true;
+      document.querySelector<HTMLInputElement>('#chk-page-translation-include-study')!.disabled = true;
+      document.querySelector<HTMLTextAreaElement>('#inp-page-translation-context')!.disabled = true;
+      document.getElementById('hosted-unavailable')!.classList.remove('hidden');
+    }
     engineSelect.addEventListener('change', async () => {
       engineStatus.classList.add('hidden');
       try {
@@ -1352,35 +1383,35 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
     const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
     const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
-    captions.onchange = () => {
-      saveSettings({ captionOnlineConsent: captions.checked }).catch(() => {
-        captions.checked = false;
-      });
-    };
-    const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
-    if (hosted) {
-      hosted.onchange = () => {
-        updateConsentWarning();
-        saveSettings({ pageHostedConsent: hosted.checked }).catch(console.warn);
-      };
-    }
-    mode.onchange = () => {
-      consent.disabled = mode.value === 'local_only';
-      captions.disabled = consent.disabled;
-      if (consent.disabled) captions.checked = consent.checked = false;
-      if (hosted) {
-        hosted.disabled = consent.disabled;
-        if (hosted.disabled) hosted.checked = false;
+    const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent')!;
+    const error = document.getElementById('consent-save-error')!;
+    async function persistPrivacy(change: Partial<ExtensionSettings>): Promise<void> {
+      // Serialize edits so a rejected write cannot roll back a later choice.
+      const controls = [captions, consent, hosted, mode];
+      for (const control of controls) control.disabled = true;
+      let saved: ExtensionSettings;
+      try {
+        saved = await saveSettings(change);
+        error.classList.add('hidden');
+      } catch {
+        saved = await readSavedSettings().catch(() => getSettings());
+        error.textContent = t('consentSaveError');
+        error.classList.remove('hidden');
       }
+      mode.disabled = false;
+      renderPrivacy(saved);
+    }
+    captions.onchange = () => void persistPrivacy({ captionOnlineConsent: captions.checked });
+    hosted.onchange = () => void persistPrivacy({ pageHostedConsent: hosted.checked });
+    consent.onchange = () => void persistPrivacy({ pageOnlineConsent: consent.checked });
+    mode.onchange = () => {
+      const local = mode.value === 'local_only';
+      if (local) captions.checked = hosted.checked = consent.checked = false;
       updateConsentWarning();
-      saveSettings({
+      void persistPrivacy({
         pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
-        ...(consent.disabled ? { pageOnlineConsent: false, pageHostedConsent: false, captionOnlineConsent: false } : {})
-      }).catch(console.warn);
-    };
-    consent.onchange = () => {
-      updateConsentWarning();
-      saveSettings({ pageOnlineConsent: consent.checked }).catch(console.warn);
+        ...(local ? { pageOnlineConsent: false, pageHostedConsent: false, captionOnlineConsent: false } : {})
+      });
     };
     const includeStudyChk = document.getElementById(
       'chk-page-translation-include-study'
@@ -1548,24 +1579,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     rowShowInlineGlossEl?.classList.toggle('hidden', !isChineseOrAuto);
 
     renderKeys(s);
-    const pageModeSel = document.getElementById(
-      'sel-page-translation-mode'
-    ) as HTMLSelectElement | null;
-    if (pageModeSel) {
-      pageModeSel.value = s.pageTranslationMode ?? 'auto_local';
-      const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
-      consent.disabled = pageModeSel.value === 'local_only';
-      const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
-      captions.disabled = consent.disabled;
-      captions.checked = !captions.disabled && s.captionOnlineConsent === true;
-      consent.checked = !consent.disabled && s.pageOnlineConsent === true;
-      const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
-      if (hosted) {
-        hosted.disabled = consent.disabled;
-        hosted.checked = !hosted.disabled && s.pageHostedConsent === true;
-      }
-      updateConsentWarning();
-    }
+    renderPrivacy(s);
     const includeStudyChk = document.getElementById(
       'chk-page-translation-include-study'
     ) as HTMLInputElement | null;
@@ -1620,7 +1634,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         : t('groqPlaceholderEmpty');
     }
     (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
-      s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
+      HOSTED_AI_UNCONFIGURED ? 'google_free' : s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
     if (devBuild) {
       geminiGroupEl.classList.remove('hidden');
       advancedAiGroupEl.classList.remove('hidden');

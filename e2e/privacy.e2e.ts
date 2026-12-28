@@ -52,6 +52,8 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
     await page.locator('#top-tab-settings').click();
     await page.reload();
     await page.locator('#top-tab-settings').click();
+    await expect(page.locator('#hosted-unavailable')).toBeHidden();
+    await expect(page.locator('#sel-page-translation-mode option[value="ai_first"]')).toBeEnabled();
     const consent = page.locator('#page-hosted-consent');
     await expect(consent).not.toBeChecked();
     await expect(page.locator('#caption-online-consent')).not.toBeChecked();
@@ -163,6 +165,15 @@ test('offline first use keeps built-in word lookup available without a key', asy
     await expect(panel.locator('#dict-details-container')).toContainText('qián lì');
     await panel.locator('#top-tab-translate').click();
     await panel.locator('#btn-translate-remote').click();
+    const configured = await panel.evaluate(() => chrome.runtime.getManifest().host_permissions
+      ?.some((origin: string) => origin.endsWith('.workers.dev/*')));
+    if (!configured) {
+      await expect(panel.locator('#hosted-unavailable')).toBeVisible();
+      await expect(panel.locator('#page-hosted-consent')).toBeDisabled();
+      await expect(panel.locator('#sel-translation-mode')).toHaveValue('google_free');
+      await expect(panel.locator('#sel-page-translation-mode option[value="ai_first"]')).toBeDisabled();
+      await expect(panel.locator('#page-online-consent')).toBeEnabled();
+    }
     await expect(panel.locator('#page-hosted-consent')).toBeVisible();
     await expect(panel.locator('#page-hosted-consent')).not.toBeChecked();
     await expect(panel.locator('#page-online-consent')).not.toBeChecked();
@@ -333,6 +344,50 @@ test('a saved endpoint cannot redirect a production translation', async () => {
     expect(await worker.evaluate(async () =>
       (await chrome.storage.local.get('staleEndpointAttempt')).staleEndpointAttempt
     )).toBeUndefined();
+  } finally {
+    await ext.close();
+  }
+});
+
+test('failed privacy writes restore saved consent and warn before retry', async () => {
+  const ext = await launchHostedFixture();
+  try {
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    const caption = page.locator('#caption-online-consent');
+    const google = page.locator('#page-online-consent');
+    const duno = page.locator('#page-hosted-consent');
+    const mode = page.locator('#sel-page-translation-mode');
+    const error = page.locator('#consent-save-error');
+    for (const field of [caption, google, duno]) await field.check();
+    await expect.poll(() => page.evaluate(async () => {
+      const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+      return [s.captionOnlineConsent, s.pageOnlineConsent, s.pageHostedConsent];
+    })).toEqual([true, true, true]);
+    await page.evaluate(() => {
+      const local = chrome.storage.local;
+      const save = local.set.bind(local);
+      let failures = 4;
+      local.set = (async (items: Record<string, unknown>) => {
+        if (items.mbt_settings_v1 && failures-- > 0) throw new Error('Synthetic storage failure');
+        await save(items);
+      }) as typeof local.set;
+    });
+    for (const field of [caption, google, duno]) {
+      await field.click();
+      await expect(error).toBeVisible();
+      await expect(field).toBeChecked();
+    }
+    await mode.selectOption('local_only');
+    await expect(mode).toHaveValue('auto_local');
+    for (const field of [caption, google, duno]) await expect(field).toBeChecked();
+    await mode.selectOption('local_only');
+    await expect(error).toBeHidden();
+    await page.reload();
+    await page.locator('#top-tab-settings').click();
+    await expect(mode).toHaveValue('local_only');
+    for (const field of [caption, google, duno]) await expect(field).not.toBeChecked();
   } finally {
     await ext.close();
   }

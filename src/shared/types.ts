@@ -4,6 +4,10 @@ import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
 
 declare const __DEV_BUILD__: boolean | undefined;
 
+// Development and standalone targets have their own direct translation paths.
+export const HOSTED_AI_UNCONFIGURED = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__ &&
+  typeof __DUNO_WORKER_ORIGIN__ === 'string' && !__DUNO_WORKER_ORIGIN__;
+
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';

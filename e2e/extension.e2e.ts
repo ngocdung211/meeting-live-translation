@@ -1087,8 +1087,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(consent).toBeVisible();
     await expect(warning).toBeHidden();
 
-    // Switching to ai_first without consent immediately shows inline warning
-    await mode.selectOption('ai_first');
+    // An online-first choice needs consent even when hosted AI is unavailable.
+    await mode.selectOption('google_first');
     await expect(warning).toBeVisible();
 
     // Checking consent immediately hides inline warning

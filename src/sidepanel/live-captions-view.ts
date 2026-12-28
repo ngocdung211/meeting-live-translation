@@ -14,6 +14,7 @@ import {
 } from '../shared/storage';
 import {
   getHtmlLangTag,
+  HOSTED_AI_UNCONFIGURED,
   isValidNotebookLMUrl,
   type MeetingSession,
   normalizeNotebookLMUrl,
@@ -331,7 +332,10 @@ export function createLiveCaptionsTab(
     if (sendBtn) sendBtn.disabled = !hasSegments;
     if (dlBtn) dlBtn.disabled = !hasSegments;
     if (copyBtn) copyBtn.disabled = !hasSegments;
-    if (sumBtn) sumBtn.disabled = !hasSegments;
+    if (sumBtn) {
+      sumBtn.disabled = !hasSegments || HOSTED_AI_UNCONFIGURED;
+      if (HOSTED_AI_UNCONFIGURED) sumBtn.textContent = store.t('summaryUnavailable');
+    }
 
     const viewedTranscript = getViewedSession(selectedTranscriptSessionId);
     if (clearBtn) {
@@ -501,6 +505,7 @@ export function createLiveCaptionsTab(
     const explainBtn = document.createElement('button');
     explainBtn.type = 'button';
     explainBtn.className = 'mini-btn';
+    explainBtn.hidden = HOSTED_AI_UNCONFIGURED;
     explainBtn.textContent = store.t('btnExplain');
     explainBtn.addEventListener('click', async () => {
       explainBtn.disabled = true;

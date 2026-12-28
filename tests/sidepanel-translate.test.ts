@@ -531,6 +531,9 @@ it('requires opt-in for automatic online routing and remembers revocation', asyn
   mode.dispatchEvent(new Event('change'));
   const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
   expect(consent.checked).toBe(false);
+  expect(consent.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(consent.disabled).toBe(false);
   consent.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: true, pageTranslationMode: 'google_first'});

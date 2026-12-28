@@ -188,4 +188,184 @@ describe('Hosted Side Panel page translation integration', () => {
       expect(result.code).toBe('CANCELLED');
     }
   });
+
+  it('supports Sentence Explanation (explain: true) through hosted transport and Worker', async () => {
+    let capturedWorkerBody: Record<string, unknown> = {};
+    const upstreamFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: 'Cụm từ "break a leg" là thành ngữ chúc may mắn.' }]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://worker.example.test')) {
+        capturedWorkerBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+        return handleWorkerRequest(
+          new Request(url, init),
+          { GEMINI_API_KEY: 'server-only-secret' },
+          { fetchImpl: upstreamFetch as unknown as typeof fetch }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const result = await coordinatePageTranslation(
+      {
+        type: 'TRANSLATE_PAGE_TEXT',
+        requestId: 'hosted-explain-1',
+        text: 'Break a leg!',
+        sourceLanguage: 'en',
+        targetLanguage: 'vi',
+        explain: true
+      },
+      makeSettings()
+    );
+
+    expect(capturedWorkerBody?.explain).toBe(true);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.provider).toBe('gemini');
+      expect(result.translatedText).toContain('break a leg');
+    }
+  });
+
+  it('forwards Page Translation Context and respects meeting-context boundary in hosted transport', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const upstreamFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: JSON.stringify({ translatedText: 'Bản dịch có ngữ cảnh' }) }]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://worker.example.test')) {
+        capturedBodies.push(JSON.parse(String(init?.body || '{}')) as Record<string, unknown>);
+        return handleWorkerRequest(
+          new Request(url, init),
+          { GEMINI_API_KEY: 'server-only-secret' },
+          { fetchImpl: upstreamFetch as unknown as typeof fetch }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    await coordinatePageTranslation(
+      {
+        type: 'TRANSLATE_PAGE_TEXT',
+        requestId: 'hosted-ctx-1',
+        text: 'Hello',
+        sourceLanguage: 'en',
+        targetLanguage: 'vi'
+      },
+      makeSettings({
+        pageTranslationContext: 'Medical article',
+        meetingContext: 'Private standup'
+      })
+    );
+
+    expect(capturedBodies[0]?.customContext).toBe('Medical article');
+  });
+
+  it('emits structured stream update via onStream and returns OFFLINE when navigator.onLine is false', async () => {
+    const streamUpdates: Array<{ text: string; providerLabel?: string }> = [];
+    const upstreamFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      translation: 'Xin chào',
+                      vocab: [{ term: 'hello', reading: '', meaning: 'xin chào' }],
+                      nuance: 'friendly greeting'
+                    })
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith('https://worker.example.test')) {
+        return handleWorkerRequest(
+          new Request(url, init),
+          { GEMINI_API_KEY: 'server-only-secret' },
+          { fetchImpl: upstreamFetch as unknown as typeof fetch }
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const result = await coordinatePageTranslation(
+      {
+        type: 'TRANSLATE_PAGE_TEXT',
+        requestId: 'hosted-stream-1',
+        text: 'Hello',
+        sourceLanguage: 'en',
+        targetLanguage: 'vi',
+        mode: 'ai_first'
+      },
+      makeSettings(),
+      undefined,
+      undefined,
+      false,
+      (chunk) => {
+        streamUpdates.push({ text: chunk.translatedText, providerLabel: chunk.providerLabel });
+      }
+    );
+
+    expect(result.ok).toBe(true);
+    expect(streamUpdates.some((u) => u.text === 'Xin chào' && Boolean(u.providerLabel))).toBe(true);
+
+    const originalOnLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
+    Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true });
+    try {
+      const fetchSpy = vi.fn();
+      globalThis.fetch = fetchSpy as unknown as typeof fetch;
+      const offlineResult = await coordinatePageTranslation(
+        {
+          type: 'TRANSLATE_PAGE_TEXT',
+          requestId: 'hosted-offline-1',
+          text: 'Hello',
+          sourceLanguage: 'en',
+          targetLanguage: 'vi',
+          mode: 'ai_first'
+        },
+        makeSettings()
+      );
+      expect(offlineResult.ok).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      if (originalOnLine) {
+        Object.defineProperty(globalThis.navigator, 'onLine', originalOnLine);
+      }
+    }
+  });
 });

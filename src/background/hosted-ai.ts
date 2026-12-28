@@ -1,7 +1,8 @@
 import {
   formatPageTranslationError,
   formatPageTranslationProviderLabel,
-  type PageTranslationResult
+  type PageTranslationResult,
+  type PageTranslationStreamUpdate
 } from '../shared/page-translation';
 import { ExtensionSettings, GEMINI_MODELS } from '../shared/types';
 import type { HostedTranslateRequest, HostedTranslateResponse } from '../worker/index';
@@ -17,9 +18,21 @@ export async function translatePageTextViaHostedAi(
     targetLanguage: string;
     signal?: AbortSignal;
     includeStudy?: boolean;
+    explain?: boolean;
+    customContext?: string;
+    firstTokenTimeoutMs?: number;
     totalTimeoutMs?: number;
+    onStream?: (update: PageTranslationStreamUpdate) => void;
   }
 ): Promise<PageTranslationResult> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return {
+      ok: false,
+      requestId: options.requestId,
+      code: 'OFFLINE',
+      error: formatPageTranslationError('OFFLINE', settings.uiLocale)
+    };
+  }
   const baseUrl = settings.hostedAiBaseUrl?.trim().replace(/\/+$/, '');
   if (!baseUrl) {
     return {
@@ -39,13 +52,16 @@ export async function translatePageTextViaHostedAi(
   options.signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
+    const trimmedContext = options.customContext?.trim();
     const body: HostedTranslateRequest = {
       operation: 'page_translate',
       model,
       text,
       sourceLanguage: options.sourceLanguage,
       targetLanguage: options.targetLanguage,
-      ...(options.includeStudy ? { includeStudy: true } : {})
+      ...(options.includeStudy && !options.explain ? { includeStudy: true } : {}),
+      ...(options.explain ? { explain: true } : {}),
+      ...(trimmedContext && !options.explain ? { customContext: trimmedContext } : {})
     };
 
     const response = await fetch(`${baseUrl}/v1/ai/translate`, {
@@ -77,18 +93,26 @@ export async function translatePageTextViaHostedAi(
     }
 
     const resolvedModel = data.model || model;
+    const translatedText = data.translatedText.trim();
+    const providerLabel = formatPageTranslationProviderLabel('gemini', settings.uiLocale, resolvedModel);
+    options.onStream?.({
+      translatedText,
+      providerLabel,
+      ...(data.vocab?.length ? { vocab: data.vocab } : {}),
+      ...(data.nuance ? { nuance: data.nuance } : {})
+    });
     return {
       ok: true,
       requestId: options.requestId,
       sourceText: text,
-      translatedText: data.translatedText.trim(),
+      translatedText,
       ...(data.vocab?.length ? { vocab: data.vocab } : {}),
       ...(data.nuance ? { nuance: data.nuance } : {}),
       sourceLanguage: options.sourceLanguage,
       targetLanguage: options.targetLanguage,
       provider: 'gemini',
       model: resolvedModel,
-      providerLabel: formatPageTranslationProviderLabel('gemini', settings.uiLocale, resolvedModel)
+      providerLabel
     };
   } catch (err) {
     if (options.signal?.aborted || (err instanceof Error && err.name === 'AbortError' && options.signal?.aborted)) {

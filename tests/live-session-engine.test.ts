@@ -691,6 +691,23 @@ describe('LiveSessionEngine', () => {
     expect(h.translator.generateSummary).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('never replays a local draft after consent resumes (initial consent %s)', async allowed => {
+    const h = createHarness({ settings: { captionOnlineConsent: allowed } });
+    const draft = {
+      id: 'draft', meetingCode: 'abc-defg-hij', sourceHost: 'meet.google.com',
+      speaker: 'Host', sourceText: 'Synthetic draft', isFinal: false, timestamp: 1000
+    };
+    await h.engine.upsertSegment(draft);
+    h.setSettings({ captionOnlineConsent: false });
+    h.engine.handlePrivacyChanged();
+    h.setSettings({ captionOnlineConsent: true });
+    await h.engine.retryUntranslatedSegments();
+    await h.engine.upsertSegment({ ...draft, isFinal: true });
+    expect(h.translator.translateGoogle).not.toHaveBeenCalled();
+    expect(h.translator.translateGemini).not.toHaveBeenCalled();
+    expect(h.latestSegment('draft')).toMatchObject({ status: 'local', isFinal: true });
+  });
+
   it('preserves existing session when generateSummary fails and aborts in-flight hosted AI on revocation', async () => {
     let abortedSignal: AbortSignal | undefined;
     let resolveGemini: ((val: TranslationResult) => void) | undefined;

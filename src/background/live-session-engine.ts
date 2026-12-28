@@ -316,7 +316,7 @@ export class LiveSessionEngine {
       seg.avatarUrl = incoming.avatarUrl || seg.avatarUrl;
       seg.isFinal ||= incoming.isFinal;
       if (alreadyFinal || (!seg.isFinal && sameSource && seg.translatedText)) return;
-      if (!sameSource) seg.status = 'pending';
+      if (!sameSource && seg.status !== 'local') seg.status = 'pending';
     }
 
     if (sampleTranslation) {
@@ -340,7 +340,7 @@ export class LiveSessionEngine {
 
     const effectiveSettings = this.getEffectiveSettings(settings);
     this.cancelDraftTimer(seg.id);
-    if (settings.captionOnlineConsent !== true || mustStayLocal(seg, settings)) {
+    if (seg.status === 'local' || settings.captionOnlineConsent !== true || mustStayLocal(seg, settings)) {
       seg.status = 'local';
       seg.translatedText = '';
       this.schedulePersistSession();
@@ -397,14 +397,32 @@ export class LiveSessionEngine {
     this.retryUntranslatedSegments().catch(console.warn);
   }
 
-  handlePrivacyChanged(): void {
+  private cancelTranslations(): void {
     this.engineRevision += 1;
     this.abortInFlightRequests();
     this.cancelAllDraftTimers();
   }
 
+  handlePrivacyChanged(): void {
+    this.cancelTranslations();
+    // A later opt-in covers new captions only, including after automatic retries.
+    for (const seg of this.activeSession?.segments ?? []) {
+      if (seg.status === 'done' || seg.status === 'local') continue;
+      if (seg.isFinal && seg.status === 'translating' && seg.translatedText) {
+        seg.status = 'done';
+      } else {
+        seg.status = 'local';
+        seg.translatedText = '';
+        seg.engine = undefined;
+        seg.pinyin = undefined;
+      }
+      this.schedulePersistSession();
+      this.deps.broadcast({ type: 'SEGMENT_TRANSLATED', segment: { ...seg } }).catch(console.warn);
+    }
+  }
+
   handleLanguageChanged(): void {
-    this.handlePrivacyChanged();
+    this.cancelTranslations();
     this.retryUntranslatedSegments().catch(console.warn);
   }
 

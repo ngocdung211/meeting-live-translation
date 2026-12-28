@@ -227,10 +227,14 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     if (langChanged || pagePolicyChanged) {
       cancelActiveTranslations();
     }
-    if (langChanged) {
-      liveSession.handleLanguageChanged();
-    } else if (pagePolicyChanged || change.oldValue?.captionOnlineConsent !== change.newValue?.captionOnlineConsent) {
+    const captionPolicyChanged = ['captionOnlineConsent', 'localOnlySites', 'siteBlacklist'].some(
+      (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
+    ) || (change.oldValue?.pageTranslationMode === 'local_only') !==
+      (change.newValue?.pageTranslationMode === 'local_only');
+    if (captionPolicyChanged) {
       liveSession.handlePrivacyChanged();
+    } else if (langChanged) {
+      liveSession.handleLanguageChanged();
     }
   }
   if (area !== 'local' || !changes.mbt_notebooklm_payload_v1?.newValue) return;

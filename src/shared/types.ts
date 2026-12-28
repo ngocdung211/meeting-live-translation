@@ -402,7 +402,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   geminiApiKey: '',
   groqApiKey: '',
   translationMode: 'google_free',
-  liveModel: 'gemma-4-31b-it',
+  liveModel: 'gemini-3.1-flash-lite',
   fallbackLiveModel: 'gemini-3.1-flash-lite',
   availableModels: ['gemma-4-31b-it', 'gemini-3.1-flash-lite'],
   sourceLang: 'zh-TW',

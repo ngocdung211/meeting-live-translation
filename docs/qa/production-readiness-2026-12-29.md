@@ -41,7 +41,7 @@ Verification completed:
 
 ## Product issues found by static inspection
 
-The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested Gemini Lite automatic default and removal of user-facing model/key controls. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet fix them. Fresh defaults now leave Chinese words visible, turn Hán Việt off in every locale, and use Pinyin for sites without a saved mode. An explicit saved per-site Off remains off. Reset removes the site override and returns to the Pinyin default.
+The current settings HTML contains Gemma and Gemini model choices, Google AI Studio API-key input, and a Groq key input. This conflicts with the requested removal of user-facing model/key controls. These are source-level findings only. Runtime behavior was not validated in a browser, and this branch does not yet remove the controls. Fresh defaults now select Gemini Lite, leave Chinese words visible, turn Hán Việt off in every locale, and use Pinyin for sites without a saved mode. An explicit saved per-site Off remains off. Reset removes the site override and returns to the Pinyin default. Existing stored model preferences remain intact during migration.
 
 ## Evidence limitations
 

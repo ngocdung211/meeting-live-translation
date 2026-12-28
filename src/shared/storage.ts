@@ -218,7 +218,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
     const next: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
       ...stored,
-      liveModel: stored.liveModel || 'gemma-4-31b-it',
+      liveModel: stored.liveModel || DEFAULT_SETTINGS.liveModel,
       fallbackLiveModel: stored.fallbackLiveModel || 'gemini-3.1-flash-lite',
       sentencesPerBlock: stored.sentencesPerBlock ?? 2,
       minBlockUnits: stored.minBlockUnits ?? 12

@@ -412,8 +412,10 @@ describe('Gemini SSE streaming, structured study notes, context, and two-tier ti
     expect(capturedPrompts[0]).toContain('English-to-Traditional Chinese');
     expect(capturedPrompts[0]).not.toContain('Chinese-to-');
     expect(capturedPrompts[0]).not.toMatch(/Taiwanese idioms/i);
-    expect(capturedPrompts[0]).toMatch(/Traditional Chinese|繁體中文/);
-    expect(capturedPrompts[0]).toMatch(/軟體|資訊|影片/);
+    expect(capturedPrompts[0]).toContain(
+      'Use strictly Traditional Chinese characters and natural Taiwan terminology'
+    );
+    expect(capturedPrompts[0]).toContain('專案');
     expect(capturedPrompts[0]).not.toMatch(/word \(pinyin\)/i);
     expect(capturedPrompts[0]).toMatch(/phrase: Traditional Chinese meaning/i);
     expect(twRes).toMatchObject({
@@ -430,8 +432,10 @@ describe('Gemini SSE streaming, structured study notes, context, and two-tier ti
       { requestId: 'mt-cn', includeStudy: true }
     );
     expect(capturedPrompts[1]).toContain('English-to-Simplified Chinese');
-    expect(capturedPrompts[1]).toMatch(/Simplified Chinese|简体中文/);
-    expect(capturedPrompts[1]).toMatch(/软件|信息|视频/);
+    expect(capturedPrompts[1]).toContain(
+      'Use strictly Simplified Chinese characters and natural Mainland China terminology'
+    );
+    expect(capturedPrompts[1]).toContain('项目');
     expect(capturedPrompts[1]).not.toMatch(/word \(pinyin\)/i);
 
     // en -> zh-TW explain mode

@@ -137,6 +137,7 @@ describe('Local Translator API detection, availability, download & cancellation'
     const pendingPromise = translateWithLocalTranslator(api, {
       requestId: 'req-2',
       text: '今天天氣很好',
+      targetLanguage: 'vi',
       allowDownload: true,
       onDownloadProgress: (loaded) => progressEvents.push(loaded)
     });
@@ -381,5 +382,28 @@ describe('Structured AI Page Translation parser, context hash, stream watcher & 
       }
     ]);
     expect(listeners.size).toBe(0);
+  });
+
+  it('defaults omitted targetLanguage to en in probeLocalTranslatorAvailability and translateWithLocalTranslator', async () => {
+    const api: ChromeTranslatorApi = {
+      availability: vi.fn(async () => 'available'),
+      create: vi.fn(async () => ({
+        translate: vi.fn(async () => 'Hello'),
+        destroy: vi.fn()
+      }))
+    };
+
+    const probe = await probeLocalTranslatorAvailability(api, ['zh-Hant']);
+    expect(api.availability).toHaveBeenCalledWith({
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'en'
+    });
+    expect(probe.targetLanguage).toBe('en');
+
+    const res = await translateWithLocalTranslator(api, {
+      requestId: 'default-en',
+      text: '你好'
+    });
+    expect(res).toMatchObject({ ok: true, targetLanguage: 'en', translatedText: 'Hello' });
   });
 });

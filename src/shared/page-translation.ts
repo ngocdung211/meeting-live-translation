@@ -240,7 +240,7 @@ const AVAILABILITY_PRIORITY: Record<LocalTranslatorAvailability, number> = {
 export async function probeLocalTranslatorAvailability(
   api: ChromeTranslatorApi | undefined,
   sourceCandidates: string[] = ['zh-Hant', 'zh'],
-  targetLanguage: string | string[] = 'vi'
+  targetLanguage: string | string[] = 'en'
 ): Promise<LocalAvailabilityProbe> {
   const uniqueSources = Array.from(new Set(sourceCandidates.filter(Boolean)));
   const uniqueTargets = Array.from(
@@ -410,7 +410,7 @@ export async function translateWithLocalTranslator(
     };
   }
 
-  const requestedTarget = opts.targetLanguage || 'vi';
+  const requestedTarget = opts.targetLanguage || 'en';
   const candidates = opts.sourceCandidates ?? resolveLocalSourceCandidates(validation.text);
   const probe = await probeLocalTranslatorAvailability(api, candidates, requestedTarget);
   const targetLanguage = probe.targetLanguage;

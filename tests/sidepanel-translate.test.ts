@@ -933,4 +933,74 @@ describe('Issue #37 Side Panel Settings & 3-section streaming Translate tab', ()
       expect(label.textContent?.trim()).toBe('Lưu 500 bản dịch gần nhất trên thiết bị');
     });
   });
+
+  it('sets lang attribute on translate output for zh-Hans/zh-Hant and clears it on reset', async () => {
+    let resolveTranslate: ((res: unknown) => void) | undefined;
+    let activeReqId = '';
+    const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          uiLocale: 'en',
+          sourceLang: 'en',
+          targetLang: 'zh-CN',
+          pageTranslationMode: 'gemini_first',
+          pageOnlineConsent: true,
+          geminiApiKey: 'key-1'
+        }
+      },
+      onRuntimeMessage: (msg) => {
+        if (msg.type === 'TRANSLATE_PAGE_TEXT') {
+          activeReqId = msg.requestId;
+          return new Promise((resolveReply) => {
+            resolveTranslate = resolveReply;
+          });
+        }
+        return undefined;
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+
+    const input = document.getElementById('inp-translate-source') as HTMLTextAreaElement;
+    const outputEl = document.getElementById('translate-output-text')!;
+    await vi.waitFor(() => expect(document.getElementById('top-tab-translate')).not.toBeNull());
+    document.getElementById('top-tab-translate')?.click();
+    input.value = 'Hello world';
+    document.getElementById('btn-translate-remote')?.click();
+    await vi.waitFor(() => expect(activeReqId).not.toBe(''));
+
+    await env.deliverRuntimeMessage({
+      type: 'PAGE_TRANSLATION_STREAM',
+      requestId: activeReqId,
+      translatedText: '你好',
+      providerLabel: 'Gemini'
+    });
+    await vi.waitFor(() => {
+      expect(outputEl.textContent).toBe('你好');
+      expect(outputEl.getAttribute('lang')).toBe('zh-Hans');
+    });
+
+    resolveTranslate?.({
+      ok: true,
+      requestId: activeReqId,
+      provider: 'gemini',
+      providerLabel: 'Gemini',
+      fromCache: false,
+      sourceText: 'Hello world',
+      translatedText: '你好世界',
+      sourceLanguage: 'en',
+      targetLanguage: 'zh-TW'
+    });
+    await vi.waitFor(() => {
+      expect(outputEl.textContent).toBe('你好世界');
+      expect(outputEl.getAttribute('lang')).toBe('zh-Hant');
+    });
+
+    document.getElementById('btn-translate-clear')?.click();
+    await vi.waitFor(() => {
+      expect(outputEl.hasAttribute('lang')).toBe(false);
+    });
+  });
 });

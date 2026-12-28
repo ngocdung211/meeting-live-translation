@@ -5,6 +5,7 @@ import {
   type DictionarySense,
   formatHanVietLabel,
   formatMachineReadingBadge,
+  getDictionaryTargetLabels,
   localizeEntryForDisplay,
   sortDictionaryReadings
 } from './dictionary-types';
@@ -14,7 +15,7 @@ import {
 } from './learning-runtime-client';
 import { sanitizeVocabularySourceUrl } from './site-blacklist';
 import { speakChineseText, type SpeechPlaybackResult, type SpeechSettings } from './speech';
-import { getTargetLanguageLabel, type WebLearningPublicSettings } from './types';
+import type { WebLearningPublicSettings } from './types';
 
 const SYNSET_POS_LABELS: Record<string, { vi: string; en: string }> = {
   n: { vi: 'Danh từ', en: 'Noun' },
@@ -330,8 +331,10 @@ function appendReading(
   const uiLocale = en ? 'en' : 'vi';
   const isEnglishTarget = targetLang.startsWith('en');
   const isVietnameseTarget = targetLang.startsWith('vi');
-  const targetLabel = getTargetLanguageLabel(targetLang, uiLocale);
-  const targetLabelVi = targetLabel.replace(/^Tiếng/, 'tiếng');
+  const { targetLabel, targetLabelVi, translateButtonLabel } = getDictionaryTargetLabels(
+    targetLang,
+    uiLocale
+  );
 
   const title = document.createElement('h4');
   title.textContent = reading.pinyin;
@@ -354,9 +357,7 @@ function appendReading(
     const translateButton = document.createElement('button');
     translateButton.type = 'button';
     translateButton.className = 'mbt-lookup-translate';
-    translateButton.textContent = en
-      ? `Translate meanings to ${targetLabel}`
-      : `Dịch các nghĩa sang ${targetLabelVi}`;
+    translateButton.textContent = translateButtonLabel;
     translateButton.addEventListener('click', async () => {
       translateButton.disabled = true;
       translateButton.textContent = en ? 'Translating…' : 'Đang dịch…';

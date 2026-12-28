@@ -640,12 +640,7 @@ export async function translatePageTextViaGemini(
   const isChineseSource =
     sourceLanguage.startsWith('zh') ||
     (sourceLanguage === 'auto' && /[\u4e00-\u9fff\u3400-\u4dbf]/.test(validation.text));
-  const targetScriptGuidance =
-    targetLanguage === 'zh-TW'
-      ? 'Use Taiwan Traditional Chinese (繁體中文) characters and natural Taiwanese terminology (e.g., 軟體, 資訊, 影片, 網路, 品質); never mix Simplified Chinese characters or Mainland phrasing.'
-      : targetLanguage === 'zh-CN'
-      ? 'Use Mainland Simplified Chinese (简体中文) characters and natural Mainland terminology (e.g., 软件, 信息, 视频, 网络, 质量); never mix Traditional Chinese characters or Taiwanese phrasing.'
-      : '';
+  const targetScriptGuidance = getChineseRegionalPromptRule(targetLanguage);
   const useExplain = opts.explain === true;
   const includeStudy = !useExplain && opts.includeStudy === true;
 

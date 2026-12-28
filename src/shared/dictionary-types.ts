@@ -153,13 +153,46 @@ export function formatMachineReadingBadge(
   return lang.startsWith('vi') ? 'Dịch máy' : `${label} · dịch máy`;
 }
 
+export function getDictionaryTargetLabels(
+  targetLang: string,
+  uiLocale: UiLocale = 'vi'
+): { targetLabel: string; targetLabelVi: string; translateButtonLabel: string } {
+  const targetLabel = getTargetLanguageLabel(targetLang, uiLocale);
+  const targetLabelVi = targetLabel.replace(/^Tiếng/, 'tiếng');
+  const translateButtonLabel =
+    uiLocale === 'en'
+      ? `Translate meanings to ${targetLabel}`
+      : `Dịch các nghĩa sang ${targetLabelVi}`;
+  return { targetLabel, targetLabelVi, translateButtonLabel };
+}
+
+/**
+ * Converts a non-CEDICT reading into a CC-CEDICT English reading when offline
+ * English definitions exist, optionally formatting each definition string.
+ */
+export function toEnglishReading(
+  reading: DictionaryReading,
+  formatMeaning: (meaning: string) => string = (meaning) => meaning
+): DictionaryReading {
+  if (reading.source === 'cedict') return { ...reading };
+  if (!reading.english?.length) return { ...reading };
+  return {
+    pinyin: reading.pinyin,
+    source: 'cedict',
+    senses: filterClassifierDefinitions(reading.english).map((meaning) => ({
+      meaning: formatMeaning(meaning)
+    }))
+  };
+}
+
 /**
  * Ensures dictionary readings displayed for non-Vietnamese targets never keep
  * curated Vietnamese senses on top when offline CC-CEDICT English definitions exist.
  */
 export function localizeEntryForDisplay(
   entry: DictionaryEntry,
-  targetLang: string
+  targetLang: string,
+  options: { formatMeaning?: (meaning: string) => string } = {}
 ): DictionaryEntry {
   const lang = (targetLang || 'vi').trim() || 'vi';
   if (lang.startsWith('vi')) return entry;
@@ -170,11 +203,7 @@ export function localizeEntryForDisplay(
     if (!lang.startsWith('en') && reading.source === 'machine') return reading;
     if (!reading.english?.length) return reading;
     changed = true;
-    return {
-      pinyin: reading.pinyin,
-      source: 'cedict' as const,
-      senses: filterClassifierDefinitions(reading.english).map((meaning) => ({ meaning }))
-    };
+    return toEnglishReading(reading, options.formatMeaning);
   });
 
   return changed ? { ...entry, readings } : entry;

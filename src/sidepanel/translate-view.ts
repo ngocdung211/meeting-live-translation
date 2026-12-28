@@ -17,6 +17,7 @@ import {
   type TranslationStudyView
 } from '../shared/translation-study-view';
 import {
+  getHtmlLangTag,
   resolveTranslationPair,
   SOURCE_LANGUAGES,
   TARGET_LANGUAGES,
@@ -107,15 +108,19 @@ export class TranslateTabController {
     this.syncSwapButtonState();
   }
 
+  private canSwapPair(sourceLang: string, targetLang: string): boolean {
+    return (
+      sourceLang !== 'auto' &&
+      TARGET_LANGUAGES.some((l) => l.code === sourceLang) &&
+      SOURCE_LANGUAGES.some((l) => l.code === targetLang)
+    );
+  }
+
   private syncSwapButtonState(): void {
     const swapBtn = this.getEl<HTMLButtonElement>('btn-translate-swap-langs');
     if (!swapBtn) return;
     const { sourceLang, targetLang } = this.deps.getSettings();
-    const canSwap =
-      sourceLang !== 'auto' &&
-      TARGET_LANGUAGES.some((l) => l.code === sourceLang) &&
-      SOURCE_LANGUAGES.some((l) => l.code === targetLang);
-    swapBtn.disabled = !canSwap;
+    swapBtn.disabled = !this.canSwapPair(sourceLang, targetLang);
   }
 
   private syncLanguageControls(): boolean {
@@ -141,10 +146,7 @@ export class TranslateTabController {
     this.lastProbedPair = `${sourceLang}->${targetLang}`;
     const swapBtn = this.getEl<HTMLButtonElement>('btn-translate-swap-langs');
     if (swapBtn) {
-      swapBtn.disabled =
-        sourceLang === 'auto' ||
-        !TARGET_LANGUAGES.some((l) => l.code === sourceLang) ||
-        !SOURCE_LANGUAGES.some((l) => l.code === targetLang);
+      swapBtn.disabled = !this.canSwapPair(sourceLang, targetLang);
     }
     if (this.deps.saveSettings) {
       await this.deps.saveSettings({ sourceLang, targetLang });
@@ -229,11 +231,7 @@ export class TranslateTabController {
 
     this.getEl<HTMLButtonElement>('btn-translate-swap-langs')?.addEventListener('click', () => {
       const { sourceLang, targetLang } = this.deps.getSettings();
-      if (
-        sourceLang === 'auto' ||
-        !TARGET_LANGUAGES.some((l) => l.code === sourceLang) ||
-        !SOURCE_LANGUAGES.some((l) => l.code === targetLang)
-      ) {
+      if (!this.canSwapPair(sourceLang, targetLang)) {
         return;
       }
       void this.persistPair(targetLang, sourceLang);
@@ -446,8 +444,19 @@ export class TranslateTabController {
     }
   }
 
+  private setOutputLangTag(outputEl: HTMLElement | null, targetLang?: string): void {
+    if (!outputEl) return;
+    const tag = getHtmlLangTag(targetLang);
+    if (tag) {
+      outputEl.setAttribute('lang', tag);
+    } else {
+      outputEl.removeAttribute('lang');
+    }
+  }
+
   private hideResult(): void {
     this.getEl<HTMLElement>('translate-result-card')?.classList.add('hidden');
+    this.setOutputLangTag(this.getEl<HTMLElement>('translate-output-text'));
     this.clearStudySections();
     this.savedVocabWords.clear();
     this.activeStreamSourceText = '';
@@ -492,7 +501,10 @@ export class TranslateTabController {
     }
     if (sourceEl) sourceEl.textContent = result.sourceText;
     void this.refreshReadings();
-    if (outputEl) outputEl.textContent = result.translatedText;
+    if (outputEl) {
+      outputEl.textContent = result.translatedText;
+      this.setOutputLangTag(outputEl, result.targetLanguage || this.deps.getSettings().targetLang);
+    }
 
     const isAi = result.provider === 'gemini';
     const studyView = this.getStudyView();
@@ -671,7 +683,10 @@ export class TranslateTabController {
           sourceEl.textContent = trimmedText;
           void this.refreshReadings();
         }
-        if (outputEl) outputEl.textContent = chunk.translatedText;
+        if (outputEl) {
+          outputEl.textContent = chunk.translatedText;
+          this.setOutputLangTag(outputEl, this.deps.getSettings().targetLang);
+        }
         card?.classList.remove('hidden');
       }
       const studyView = this.getStudyView();

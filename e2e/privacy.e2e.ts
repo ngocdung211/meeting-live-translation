@@ -1,10 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { launchExtensionContext } from './helpers';
+import { launchExtensionContext, launchHostedFixture } from './helpers';
 
 test('upgrade keeps study choices and revoking Duno stops an in-flight translation', async () => {
-  const ext = await launchExtensionContext();
+  const ext = await launchHostedFixture();
   try {
     const worker = ext.context.serviceWorkers()[0];
+    const permissions: string[] | undefined = await worker.evaluate(() => chrome.runtime.getManifest().host_permissions);
+    expect(permissions?.filter(origin => origin.includes('workers.dev'))).toEqual([
+      'https://fixture.workers.dev/*'
+    ]);
     await worker.evaluate(async () => {
       const local = chrome.storage.local;
       await local.remove([
@@ -20,7 +24,7 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
           hidePinyinThreshold: 150,
           siteReadingModes: { 'example.org': 'off' },
           pageTranslationMode: 'ai_first',
-          hostedAiBaseUrl: 'https://fixture.workers.dev',
+          hostedAiBaseUrl: 'https://stale.workers.dev',
           pageOnlineConsent: true
         },
         mbt_known_words_v1: ['銀行']
@@ -88,7 +92,7 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
 
 for (const deadline of [5000, 12000]) {
   test(`hosted timeout at ${deadline} ms shows an authorized fallback in Translate`, async () => {
-    const ext = await launchExtensionContext();
+    const ext = await launchHostedFixture();
     try {
       const worker = ext.context.serviceWorkers()[0];
       await worker.evaluate(async (ms) => {
@@ -102,7 +106,7 @@ for (const deadline of [5000, 12000]) {
             pageTranslationMode: 'ai_first',
             pageHostedConsent: true,
             pageOnlineConsent: true,
-            hostedAiBaseUrl: 'https://fixture.workers.dev'
+            hostedAiBaseUrl: 'https://stale.workers.dev'
           }
         });
         const original = globalThis.fetch;
@@ -297,5 +301,39 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
   } finally {
     await context.close();
+  }
+});
+
+test('a saved endpoint cannot redirect a production translation', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      const local = chrome.storage.local;
+      const { mbt_settings_v1 } = await local.get('mbt_settings_v1');
+      await local.set({ mbt_settings_v1: {
+        ...mbt_settings_v1, pageHostedConsent: true, pageOnlineConsent: false,
+        hostedAiBaseUrl: 'https://stale.workers.dev', pageTranslationMode: 'ai_first'
+      } });
+      const original = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        if (String(input).startsWith('https://stale.workers.dev/')) {
+          await local.set({ staleEndpointAttempt: true });
+        }
+        return new Response('', { status: 503 });
+      };
+    });
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '晴天。');
+    await page.locator('#btn-translate-local').click();
+    await expect(page.locator('#translate-error-box:visible,#translate-download-prompt:visible,#translate-result-card:visible').first()).toBeVisible();
+    expect(await worker.evaluate(async () =>
+      (await chrome.storage.local.get('staleEndpointAttempt')).staleEndpointAttempt
+    )).toBeUndefined();
+  } finally {
+    await ext.close();
   }
 });

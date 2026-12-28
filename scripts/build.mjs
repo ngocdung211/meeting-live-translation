@@ -27,7 +27,8 @@ fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 // Copy & transform manifest for target profile
 const baseManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/manifest.json'), 'utf8'));
 const hostPermissions = new Set(baseManifest.host_permissions || []);
-hostPermissions.add(hostedOrigin ? hostedOrigin + '/*' : 'https://*.workers.dev/*');
+if (hostedOrigin) hostPermissions.add(hostedOrigin + '/*');
+else if (isDev) hostPermissions.add('https://*.workers.dev/*');
 if (isDev) {
   hostPermissions.add('https://generativelanguage.googleapis.com/*');
 } else {

@@ -29,7 +29,7 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(prodManifest.host_permissions).not.toContain('https://generativelanguage.googleapis.com/*');
-    expect(prodManifest.host_permissions).toContain('https://*.workers.dev/*');
+    expect(prodManifest.host_permissions).not.toContain('https://*.workers.dev/*');
     expect(prodManifest.host_permissions).toContain('https://meet.google.com/*');
     expect(prodManifest.host_permissions).toContain('https://translate.googleapis.com/*');
 

@@ -146,9 +146,10 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
 
 export async function getSettings(): Promise<ExtensionSettings> {
   const settings = await readStoredSettings();
-  // A configured release pins the reviewed endpoint across upgrades.
-  if (typeof __DUNO_WORKER_ORIGIN__ === 'string' && __DUNO_WORKER_ORIGIN__) {
-    settings.hostedAiBaseUrl = __DUNO_WORKER_ORIGIN__;
+  // Never revive a previous build's destination when the release has no endpoint.
+  if (typeof __DUNO_WORKER_ORIGIN__ === 'string') {
+    if (__DUNO_WORKER_ORIGIN__) settings.hostedAiBaseUrl = __DUNO_WORKER_ORIGIN__;
+    else if (!__DEV_BUILD__) delete settings.hostedAiBaseUrl;
   }
   return settings;
 }

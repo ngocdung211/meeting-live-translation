@@ -285,6 +285,7 @@ export interface ExtensionSettings {
   overlayTop?: number;
   notebookTargetMode: NotebookLMTargetMode;
   defaultNotebookUrl: string;
+  vocabNotebookUrl?: string;
   savedNotebooks?: SavedNotebookInfo[];
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
@@ -466,6 +467,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   overlayHeight: DEFAULT_OVERLAY_HEIGHT,
   notebookTargetMode: 'saved_notebook',
   defaultNotebookUrl: '',
+  vocabNotebookUrl: '',
   savedNotebooks: [],
   exportIncludePinyin: false,
   exportIncludeTranslation: true,
@@ -696,6 +698,11 @@ export type RuntimeMessage =
       targetMode?: NotebookLMTargetMode;
       targetNotebookUrl?: string;
       useSampleIfEmpty?: boolean;
+    }
+  | {
+      type: 'PREPARE_VOCAB_NOTEBOOKLM';
+      targetNotebookUrl?: string;
+      items?: VocabularyItem[];
     }
   | {
       type: 'TOGGLE_PIP_WINDOW';

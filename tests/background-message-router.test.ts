@@ -797,5 +797,112 @@ describe('createBackgroundMessageHandler', () => {
       pageConsentOrigin: 'https://worker.duno.example'
     });
   });
+
+  it('guards PREPARE_VOCAB_NOTEBOOKLM to extension senders, validates vocabNotebookUrl independently, and persists kind: vocabulary payload', async () => {
+    const h = createRouterHarness({
+      uiLocale: 'en',
+      defaultNotebookUrl: 'https://notebooklm.google.com/notebook/captions-only',
+      vocabNotebookUrl: ''
+    });
+    const sidePanelSender = { url: `${EXT_BASE}sidepanel.html` };
+    const vocabItem = {
+      id: 'v-1',
+      dedupKey: 'k-1',
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      pinyin: 'qián lì',
+      hanViet: 'tiềm lực',
+      meaning: 'potential',
+      contextSentence: '這個市場很有潛力。',
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000
+    };
+
+    // Non-extension and foreign-extension senders are rejected.
+    for (const sender of [
+      { url: 'https://example.com/' },
+      { url: 'https://notebooklm.google.com/notebook/vocab-1' },
+      { url: 'chrome-extension://other-id/sidepanel.html' },
+      { url: undefined }
+    ]) {
+      const blocked = await h.send(
+        {
+          type: 'PREPARE_VOCAB_NOTEBOOKLM',
+          targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-1',
+          items: [vocabItem]
+        },
+        sender
+      );
+      expect(blocked.response).toEqual({ ok: false });
+    }
+    expect(h.deps.storage.setPendingNotebookLMPayload).not.toHaveBeenCalled();
+    expect(h.deps.tabs.createTab).not.toHaveBeenCalled();
+
+    // Empty vocabulary list rejects cleanly.
+    const emptyRes = await h.send(
+      {
+        type: 'PREPARE_VOCAB_NOTEBOOKLM',
+        targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-1'
+      },
+      sidePanelSender
+    );
+    expect(emptyRes.response).toEqual({ ok: false, error: 'EMPTY_VOCABULARY' });
+
+    // Missing vocabNotebookUrl does NOT fall back to defaultNotebookUrl.
+    vi.mocked(h.deps.vocabulary.list).mockResolvedValueOnce([vocabItem]);
+    const missingUrl = await h.send(
+      { type: 'PREPARE_VOCAB_NOTEBOOKLM' },
+      sidePanelSender
+    );
+    expect(missingUrl.response).toEqual({ ok: false, error: 'MISSING_VOCAB_NOTEBOOK' });
+    expect(h.deps.tabs.createTab).not.toHaveBeenCalled();
+
+    // Falls back to saved vocabulary DB list and settings.vocabNotebookUrl when omitted.
+    await h.deps.storage.saveSettings({
+      vocabNotebookUrl: 'https://notebook.google.com/notebook/vocab-saved'
+    });
+    vi.mocked(h.deps.vocabulary.list).mockResolvedValueOnce([vocabItem]);
+    const fromDb = await h.send(
+      { type: 'PREPARE_VOCAB_NOTEBOOKLM' },
+      sidePanelSender
+    );
+    expect(fromDb.response).toMatchObject({
+      ok: true,
+      itemCount: 1,
+      title: expect.stringContaining('1'),
+      content: expect.stringContaining('潛力')
+    });
+    expect(h.deps.vocabulary.list).toHaveBeenCalledTimes(3);
+    expect(h.deps.storage.setPendingNotebookLMPayload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'vocabulary',
+        segmentCount: 1,
+        targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-saved',
+        exportOptions: { locale: 'en' }
+      })
+    );
+    expect(h.deps.tabs.createTab).toHaveBeenLastCalledWith({
+      url: 'https://notebook.google.com/notebook/vocab-saved',
+      active: true
+    });
+
+    // Uses non-empty snapshot passed from Side Panel and explicit targetNotebookUrl.
+    vi.mocked(h.deps.vocabulary.list).mockClear();
+    const fromSnapshot = await h.send(
+      {
+        type: 'PREPARE_VOCAB_NOTEBOOKLM',
+        targetNotebookUrl: 'notebooklm.google.com/notebook/vocab-override',
+        items: [vocabItem, { ...vocabItem, id: 'v-2', dedupKey: 'k-2', word: '銀行' }]
+      },
+      sidePanelSender
+    );
+    expect(fromSnapshot.response).toMatchObject({ ok: true, itemCount: 2 });
+    expect(h.deps.vocabulary.list).not.toHaveBeenCalled();
+    expect(h.deps.tabs.createTab).toHaveBeenLastCalledWith({
+      url: 'https://notebooklm.google.com/notebook/vocab-override',
+      active: true
+    });
+  });
 });
 

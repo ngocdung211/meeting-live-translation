@@ -33,6 +33,7 @@ import type {
 import {
   exportVocabularyToCsv,
   exportVocabularyToJson,
+  formatVocabularyForNotebookLM,
   parseAndValidateVocabularyImport
 } from '../shared/vocabulary-io';
 import type {
@@ -908,6 +909,52 @@ function createContentSettingsAndNotebookDispatcher(
             fileName: `meet-${sessionToExport.meetingCode}-${new Date(sessionToExport.startedAt)
               .toISOString()
               .slice(0, 10)}.txt`
+          };
+        })();
+
+      case 'PREPARE_VOCAB_NOTEBOOKLM':
+        return (async () => {
+          if (!isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
+            return { ok: false };
+          }
+          const snapshotItems =
+            Array.isArray(message.items) && message.items.length > 0 ? message.items : null;
+          const items = snapshotItems ?? (await deps.vocabulary.list());
+          if (!items || items.length === 0) {
+            throw new Error('EMPTY_VOCABULARY');
+          }
+
+          const settings = await deps.storage.getSettings();
+          const rawTargetUrl = normalizeNotebookLMUrl(
+            message.targetNotebookUrl ?? settings.vocabNotebookUrl ?? ''
+          );
+          if (!isValidNotebookLMUrl(rawTargetUrl)) {
+            throw new Error('MISSING_VOCAB_NOTEBOOK');
+          }
+
+          const locale: UiLocale = settings.uiLocale ?? 'vi';
+          const { title, content } = formatVocabularyForNotebookLM(items, locale);
+          const payload: PendingNotebookLMPayload = {
+            id: `nblm-vocab-${Date.now()}`,
+            kind: 'vocabulary',
+            title,
+            meetingCode: 'vocabulary',
+            content,
+            exportOptions: { locale },
+            segmentCount: items.length,
+            targetMode: 'saved_notebook',
+            targetNotebookUrl: rawTargetUrl,
+            autoTriggered: false,
+            createdAt: Date.now()
+          };
+          await deps.storage.setPendingNotebookLMPayload(payload);
+          await deps.tabs.createTab({ url: rawTargetUrl, active: true });
+
+          return {
+            ok: true,
+            title,
+            content,
+            itemCount: items.length
           };
         })();
 

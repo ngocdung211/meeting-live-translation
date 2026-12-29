@@ -215,13 +215,84 @@ describe('Silent NotebookLM Auto-Submit & Status Reporting', () => {
     vi.useRealTimers();
 
     expect(document.getElementById('mbt-notebooklm-helper-host')).toBeNull();
-    const success = emittedStatuses().find((s) => s.state === 'success');
+    const statuses = emittedStatuses();
+    expect(statuses.some((s) => s.state === 'progress' && s.kind === 'vocabulary' && s.message.toLowerCase().includes('vocabulary'))).toBe(true);
+    const success = statuses.find((s) => s.state === 'success');
     expect(success).toMatchObject({
       payloadId: 'nblm-vocab-1',
       kind: 'vocabulary',
       state: 'success'
     });
     expect(success?.message.toLowerCase()).toContain('vocabulary');
+  });
+
+  it('emits vocabulary-specific fallback and error guidance without mounting popup DOM or referencing .txt downloads', async () => {
+    window.history.replaceState({}, '', '/');
+
+    const payload: PendingNotebookLMPayload = {
+      id: 'nblm-vocab-home',
+      kind: 'vocabulary',
+      title: 'Chinese Vocabulary Sheet (2 items)',
+      meetingCode: 'vocabulary',
+      content: '### 1. 潛力\n- Pinyin: qián lì',
+      segmentCount: 2,
+      targetMode: 'saved_notebook',
+      targetNotebookUrl: 'https://notebook.google.com/notebook/788cffdf-80f4-4141-8ec5-1899df6b8ded',
+      createdAt: Date.now()
+    };
+
+    await runAutoFlowWithFallback(payload, 'en');
+    expect(document.getElementById('mbt-notebooklm-helper-host')).toBeNull();
+    const enFallback = emittedStatuses().at(-1);
+    expect(enFallback).toMatchObject({
+      payloadId: 'nblm-vocab-home',
+      kind: 'vocabulary',
+      state: 'fallback'
+    });
+    expect(enFallback?.message).toContain('Vocabulary Notebook');
+    expect(enFallback?.message).toContain('Cmd+V');
+
+    sendMessage.mockClear();
+    await runAutoFlowWithFallback({ ...payload, id: 'nblm-vocab-home-vi' }, 'vi');
+    expect(document.getElementById('mbt-notebooklm-helper-host')).toBeNull();
+    const viFallback = emittedStatuses().at(-1);
+    expect(viFallback).toMatchObject({
+      payloadId: 'nblm-vocab-home-vi',
+      kind: 'vocabulary',
+      state: 'fallback'
+    });
+    expect(viFallback?.message).toContain('Notebook Từ vựng');
+
+    // Error with failed clipboard points to Vocabulary tab Retry Copy instead of .txt download.
+    window.history.replaceState({}, '', '/notebook/788cffdf-80f4-4141-8ec5-1899df6b8ded');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => { throw new Error('Clipboard denied'); }) }
+    });
+    document.execCommand = vi.fn(() => false);
+    const origQueryAll = document.querySelectorAll.bind(document);
+    const spy = vi.spyOn(document, 'querySelectorAll').mockImplementation((sel: string) => {
+      if (sel.includes('mat-dialog-container')) throw new Error('DOM crash');
+      return origQueryAll(sel);
+    });
+
+    sendMessage.mockClear();
+    vi.useFakeTimers();
+    const errPromise = runAutoFlowWithFallback({ ...payload, id: 'nblm-vocab-err' }, 'en');
+    await vi.advanceTimersByTimeAsync(1000);
+    await errPromise;
+    vi.useRealTimers();
+    spy.mockRestore();
+
+    expect(document.getElementById('mbt-notebooklm-helper-host')).toBeNull();
+    const errStatus = emittedStatuses().find((s) => s.state === 'error');
+    expect(errStatus).toMatchObject({
+      payloadId: 'nblm-vocab-err',
+      kind: 'vocabulary',
+      state: 'error'
+    });
+    expect(errStatus?.message.toLowerCase()).toContain('vocabulary');
+    expect(errStatus?.message).not.toContain('.txt');
   });
 
   it('emits localized fallback guidance on dashboard without mounting any popup DOM', async () => {

@@ -15,7 +15,7 @@ const NB_STRINGS: Record<
   UiLocale,
   {
     autoAdding: (count: number, kind: NotebookExportKind) => string;
-    openHomeHint: string;
+    openHomeHint: (kind: NotebookExportKind) => string;
     openingAddSource: string;
     uploadingSource: (kind: NotebookExportKind) => string;
     uploadSuccess: (kind: NotebookExportKind) => string;
@@ -25,7 +25,7 @@ const NB_STRINGS: Record<
     pasteSuccess: (kind: NotebookExportKind) => string;
     submitNotActivated: string;
     fallbackMessage: (reason?: string) => string;
-    errorMessage: (detail?: string, copied?: boolean) => string;
+    errorMessage: (detail?: string, copied?: boolean, kind?: NotebookExportKind) => string;
   }
 > = {
   vi: {
@@ -33,7 +33,10 @@ const NB_STRINGS: Record<
       kind === 'vocabulary'
         ? `Đang tự động thêm ${count} mục từ vựng vào Notebook...`
         : `Đang tự động thêm ${count} câu phụ đề vào Notebook...`,
-    openHomeHint: 'Hãy mở cuốn Notebook mặc định của bạn trước.',
+    openHomeHint: (kind) =>
+      kind === 'vocabulary'
+        ? 'Hãy mở cuốn Notebook Từ vựng của bạn trước.'
+        : 'Hãy mở cuốn Notebook mặc định của bạn trước.',
     openingAddSource: 'Đang mở hộp thoại Thêm nguồn...',
     uploadingSource: (kind) =>
       kind === 'vocabulary' ? 'Đang tải nguồn từ vựng lên...' : 'Đang tải nguồn phụ đề lên...',
@@ -51,18 +54,23 @@ const NB_STRINGS: Record<
     submitNotActivated: 'Đã điền chữ nhưng nút Lưu/Insert của NotebookLM chưa tự kích hoạt.',
     fallbackMessage: (reason) =>
       `${reason ? `${reason} ` : ''}Toàn bộ nội dung đã được sao chép vào bộ nhớ (Clipboard). Bấm + Thêm nguồn → Văn bản đã sao chép (Copied text) rồi nhấn Cmd+V (Ctrl+V) để dán.`,
-    errorMessage: (detail, copied) =>
-      `Lỗi khi tự động gửi sang NotebookLM${detail ? ` (${detail})` : ''}. ` +
+    errorMessage: (detail, copied, kind = 'captions') =>
+      `Lỗi khi tự động gửi ${kind === 'vocabulary' ? 'từ vựng ' : ''}sang NotebookLM${detail ? ` (${detail})` : ''}. ` +
       (copied
         ? 'Nội dung đã được sao chép sẵn vào bộ nhớ (Clipboard) — nhấn Cmd+V (Ctrl+V) để dán thủ công.'
-        : 'Vui lòng bấm Sao chép lại hoặc Tải file .txt trong Side Panel.')
+        : kind === 'vocabulary'
+          ? 'Vui lòng bấm Sao chép lại trong tab Từ vựng của Side Panel.'
+          : 'Vui lòng bấm Sao chép lại hoặc Tải file .txt trong Side Panel.')
   },
   en: {
     autoAdding: (count, kind) =>
       kind === 'vocabulary'
         ? `Automatically adding ${count} vocabulary items to Notebook...`
         : `Automatically adding ${count} caption segments to Notebook...`,
-    openHomeHint: 'Open your default Notebook first.',
+    openHomeHint: (kind) =>
+      kind === 'vocabulary'
+        ? 'Open your Vocabulary Notebook first.'
+        : 'Open your default Notebook first.',
     openingAddSource: 'Opening Add source dialog...',
     uploadingSource: (kind) =>
       kind === 'vocabulary' ? 'Uploading vocabulary source...' : 'Uploading caption source...',
@@ -80,11 +88,13 @@ const NB_STRINGS: Record<
     submitNotActivated: 'Text filled, but NotebookLM Insert/Save button did not activate.',
     fallbackMessage: (reason) =>
       `${reason ? `${reason} ` : ''}Content copied to clipboard. Click + Add source → Copied text and press Cmd+V (Ctrl+V) to paste.`,
-    errorMessage: (detail, copied) =>
-      `Error while exporting to NotebookLM${detail ? ` (${detail})` : ''}. ` +
+    errorMessage: (detail, copied, kind = 'captions') =>
+      `Error while exporting ${kind === 'vocabulary' ? 'vocabulary ' : ''}to NotebookLM${detail ? ` (${detail})` : ''}. ` +
       (copied
         ? 'Content was copied to your clipboard — press Cmd+V (Ctrl+V) to paste manually.'
-        : 'Please click Retry Copy or Download .txt in the Side Panel.')
+        : kind === 'vocabulary'
+          ? 'Please click Retry Copy in the Side Panel Vocabulary tab.'
+          : 'Please click Retry Copy or Download .txt in the Side Panel.')
   }
 };
 
@@ -179,11 +189,11 @@ export async function runAutoFlowWithFallback(
     }
 
     // User landed on the dashboard without a specific notebook open.
-    await emitExportStatus(payload, 'fallback', strings.fallbackMessage(strings.openHomeHint));
+    await emitExportStatus(payload, 'fallback', strings.fallbackMessage(strings.openHomeHint(kind)));
   } catch (err) {
     const copied = await safeWriteClipboard(payload.content);
     const detail = err instanceof Error ? err.message : String(err || '');
-    await emitExportStatus(payload, 'error', strings.errorMessage(detail, copied));
+    await emitExportStatus(payload, 'error', strings.errorMessage(detail, copied, kind));
   } finally {
     isAutomating = false;
   }

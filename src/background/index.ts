@@ -300,15 +300,7 @@ chrome.runtime.onMessage.addListener(
           : async () => {
               throw new Error('Direct Gemini explain is disabled in production builds.');
             },
-      testGeminiApiKey:
-        (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)
-          ? testGeminiApiKey
-          : async () => ({
-              ok: false,
-              latencyMs: 0,
-              usedModel: '',
-              error: 'Manual API key testing is disabled in production builds.'
-            })
+      ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? { testGeminiApiKey } : {})
     },
     storage: {
       getSettings,

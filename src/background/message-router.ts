@@ -127,7 +127,7 @@ export interface BackgroundMessageRouterDeps {
   };
   ai: {
     explainSegment: typeof explainSegmentWithGemini;
-    testGeminiApiKey: typeof testGeminiApiKey;
+    testGeminiApiKey?: typeof testGeminiApiKey;
   };
   storage: {
     getSettings(): Promise<ExtensionSettings>;
@@ -829,30 +829,31 @@ function createContentSettingsAndNotebookDispatcher(
   deps: BackgroundMessageRouterDeps
 ): DomainDispatcher {
   return (message, sender) => {
-    switch (message.type) {
-      case 'TEST_GEMINI_KEY':
-        return (async () => {
-          if (!isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
-            return { ok: false };
-          }
-          const key = (await deps.storage.getSettings()).geminiKeys?.find(
-            (item) => item.id === message.keyId && item.enabled
-          );
-          if (!key) {
-            return { ok: false, error: 'Enable a saved key.', latencyMs: 0 };
-          }
-          const started = Date.now();
-          try {
-            return await deps.ai.testGeminiApiKey(key.apiKey, message.model);
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : 'Check connectivity.',
-              latencyMs: Date.now() - started
-            };
-          }
-        })();
+    if ((typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) && message.type === 'TEST_GEMINI_KEY') {
+      return (async () => {
+        if (!deps.ai.testGeminiApiKey || !isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
+          return { ok: false };
+        }
+        const key = (await deps.storage.getSettings()).geminiKeys?.find(
+          (item) => item.id === message.keyId && item.enabled
+        );
+        if (!key) {
+          return { ok: false, error: 'Enable a saved key.', latencyMs: 0 };
+        }
+        const started = Date.now();
+        try {
+          return await deps.ai.testGeminiApiKey(key.apiKey, message.model);
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Check connectivity.',
+            latencyMs: Date.now() - started
+          };
+        }
+      })();
+    }
 
+    switch (message.type) {
       case 'PREPARE_NOTEBOOKLM':
         return (async () => {
           // Prefer the exact session snapshot visible in Side Panel so captions are never lost.

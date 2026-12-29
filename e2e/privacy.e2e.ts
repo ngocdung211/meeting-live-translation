@@ -22,6 +22,8 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
           sourceLang: 'zh-TW',
           targetLang: 'en',
           hidePinyinThreshold: 150,
+          geminiApiKey: 'synthetic-legacy-a',
+          groqApiKey: 'synthetic-legacy-b',
           siteReadingModes: { 'example.org': 'off' },
           pageTranslationMode: 'ai_first',
           hostedAiBaseUrl: 'https://stale.workers.dev',
@@ -37,6 +39,11 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
         if (!String(input).startsWith('https://fixture.workers.dev/')) {
           calls.other++;
           return new Response('', { status: 503 });
+        }
+        const headers = Object.fromEntries(new Headers(init?.headers));
+        if (JSON.stringify([String(input), headers, init?.body]).includes('synthetic-legacy-')) {
+          calls.other++;
+          return new Response('', { status: 400 });
         }
         calls.hosted++;
         return new Promise<Response>((_, reject) => {
@@ -61,6 +68,9 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
       worker.evaluate(async () => {
         const data = await chrome.storage.local.get(['mbt_settings_v1', 'mbt_known_words_v1']);
         return {
+          dormant: data.mbt_settings_v1.geminiApiKey === 'synthetic-legacy-a' &&
+            data.mbt_settings_v1.groqApiKey === 'synthetic-legacy-b' &&
+            !data.mbt_settings_v1.geminiKeys,
           words: data.mbt_known_words_v1,
           mode: data.mbt_settings_v1.siteReadingModes['example.org'],
           threshold: data.mbt_settings_v1.hidePinyinThreshold,
@@ -81,7 +91,7 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
     await expect.poll(counts).toMatchObject({ hosted: 1 });
     await page.locator('#top-tab-settings').click();
     await consent.uncheck();
-    await expect.poll(state).toMatchObject({ hosted: false });
+    await expect.poll(state).toMatchObject({ hosted: false, dormant: true });
     await expect.poll(counts, { timeout: 2500 }).toEqual({ hosted: 1, other: 0, aborted: 1 });
     await page.locator('#top-tab-translate').click();
     await expect(page.locator('#translate-loading-row')).toBeHidden();

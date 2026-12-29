@@ -144,8 +144,20 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
   };
 }
 
+const productionBuild = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__;
+
 export async function getSettings(): Promise<ExtensionSettings> {
-  const settings = await readStoredSettings();
+  return runtimeSettings(await readStoredSettings());
+}
+
+function runtimeSettings(stored: ExtensionSettings): ExtensionSettings {
+  // Retain original upgrade data at rest without handing credentials to public features.
+  const settings = { ...stored };
+  if (productionBuild) {
+    settings.geminiApiKey = '';
+    delete settings.geminiKeys;
+    delete settings.groqApiKey;
+  }
   // Never revive a previous build's destination when the release has no endpoint.
   if (typeof __DUNO_WORKER_ORIGIN__ === 'string') {
     if (__DUNO_WORKER_ORIGIN__) settings.hostedAiBaseUrl = __DUNO_WORKER_ORIGIN__;
@@ -180,7 +192,7 @@ async function readStoredSettings(): Promise<ExtensionSettings> {
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
   const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
   // Keep a stable opaque ID if multiple extension contexts upgrade at once.
-  const migrateKey = hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
+  const migrateKey = !productionBuild && hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
   if (migrateKey) {
     stored.geminiKeys = [{ id: 'legacy', name: 'Key 1', apiKey: migrateKey, enabled: true }];
   }
@@ -265,13 +277,20 @@ let lastSettingsWrite: Promise<unknown> = Promise.resolve();
 
 export function saveSettings(partial: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
-    const next = { ...current, ...partial };
-    if (partial.geminiKeys) {
-      next.geminiApiKey = partial.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
+    const current = await readStoredSettings();
+    const changes = { ...partial };
+    if (productionBuild) {
+      delete changes.geminiApiKey;
+      delete changes.geminiKeys;
+      delete changes.groqApiKey;
+      delete changes.hostedAiBaseUrl;
+    }
+    const next = { ...current, ...changes };
+    if (changes.geminiKeys) {
+      next.geminiApiKey = changes.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
     }
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -281,12 +300,12 @@ export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promis
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const nextModes = { ...(current.siteReadingModes || {}) };
     nextModes[host] = mode;
     const next = { ...current, siteReadingModes: nextModes };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -296,12 +315,12 @@ export function resetSiteReadingMode(hostOrUrl: string): Promise<ExtensionSettin
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const nextModes = { ...(current.siteReadingModes || {}) };
     delete nextModes[host];
     const next = { ...current, siteReadingModes: nextModes };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -311,7 +330,7 @@ export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promi
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const existing = (current.siteBlacklist || [])
       .map((entry) => normalizeSiteHostname(entry))
       .filter((entry): entry is string => Boolean(entry));
@@ -323,7 +342,7 @@ export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promi
     }
     const next = { ...current, siteBlacklist: [...set] };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;

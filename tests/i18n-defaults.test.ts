@@ -156,6 +156,27 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     vi.resetModules();
   });
 
+  it('keeps legacy developer fields dormant without duplicating them on production upgrades', async () => {
+    vi.stubGlobal('__DEV_BUILD__', false);
+    const legacy = { geminiApiKey: 'synthetic-a', groqApiKey: 'synthetic-b', hidePinyinThreshold: 150 };
+    const store = stubChromeStorage({ mbt_settings_v1: legacy }, 'en-US');
+    const storage = await import('../src/shared/storage');
+    for (const settings of [
+      await storage.getSettings(),
+      await storage.saveSettings({ targetLang: 'ja', geminiApiKey: '', groqApiKey: '' }),
+      await storage.setSiteReadingMode('example.org', 'off'),
+      await storage.setSiteBlacklist('example.net', true),
+      await storage.resetSiteReadingMode('example.org')
+    ]) {
+      expect(settings.geminiApiKey).toBe('');
+      expect(settings.groqApiKey).toBeFalsy();
+      expect(settings.geminiKeys).toBeUndefined();
+      expect(settings.hidePinyinThreshold).toBe(150);
+    }
+    expect(store.mbt_settings_v1).toMatchObject({ ...legacy, targetLang: 'ja' });
+    expect(store.mbt_settings_v1).not.toHaveProperty('geminiKeys');
+  });
+
   it('derives English defaults with Hán Việt off on non-Vietnamese fresh installs and persists across later locale changes', async () => {
     const store = stubChromeStorage({}, 'en-US');
     const storage = await import('../src/shared/storage');

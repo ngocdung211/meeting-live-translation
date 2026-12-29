@@ -45,9 +45,7 @@ describe('Build profiles: production vs development', () => {
       const content = fs.readFileSync(file, 'utf8');
       expect(content).not.toContain('generativelanguage.googleapis.com/v1beta');
       expect(content).not.toMatch(/gemma-4-31b-it|inp-api-key|btn-save-key|Add key/);
-      if (file.includes('sidepanel') || file.includes(`${path.sep}chunks${path.sep}`)) {
-        expect(content).not.toContain('TEST_GEMINI_KEY');
-      }
+      expect(content.includes('TEST_GEMINI_KEY'), path.basename(file)).toBe(false);
     }
   });
 

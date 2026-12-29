@@ -163,6 +163,12 @@ test('offline first use keeps built-in word lookup available without a key', asy
     await panel.locator('#quick-start summary').click();
     await panel.locator('#quick-word').click();
     await expect(panel.locator('#dict-details-container')).toContainText('qián lì');
+    const reading = panel.locator('.dict-hanviet-reading');
+    await expect(reading).toBeHidden();
+    await expect(panel.locator('.dict-char-preview').first()).not.toContainText('tiềm');
+    await panel.locator('.dict-hanviet-box summary').click();
+    await expect(reading).toBeVisible();
+    await expect(reading).toHaveText('tiềm lực');
     await panel.locator('#top-tab-translate').click();
     await panel.locator('#btn-translate-remote').click();
     const configured = await panel.evaluate(() => chrome.runtime.getManifest().host_permissions

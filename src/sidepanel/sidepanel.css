@@ -1307,16 +1307,12 @@ input.box-height-field {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 9px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
-.dict-hanviet-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.dict-hanviet-header,
+.dict-char-body details > summary {
+  display: list-item;
+  cursor: pointer;
 }
 
 .dict-hanviet-reading {

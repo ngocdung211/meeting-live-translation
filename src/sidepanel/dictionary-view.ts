@@ -350,10 +350,7 @@ function renderCharacterCard(
   const preview = doc.createElement('span');
   preview.className = 'dict-char-preview';
   const pyPart = char.knownFields.readings ? char.readings.join(', ') : (en ? 'no pinyin' : 'chưa có pinyin');
-  const hvPart = char.knownFields.hanViet
-    ? char.hanViet.join(', ')
-    : (en ? 'no Hán Việt' : 'chưa có Hán Việt');
-  preview.textContent = `${pyPart} · ${hvPart}`;
+  preview.textContent = pyPart;
 
   main.append(glyph, preview);
 
@@ -389,7 +386,14 @@ function renderCharacterCard(
           : ' (kế thừa từ phồn thể)'
         : '')
     : null;
-  appendCharRow(body, 'Hán Việt', hvValue, en);
+  if (hvValue) {
+    const reading = doc.createElement('details');
+    reading.open = callbacks.getSettings().cardHanViet === true;
+    const label = doc.createElement('summary');
+    label.textContent = 'Hán Việt';
+    reading.append(label, hvValue);
+    body.appendChild(reading);
+  }
 
   const radicalValue =
     char.knownFields.radical && char.radical
@@ -531,10 +535,11 @@ export function renderDictionaryDetailsView(
     }
 
     if (entry.hanViet) {
-      const hvBox = doc.createElement('div');
+      const hvBox = doc.createElement('details');
+      hvBox.open = settings.cardHanViet === true;
       hvBox.className = 'dict-hanviet-box';
 
-      const hvHeader = doc.createElement('div');
+      const hvHeader = doc.createElement('summary');
       hvHeader.className = 'dict-hanviet-header';
 
       const hvTag = doc.createElement('span');
@@ -545,8 +550,8 @@ export function renderDictionaryDetailsView(
       hvReading.className = 'dict-hanviet-reading';
       hvReading.textContent = entry.hanViet.reading;
 
-      hvHeader.append(hvTag, hvReading);
-      hvBox.appendChild(hvHeader);
+      hvHeader.appendChild(hvTag);
+      hvBox.append(hvHeader, hvReading);
 
       card.appendChild(hvBox);
     }

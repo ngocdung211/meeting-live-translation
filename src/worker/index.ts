@@ -42,12 +42,15 @@ export class InMemoryQuotaStore implements QuotaStore {
   }
 }
 
+type UpstreamFailure = 'http' | 'transport' | 'empty' | 'invalid' | 'truncated' | 'stopped';
+
 export interface WorkerMetric {
   event: 'ai_request';
   status: number;
   code?: string;
   attemptCount: number;
   upstreamStatus?: number;
+  failure?: UpstreamFailure;
   model: string;
 }
 
@@ -288,6 +291,16 @@ export async function handleWorkerRequest(
 
   let currentKey: string | null = firstKey;
   let attemptCount = 0;
+  const model = payload.model;
+  const upstreamFailure = (failure: UpstreamFailure, upstreamStatus?: number) => {
+    options.onMetric?.({
+      event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR',
+      model, attemptCount, failure, upstreamStatus
+    });
+    const response = jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
+    response.headers.set('X-Duno-Failure', failure);
+    return response;
+  };
   for (let attempt = 0; attempt < 2 && currentKey; attempt++) {
     if (attempt > 0 && nowFn() >= deadlineMs) {
       break;
@@ -306,6 +319,7 @@ export async function handleWorkerRequest(
     const cancel = () => controller.abort();
     request.signal?.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(cancel, Math.max(0, deadlineMs - nowFn()));
+    let receivedStatus: number | undefined;
     try {
       const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(payload.model), {
         method: 'POST',
@@ -318,6 +332,7 @@ export async function handleWorkerRequest(
         signal: controller.signal
       });
 
+      receivedStatus = upstreamRes.status;
       if (upstreamRes.status === 429) {
         options.onMetric?.({ event: 'ai_request', status: 429, code: 'RATE_LIMITED', attemptCount, model: payload.model });
         return jsonResponse({ ok: false, code: 'RATE_LIMITED', error: 'Upstream rate limited' }, 429);
@@ -337,16 +352,17 @@ export async function handleWorkerRequest(
             continue;
           }
         }
-        options.onMetric?.({ event: 'ai_request', status: 502, upstreamStatus: upstreamRes.status, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
-        return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
+        return upstreamFailure('http', receivedStatus);
       }
 
       const raw = await upstreamRes.json();
-      const rawText = extractGeminiCandidateText(raw);
-      if (!rawText) {
-        options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
-        return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Empty upstream response' }, 502);
+      const finish = raw?.candidates?.[0]?.finishReason;
+      if (finish === 'MAX_TOKENS') return upstreamFailure('truncated', receivedStatus);
+      if (raw?.promptFeedback?.blockReason || (finish && finish !== 'STOP')) {
+        return upstreamFailure('stopped', receivedStatus);
       }
+      const rawText = extractGeminiCandidateText(raw);
+      if (!rawText.trim()) return upstreamFailure('empty', receivedStatus);
       const parsed = parseStructuredAiPageTranslation(rawText);
       if (parsed.translatedText.startsWith('{')) {
         const obj = JSON.parse(parsed.translatedText);
@@ -363,7 +379,7 @@ export async function handleWorkerRequest(
         }
         if (typeof obj.nuance === 'string') parsed.nuance = obj.nuance.trim();
       }
-      if (!parsed.translatedText) return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR' }, 502);
+      if (!parsed.translatedText) return upstreamFailure('invalid', receivedStatus);
       options.onMetric?.({ event: 'ai_request', status: 200, attemptCount, model: payload.model });
       return jsonResponse(
         {
@@ -384,6 +400,8 @@ export async function handleWorkerRequest(
         options.onMetric?.({ event: 'ai_request', status: 499, code: 'CANCELLED', attemptCount, model: payload.model });
         return jsonResponse({ ok: false, code: 'CANCELLED', error: 'Request cancelled' }, 499);
       }
+      // Retrying a completed generation with another key wastes shared quota.
+      if (receivedStatus !== undefined) return upstreamFailure('invalid', receivedStatus);
       if (attempt === 0 && nowFn() < deadlineMs) {
         const nextKey = pickRandomKey(keyPool, options.randomFn, currentKey);
         if (nextKey) {
@@ -391,16 +409,14 @@ export async function handleWorkerRequest(
           continue;
         }
       }
-      options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
-      return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream request failed' }, 502);
+      return upstreamFailure('transport');
     } finally {
       clearTimeout(timer);
       request.signal?.removeEventListener('abort', cancel);
     }
   }
 
-  options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
-  return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
+  return upstreamFailure('transport');
 }
 
 export default {

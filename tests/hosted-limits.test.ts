@@ -96,6 +96,30 @@ describe('Worker quota and request boundary', () => {
 });
 
 describe('Hosted Gemini transport', () => {
+  it.each([
+    ['invalid', () => candidate('{"translation":"unfinished')],
+    ['invalid', () => candidate('{}')],
+    ['empty', () => candidate('   ')],
+    ['stopped', () => Response.json({ promptFeedback: { blockReason: 'fixture' } })],
+    ['truncated', () => Response.json({
+      candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: 'unfinished' }] } }]
+    })]
+  ] as const)('returns a sanitized %s failure without repeating a completed generation', async (failure, reply) => {
+    const fetchImpl = vi.fn(async () => reply());
+    const metrics: unknown[] = [];
+    const result = await handleWorkerRequest(request(), env, {
+      fetchImpl, onMetric: metric => metrics.push(metric)
+    });
+    expect(result.status).toBe(502);
+    expect(result.headers.get('X-Duno-Failure')).toBe(failure);
+    expect(await result.json()).toEqual({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' });
+    expect(metrics).toEqual([{
+      event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount: 1,
+      failure, upstreamStatus: 200, model: 'gemini-3.1-flash-lite'
+    }]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('normalizes old model choices, preserves the JSON instruction and forwards validated study fields', async () => {
     let url = '';
     let body;

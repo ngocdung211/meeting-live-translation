@@ -210,6 +210,14 @@ export interface GoogleMirrorOptions {
 // The two Google hosts share a budget. Never resend a rejected request to the other host.
 const retryAt = new WeakMap<HttpTransport, number>();
 
+const GOOGLE_RETRY_KEY = 'mbt_google_retry_at';
+let restoreDeadline: Promise<void> | undefined;
+
+function sessionStorageFor(transport: HttpTransport) {
+  return transport === defaultFetchTransport && typeof chrome !== 'undefined'
+    ? chrome.storage?.session : undefined;
+}
+
 export function canRetryGoogleRequest(error: unknown): boolean {
   return error instanceof GoogleHttpError
     ? error.status >= 500 && !error.retryAfter
@@ -222,6 +230,16 @@ async function fetchGoogleJson(
   errorPrefix: string
 ): Promise<unknown> {
   const transport = options.transport ?? defaultFetchTransport;
+  // Chrome suspends idle extension workers. Restore only the deadline, once per worker.
+  const session = sessionStorageFor(transport);
+  if (session) {
+    restoreDeadline ??= session.get(GOOGLE_RETRY_KEY).then(values => {
+      const deadline = values[GOOGLE_RETRY_KEY];
+      if (Number.isFinite(deadline) && deadline > Date.now()) retryAt.set(transport, deadline);
+    }).catch(() => {});
+    await restoreDeadline;
+    options.signal?.throwIfAborted();
+  }
   const remaining = (retryAt.get(transport) ?? 0) - Date.now();
   if (remaining > 0) throw new GoogleHttpError(429, String(Math.ceil(remaining / 1000)));
   const res = await transport({
@@ -243,7 +261,10 @@ async function fetchGoogleJson(
       const until = retryAfter && /^\d+$/.test(retryAfter)
         ? now + Number(retryAfter) * 1000
         : Date.parse(retryAfter ?? '');
-      retryAt.set(transport, Math.max(retryAt.get(transport) ?? 0, now + 30000, until || 0));
+      const deadline = Math.max(retryAt.get(transport) ?? 0, now + 30_000, until || 0);
+      retryAt.set(transport, deadline);
+      // Retain in-memory backoff even when browser session storage is unavailable.
+      if (session) await session.set({ [GOOGLE_RETRY_KEY]: deadline }).catch(() => {});
     }
     throw new GoogleHttpError(
       res.status,

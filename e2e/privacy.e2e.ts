@@ -572,8 +572,8 @@ test('Duno toolbar action opens the installed side panel', async () => {
 test('Google-only translation respects a rate limit across a manual retry', async () => {
   const ext = await launchExtensionContext();
   try {
-    const worker = ext.context.serviceWorkers()[0];
-    await worker.evaluate(() => {
+    let worker = ext.context.serviceWorkers()[0];
+    const intercept = () => worker.evaluate(() => {
       const original = globalThis.fetch;
       const observations: unknown[] = [];
       Object.assign(globalThis, { observations });
@@ -587,6 +587,7 @@ test('Google-only translation respects a rate limit across a manual retry', asyn
         return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
       };
     });
+    await intercept();
     const calls = () => worker.evaluate(() => (globalThis as any).observations);
     const page = await ext.context.newPage();
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
@@ -609,6 +610,31 @@ test('Google-only translation respects a rate limit across a manual retry', asyn
     expect(await calls()).toEqual([{
       host: 'translate.googleapis.com', credentials: 'omit', redirect: 'error', onlySample: true
     }]);
+
+    expect(await worker.evaluate(async () => {
+      const key = 'mbt_google_retry_at';
+      const deadline = (await chrome.storage.session.get(key))[key];
+      return Number.isFinite(deadline) && deadline > Date.now() &&
+        (await chrome.storage.local.get(key))[key] === undefined;
+    })).toBe(true);
+
+    // Wake the worker with a local read before installing a new fetch interceptor.
+    const cdp = await ext.context.newCDPSession(page);
+    let stopped = false;
+    cdp.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      if (versions.some(v => v.scriptURL === worker.url() && v.runningStatus === 'stopped')) stopped = true;
+    });
+    await cdp.send('ServiceWorker.enable');
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await expect.poll(() => stopped).toBe(true);
+    await page.evaluate(() => chrome.runtime.sendMessage({ type: 'GET_SESSION_ARCHIVE' }));
+    worker = ext.context.serviceWorkers()[0];
+    expect(await calls()).toBeUndefined();
+    await intercept();
+    await page.locator('#btn-translate-error-retry').click();
+    await expect(page.locator('#translate-error-box')).toBeVisible();
+    await expect(message).toContainText('service is busy');
+    expect(await calls()).toEqual([]);
   } finally {
     await ext.close();
   }

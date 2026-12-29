@@ -10,6 +10,7 @@ import {
   formatPageTranslationError,
   PAGE_TRANSLATION_MAX_CHARS,
   type LocalTranslatorAvailability,
+  type PageTranslationFailure,
   type PageTranslationResult
 } from '../shared/page-translation';
 import {
@@ -470,12 +471,12 @@ export class TranslateTabController {
       if (!ok) throw new Error('Save failed');
       if (this.activeStreamSourceText === expectedSource) {
         this.savedVocabWords.add(item.word);
-        button.textContent = en ? 'Saved' : 'Đã lưu';
+        button.textContent = usesTraditionalChinese(this.getLocale()) ? '已儲存' : en ? 'Saved' : 'Đã lưu';
       }
     } catch {
       if (this.activeStreamSourceText !== expectedSource) return;
       button.disabled = false;
-      button.textContent = en ? 'Retry' : 'Thử lại';
+      button.textContent = t('btnRetry', this.getLocale());
     }
   }
 
@@ -526,6 +527,28 @@ export class TranslateTabController {
     this.showError(message, { showSettings: !local });
   }
 
+  private failureMessage(failure?: PageTranslationFailure): string {
+    // The worker only knows the shared en/vi locale. Use the panel language for recovery.
+    const locale = this.getLocale();
+    if (!usesTraditionalChinese(locale)) return failure?.error ?? formatPageTranslationError('REMOTE_ERROR', locale);
+    const { code = 'REMOTE_ERROR', maxChars } = failure ?? {};
+    switch (code) {
+      case 'EMPTY_TEXT': return '請輸入或選取要翻譯的文字。';
+      case 'TEXT_TOO_LONG': return `請將文字縮短至 ${(maxChars ?? PAGE_TRANSLATION_MAX_CHARS).toLocaleString('zh-TW')} 字以內再試一次。`;
+      case 'LOCAL_UNAVAILABLE': return '此裝置不支援這組語言，請試試其他語言組合。';
+      case 'LOCAL_DOWNLOADABLE': return '請先下載語言套件。';
+      case 'LOCAL_DOWNLOADING': return '正在下載語言套件，請稍候。';
+      case 'CONSENT_REQUIRED': return '請在設定中確認是否允許線上翻譯。';
+      case 'OFFLINE': return '目前沒有網路連線。請檢查連線，或使用裝置上的翻譯功能。';
+      case 'RATE_LIMITED':
+      case 'QUOTA_EXCEEDED': return '翻譯服務忙碌中。請稍後再試，或使用裝置上的翻譯功能。';
+      case 'TIMEOUT': return '翻譯等候時間過長，請稍後再試。';
+      case 'CANCELLED': return '已取消翻譯。';
+      case 'UNKNOWN': return '無法完成翻譯，請再試一次。';
+      default: return '目前無法使用線上翻譯。請稍後再試，或使用裝置上的翻譯功能。';
+    }
+  }
+
   private showError(
     message: string,
     options: { showRetry?: boolean; showSettings?: boolean } = {}
@@ -555,11 +578,7 @@ export class TranslateTabController {
     this.activeStreamSourceText = result.sourceText;
 
     if (providerEl) {
-      const cacheSuffix = result.fromCache
-        ? en
-          ? ' · Cached'
-          : ' · Bộ nhớ đệm'
-        : '';
+      const cacheSuffix = result.fromCache ? t('cacheSuffix', this.getLocale()) : '';
       providerEl.textContent = `${result.providerLabel}${cacheSuffix}`;
     }
     if (sourceEl) sourceEl.textContent = result.sourceText;
@@ -690,7 +709,7 @@ export class TranslateTabController {
     this.hideResult();
     if (result.code === 'EMPTY_TEXT' || result.code === 'TEXT_TOO_LONG') {
       this.hidePrompts();
-      this.showError(result.error);
+      this.showError(this.failureMessage(result));
       return;
     }
 
@@ -710,7 +729,7 @@ export class TranslateTabController {
     }
 
     if (result.code !== 'CANCELLED') {
-      this.showError(result.error, { showRetry: true });
+      this.showError(this.failureMessage(result), { showRetry: true });
     }
   }
 
@@ -738,7 +757,7 @@ export class TranslateTabController {
     const seq = ++this.requestSeq;
     const requestId = `sp-remote-${crypto.randomUUID()}`;
     this.activeRemoteRequestId = requestId;
-    this.setBusy(true, en ? 'Translating…' : 'Đang dịch…');
+    this.setBusy(true, usesTraditionalChinese(locale) ? '翻譯中…' : en ? 'Translating…' : 'Đang dịch…');
 
     const stop = watchTranslationProgress(requestId, (provider) => {
       if (seq === this.requestSeq) this.setBusy(true, `${provider}…`);
@@ -784,7 +803,7 @@ export class TranslateTabController {
       this.setBusy(false);
 
       if (!response) {
-        this.showError(formatPageTranslationError('REMOTE_ERROR', locale), { showRetry: true });
+        this.showError(this.failureMessage(), { showRetry: true });
         return;
       }
 
@@ -814,7 +833,7 @@ export class TranslateTabController {
         if (response.canOfferRemoteFallback) {
           this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
         } else {
-          this.showError(response.error, { showRetry: true, showSettings: !this.localOnly });
+          this.showError(this.failureMessage(response), { showRetry: true, showSettings: !this.localOnly });
         }
         void this.refreshAvailability();
         return;
@@ -823,7 +842,7 @@ export class TranslateTabController {
       if (response.canDownloadLocal) {
         this.getEl('translate-download-prompt')?.classList.remove('hidden');
       }
-      this.showError(response.error, {
+      this.showError(this.failureMessage(response), {
         showRetry:
           response.code !== 'EMPTY_TEXT' &&
           response.code !== 'TEXT_TOO_LONG' &&
@@ -835,7 +854,7 @@ export class TranslateTabController {
       if (seq !== this.requestSeq) return;
       this.activeRemoteRequestId = null;
       this.setBusy(false);
-      this.showError(formatPageTranslationError('REMOTE_ERROR', locale), { showRetry: true });
+      this.showError(this.failureMessage(), { showRetry: true });
     } finally {
       stop();
       stopStream();
@@ -845,13 +864,12 @@ export class TranslateTabController {
   private async handleCopy(): Promise<void> {
     if (!this.lastTranslatedText) return;
     const btn = this.getEl<HTMLButtonElement>('btn-translate-copy');
-    const en = this.isEn();
     const ok = await this.deps.copyText(this.lastTranslatedText);
     if (!btn) return;
-    btn.textContent = ok ? (en ? 'Copied' : 'Đã chép') : (en ? 'Failed' : 'Lỗi');
+    btn.textContent = t(ok ? 'btnCopied' : 'btnCopyFail', this.getLocale());
     if (this.copyResetTimer) clearTimeout(this.copyResetTimer);
     this.copyResetTimer = setTimeout(() => {
-      if (btn) btn.textContent = 'Copy';
+      btn.textContent = t('btnCopy', this.getLocale());
     }, 1500);
   }
 

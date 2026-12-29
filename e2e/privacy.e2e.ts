@@ -358,6 +358,25 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     await expect(panel.locator('[data-i18n="btnRevokeAllSites"]').first()).toHaveText('撤銷所有授權');
     await expect(panel.locator('#top-panel-settings')).not.toContainText(/Hard word|Hide familiar|Advanced settings/);
     expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
+
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+      };
+    });
+    const mode = panel.locator('#sel-page-translation-mode');
+    await mode.selectOption('google_first');
+    await panel.locator('#page-online-consent').check();
+    await expect(mode).toBeEnabled();
+    await panel.locator('#top-tab-translate').click();
+    await panel.fill('#inp-translate-source', '晴天。');
+    await panel.locator('#btn-translate-local').click();
+    await expect(panel.locator('#translate-error-text')).toContainText('翻譯服務忙碌中');
+    await expect(panel.locator('#btn-translate-error-retry')).toHaveText('再試一次');
+    await expect(panel.locator('#inp-translate-source')).toHaveValue('晴天。');
+    expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
   } finally {
     await context.close();
   }

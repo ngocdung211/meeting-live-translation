@@ -78,7 +78,8 @@ const IGNORED_MESSAGE_TYPES = new Set<string>([
   'PAGE_TRANSLATION_STREAM',
   'PAGE_TRANSLATION_REQUESTED',
   'SETTINGS_FOCUS_REQUESTED',
-  'DICTIONARY_DETAILS_REQUESTED'
+  'DICTIONARY_DETAILS_REQUESTED',
+  'DICTIONARY_DETAILS_OPENED'
 ]);
 
 export interface BackgroundMessageRouterDeps {
@@ -424,22 +425,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
     const signal = lookupController.signal;
     switch (message.type) {
       case 'OPEN_DICTIONARY_DETAILS':
-        return (async () => {
-          const details: PendingDictionaryDetails = {
-            word: (message.word || '').trim(),
-            ...(message.entry ? { entry: message.entry } : {}),
-            ...(message.pinyin ? { pinyin: message.pinyin } : {}),
-            ...(message.contextSentence ? { contextSentence: message.contextSentence } : {}),
-            createdAt: Date.now()
-          };
-          await deps.sidePanel.openWithPending({
-            senderTabId: sender.tab?.id,
-            payload: details,
-            persistPending: deps.storage.setPendingDictionaryDetails,
-            message: { type: 'DICTIONARY_DETAILS_REQUESTED', details }
-          });
-          return { ok: true };
-        })();
+        return Promise.resolve({ ok: false });
 
       case 'LOOKUP_WORD':
         return (async () => {
@@ -539,20 +525,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
         })();
 
       case 'LOOKUP_DICTIONARY_DETAILS':
-        return (async () => {
-          const settings = await deps.storage.getSettings();
-          const targetLang = settings.targetLang || 'en';
-          const uiLocale = settings.uiLocale || 'vi';
-          const result = await deps.dictionary.lookupDictionaryDetails(message.query, uiLocale);
-          const entry = !result.entry
-            ? undefined
-            : targetLang.startsWith('en') || !canTranslateLookup(settings, sender)
-              ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
-              : targetLang.startsWith('vi')
-                ? result.entry
-                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang, signal);
-          return { ok: true, ...result, ...(entry ? { entry } : {}) };
-        })();
+        return Promise.resolve({ ok: false });
 
       case 'ANNOTATE_READING_TEXT':
         return (async () => {

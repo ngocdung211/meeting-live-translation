@@ -57,8 +57,8 @@ describe('sortDictionaryReadings', () => {
   });
 });
 
-describe('Open Details in Side Panel contract', () => {
-  it('stores pending dictionary details, opens side panel, and notifies open panels on OPEN_DICTIONARY_DETAILS', async () => {
+describe('Legacy dictionary details message handling', () => {
+  it('gracefully ignores OPEN_DICTIONARY_DETAILS and LOOKUP_DICTIONARY_DETAILS without opening side panel or storing pending details', async () => {
     const storage: Record<string, unknown> = {};
     const runtimeMessages: RuntimeMessage[] = [];
     const openSidePanel = vi.fn(async () => {});
@@ -100,7 +100,7 @@ describe('Open Details in Side Panel contract', () => {
     });
 
     await import('../src/background/index');
-    const response = await new Promise((resolve) =>
+    const openResponse = await new Promise((resolve) =>
       listener(
         {
           type: 'OPEN_DICTIONARY_DETAILS',
@@ -112,30 +112,19 @@ describe('Open Details in Side Panel contract', () => {
         resolve
       )
     );
-
-    expect(response).toEqual({ ok: true });
-    expect(openSidePanel).toHaveBeenCalledWith({ tabId: 42 });
-    expect(runtimeMessages).toContainEqual(
-      expect.objectContaining({
-        type: 'DICTIONARY_DETAILS_REQUESTED',
-        details: expect.objectContaining({
-          word: '潛力',
-          pinyin: 'qián lì',
-          contextSentence: '這是一個有潛力的市場。'
-        })
-      })
+    const lookupResponse = await new Promise((resolve) =>
+      listener(
+        { type: 'LOOKUP_DICTIONARY_DETAILS', query: '潛力' },
+        { tab: { id: 42 } as chrome.tabs.Tab },
+        resolve
+      )
     );
 
-    const { getPendingDictionaryDetails, setPendingDictionaryDetails } = await import('../src/shared/storage');
-    const pending = await getPendingDictionaryDetails();
-    expect(pending).toMatchObject({
-      word: '潛力',
-      pinyin: 'qián lì',
-      contextSentence: '這是一個有潛力的市場。'
-    });
-
-    await setPendingDictionaryDetails(null);
-    expect(await getPendingDictionaryDetails()).toBeNull();
+    expect(openResponse).toEqual({ ok: false });
+    expect(lookupResponse).toEqual({ ok: false });
+    expect(openSidePanel).not.toHaveBeenCalled();
+    expect(runtimeMessages).toEqual([]);
+    expect(storage.mbt_pending_dict_details_v1).toBeUndefined();
   });
 });
 
@@ -534,7 +523,7 @@ const flush = async () => {
 };
 
 describe('Shared LookupPopup controls and interactions', () => {
-  it('renders variants, tone-marked Pinyin, Hán Việt, expandable senses, speaker, save vocabulary, pin, and Open Details buttons', async () => {
+  it('renders variants, tone-marked Pinyin, Hán Việt, expandable senses, speaker, save vocabulary, and pin buttons without Open Details', async () => {
     createLookupFixture();
     const token = document.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!;
     token.click();
@@ -552,7 +541,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')).not.toBeNull();
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-pin')?.getAttribute('aria-pressed')).toBe('false');
     expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-close')).not.toBeNull();
-    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')?.textContent).toContain('Side Panel');
+    expect(popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')).toBeNull();
   });
 
   it('dismisses unpinned popup on Escape or outside click, but keeps pinned popup open until unpinned or closed', async () => {
@@ -635,11 +624,10 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.hidden).toBe(false);
   });
 
-  it('invokes save vocabulary and Open Details callbacks, and falls back to OPEN_DICTIONARY_DETAILS and VOCABULARY_SAVE messages', async () => {
+  it('invokes save vocabulary callback, falls back to VOCABULARY_SAVE message, and omits Open Details button', async () => {
     const onSaveVocabulary = vi.fn(async () => true);
-    const onOpenDetails = vi.fn();
     const { list } = createLookupFixture({
-      callbacks: { onSaveVocabulary, onOpenDetails }
+      callbacks: { onSaveVocabulary }
     });
     list.querySelector<HTMLElement>('[data-lookup-word="潛力"]')!.click();
     await flush();
@@ -662,16 +650,9 @@ describe('Shared LookupPopup controls and interactions', () => {
       })
     );
     expect(saveBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(popup.querySelector('.mbt-lookup-details')).toBeNull();
 
-    popup.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
-    expect(onOpenDetails).toHaveBeenCalledWith(
-      expect.objectContaining({
-        word: '潛力',
-        pinyin: 'qián lì'
-      })
-    );
-
-    // Without callbacks: sends OPEN_DICTIONARY_DETAILS and VOCABULARY_SAVE messages
+    // Without callbacks: sends VOCABULARY_SAVE message and still omits Open Details button
     document.body.replaceChildren();
     const sendMessage = vi.fn(async (msg: RuntimeMessage) => {
       if (msg.type === 'LOOKUP_WORD') {
@@ -709,15 +690,7 @@ describe('Shared LookupPopup controls and interactions', () => {
         })
       })
     );
-
-    popup2.querySelector<HTMLButtonElement>('.mbt-lookup-details')!.click();
-    expect(sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'OPEN_DICTIONARY_DETAILS',
-        word: '潛力',
-        pinyin: 'qián lì'
-      })
-    );
+    expect(popup2.querySelector('.mbt-lookup-details')).toBeNull();
   });
 
   it('clamps popup position within viewport near edges, inside scrolled containers, and under visualViewport zoom', async () => {
@@ -910,7 +883,7 @@ describe('Shared LookupPopup controls and interactions', () => {
     expect(popup.querySelector('.mbt-lookup-speak')).not.toBeNull();
     expect(popup.querySelector('.mbt-lookup-save-vocab')).not.toBeNull();
     expect(popup.querySelector('.mbt-lookup-pin')).not.toBeNull();
-    expect(popup.querySelector('.mbt-lookup-details')).not.toBeNull();
+    expect(popup.querySelector('.mbt-lookup-details')).toBeNull();
 
     // Live caption translation update keeps popup open
     overlay.upsertSegment({ ...liveSeg, translatedText: 'Rất có tiềm năng', status: 'done', isFinal: true });

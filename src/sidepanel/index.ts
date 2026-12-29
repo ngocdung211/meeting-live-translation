@@ -1,5 +1,4 @@
 import {
-  consumePendingDictionaryDetails,
   consumePendingPageTranslation,
   consumePendingSettingsFocus,
   getSettings,
@@ -18,7 +17,6 @@ import {
   type UiLocale
 } from '../shared/types';
 import { createCurrentSiteBar } from './current-site-bar';
-import { createDictionaryTab } from './dictionary-view';
 import { applyUiLocaleDom, languageLabel } from './i18n';
 import {
   createLiveCaptionsTab,
@@ -169,7 +167,7 @@ function setupSubTabs(onCloseLookup: () => void, onOpenExport: () => void): void
 
 /**
  * Bootstraps the Side Panel workspace shell, connecting WorkspaceStore, Current Site bar,
- * and all five tab controllers behind the uniform SidePanelTab interface.
+ * and all four tab controllers behind the uniform SidePanelTab interface.
  */
 export async function bootstrapSidePanel(): Promise<void> {
   const initialSettings = await getSettings();
@@ -204,9 +202,6 @@ export async function bootstrapSidePanel(): Promise<void> {
       groqInp?.focus();
     }
   });
-  const dictionaryTab = createDictionaryTab(store, {
-    onActivateTab: () => store.setActiveTab('dictionary')
-  });
   const translateController = new TranslateTabController({
     getSettings: () => store.getSettings(),
     saveSettings,
@@ -218,13 +213,10 @@ export async function bootstrapSidePanel(): Promise<void> {
     }
   });
   const translateTab = createTranslateTabAdapter(translateController);
-  const vocabularyTab = createVocabularyTab(store, {
-    onOpenDetails: (details) => dictionaryTab.openDetails(details)
-  });
+  const vocabularyTab = createVocabularyTab(store);
 
   const tabs: SidePanelTab[] = [
     liveTab,
-    dictionaryTab,
     translateTab,
     vocabularyTab,
     settingsView
@@ -282,15 +274,7 @@ export async function bootstrapSidePanel(): Promise<void> {
       guide.open = false;
       guide.querySelector('summary')?.focus();
     });
-    document.getElementById('quick-word')?.addEventListener('click', () => {
-      store.setActiveTab('dictionary');
-      const input = document.querySelector<HTMLInputElement>('#inp-dict-search')!;
-      if (!input.value.trim()) input.value = '潛力';
-      document.getElementById('btn-dict-search')?.click();
-      input.select();
-    });
   }
-  dictionaryTab.setup();
   vocabularyTab.setup();
   liveTab.setup();
   settingsView.setup();
@@ -325,10 +309,6 @@ export async function bootstrapSidePanel(): Promise<void> {
   });
 
   // Consume any pending handoffs from content scripts / popups
-  const pendingDetails = await consumePendingDictionaryDetails().catch(() => null);
-  if (pendingDetails?.word) {
-    dictionaryTab.openDetails(pendingDetails);
-  }
   const pendingTranslation = await consumePendingPageTranslation().catch(() => null);
   if (pendingTranslation?.text) {
     await translateController.loadPendingTranslation(pendingTranslation);

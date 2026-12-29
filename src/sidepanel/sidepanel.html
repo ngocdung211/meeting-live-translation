@@ -97,19 +97,6 @@
         Phụ đề trực tiếp
       </button>
       <button
-        id="top-tab-dictionary"
-        type="button"
-        class="top-tab"
-        role="tab"
-        aria-selected="false"
-        aria-controls="top-panel-dictionary"
-        tabindex="-1"
-        data-top-tab="dictionary"
-        data-i18n="topTabDictionary"
-      >
-        Từ điển
-      </button>
-      <button
         id="top-tab-translate"
         type="button"
         class="top-tab"
@@ -1031,39 +1018,7 @@
       </div>
     </main>
 
-    <!-- TOP PANEL 2: DICTIONARY -->
-    <section
-      id="top-panel-dictionary"
-      class="top-panel"
-      role="tabpanel"
-      aria-labelledby="top-tab-dictionary"
-      hidden
-    >
-      <form id="dict-search-form" class="dict-search-bar">
-        <label class="sr-only" for="inp-dict-search" data-i18n="lblDictSearch">
-          Tra từ điển tiếng Trung
-        </label>
-        <input
-          id="inp-dict-search"
-          type="search"
-          placeholder="Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)..."
-          autocomplete="off"
-        />
-        <button id="btn-dict-search" type="submit" class="btn btn-primary btn-sm" data-i18n="btnDictSearch">
-          Tra cứu
-        </button>
-      </form>
-      <div id="dict-speech-notice" class="dict-notice hidden" role="status"></div>
-      <div id="dict-details-container" class="dict-details-container">
-        <div id="dict-empty-state" class="empty-state">
-          <p data-i18n="dictEmptyHint">
-            Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- TOP PANEL 3: TRANSLATE -->
+    <!-- TOP PANEL 2: TRANSLATE -->
     <section
       id="top-panel-translate"
       class="top-panel"

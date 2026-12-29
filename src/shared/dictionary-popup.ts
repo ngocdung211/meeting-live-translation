@@ -81,7 +81,6 @@ export interface LookupDetailsPayload {
 }
 
 export interface LookupPopupCallbacks {
-  onOpenDetails?: (details: LookupDetailsPayload) => void | Promise<void>;
   onSaveVocabulary?: (item: LookupVocabularyPayload) => boolean | void | Promise<boolean | void>;
   isVocabularySaved?: (word: string, pinyin?: string) => boolean | Promise<boolean>;
   speak?: (text: string, settings: SpeechSettings) => SpeechPlaybackResult;
@@ -238,7 +237,6 @@ export const POPUP_STYLES = `
     padding-top: 8px;
     border-top: 1px solid #e2e8f0;
   }
-  .mbt-lookup .mbt-lookup-details { font-size: 12px; padding: 4px 10px; }
   @media (prefers-color-scheme: dark) {
     .mbt-lookup {
       background: #0f172a;
@@ -588,7 +586,6 @@ export class LookupPopup {
   readonly speakButton: HTMLButtonElement;
   readonly saveVocabButton: HTMLButtonElement;
   readonly pinButton: HTMLButtonElement;
-  readonly detailsButton: HTMLButtonElement;
 
   private readonly style: HTMLStyleElement;
   private readonly headword: HTMLElement;
@@ -680,11 +677,7 @@ export class LookupPopup {
 
     const footerActions = this.doc.createElement('div');
     footerActions.className = 'mbt-lookup-footer-actions';
-    this.detailsButton = this.doc.createElement('button');
-    this.detailsButton.type = 'button';
-    this.detailsButton.className = 'mbt-lookup-details';
-    this.detailsButton.addEventListener('click', () => void this.handleOpenDetails());
-    footerActions.append(this.saveVocabButton, this.detailsButton);
+    footerActions.append(this.saveVocabButton);
 
     this.element.append(
       header,
@@ -809,8 +802,6 @@ export class LookupPopup {
     const closeLabel = en ? 'Close' : 'Đóng';
     this.closeButton.setAttribute('aria-label', closeLabel);
     this.closeButton.title = closeLabel;
-
-    this.detailsButton.textContent = en ? 'Open Details in Side Panel' : 'Mở chi tiết trong Side Panel';
   }
 
   private setVocabularySavedState(saved: boolean): void {
@@ -1125,38 +1116,6 @@ export class LookupPopup {
         ? 'Vocabulary saving requires the extension context.'
         : 'Lưu từ vựng chỉ hỗ trợ trong tiện ích mở rộng.'
     );
-  }
-
-  private async handleOpenDetails(): Promise<void> {
-    const details: LookupDetailsPayload = {
-      word: this.currentWord,
-      ...(this.currentPinyin ? { pinyin: this.currentPinyin } : {}),
-      ...(this.currentContextSentence ? { contextSentence: this.currentContextSentence } : {}),
-      ...(this.currentEntry ? { entry: this.currentEntry } : {})
-    };
-
-    if (this.callbacks.onOpenDetails) {
-      await this.callbacks.onOpenDetails(details);
-      return;
-    }
-
-    const EventCtor =
-      (this.win as unknown as { CustomEvent?: typeof CustomEvent }).CustomEvent ?? CustomEvent;
-    this.element.dispatchEvent(
-      new EventCtor('mbt:open-dictionary-details', {
-        detail: details,
-        bubbles: true,
-        composed: true
-      })
-    );
-
-    if (this.client.isAvailable()) {
-      await this.client.openDictionaryDetails({
-        word: details.word,
-        ...(details.pinyin ? { pinyin: details.pinyin } : {}),
-        ...(details.contextSentence ? { contextSentence: details.contextSentence } : {})
-      });
-    }
   }
 
   private readonly onKeyDown = (event: KeyboardEvent): void => {

@@ -294,7 +294,8 @@ describe('createBackgroundMessageHandler', () => {
       { type: 'PAGE_TRANSLATION_PROGRESS', requestId: '3', provider: 'google' },
       { type: 'PAGE_TRANSLATION_STREAM', requestId: '4', translatedText: 'x', providerLabel: 'Gemini' },
       { type: 'SETTINGS_FOCUS_REQUESTED', section: 'ai' },
-      { type: 'DICTIONARY_DETAILS_REQUESTED', details: { word: '你', createdAt: 1 } }
+      { type: 'DICTIONARY_DETAILS_REQUESTED', details: { word: '你', createdAt: 1 } },
+      { type: 'DICTIONARY_DETAILS_OPENED', word: '你' }
     ];
 
     for (const msg of passThrough) {
@@ -493,17 +494,8 @@ describe('createBackgroundMessageHandler', () => {
     vi.mocked(h.deps.dictionary.translateGoogleFast).mockClear();
 
     const detailsRes = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
-    expect(h.deps.dictionary.lookupDictionaryDetails).toHaveBeenCalledWith('銀行', 'en');
-    expect(h.deps.dictionary.localizeDictionaryEntry).toHaveBeenCalledWith(
-      sampleEntry,
-      'en',
-      expect.any(Function)
-    );
-    expect(h.deps.dictionary.translateGoogleFast).not.toHaveBeenCalled();
-    expect(detailsRes.response).toMatchObject({
-      ok: true,
-      entry: { readings: [{ source: 'cedict', senses: [{ meaning: 'bank' }] }] }
-    });
+    expect(h.deps.dictionary.lookupDictionaryDetails).not.toHaveBeenCalled();
+    expect(detailsRes.response).toEqual({ ok: false });
 
     // LOOKUP_WORD offlineOnly promotes offline English when targetLang starts with en
     vi.mocked(h.deps.dictionary.lookupCaptionDictionary).mockResolvedValueOnce(sampleEntry);
@@ -551,11 +543,8 @@ describe('createBackgroundMessageHandler', () => {
       })
     );
     const jaDetails = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
-    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith('bank', 'ja', false, 'en', expect.any(AbortSignal));
-    expect(jaDetails.response).toMatchObject({
-      ok: true,
-      entry: { readings: [{ source: 'machine', senses: [{ meaning: 'vi:bank' }] }] }
-    });
+    expect(h.deps.dictionary.translateGoogleFast).not.toHaveBeenCalled();
+    expect(jaDetails.response).toEqual({ ok: false });
 
     // LOOKUP_WORD offlineOnly with non-vi/non-en stays strictly offline (zero remote calls)
     vi.mocked(h.deps.dictionary.lookupCaptionDictionary).mockResolvedValueOnce(sampleEntry);

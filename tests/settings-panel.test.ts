@@ -666,7 +666,7 @@ it('starts a non-vi fresh install in English with Hán Việt off across all vie
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
 
-  expect(document.getElementById('top-tab-dictionary')?.textContent?.trim()).toBe('Dictionary');
+  expect(document.getElementById('top-tab-translate')?.textContent?.trim()).toBe('Translate');
   expect((document.getElementById('sel-target-lang') as HTMLSelectElement).value).toBe('en');
 
   const hvToggle = document.getElementById('view-hv') as HTMLInputElement;

@@ -14,7 +14,6 @@ export interface VocabularyViewCallbacks {
   getSettings: () => ExtensionSettings;
   noticeEl: HTMLElement | null;
   onRemove: (id: string) => void;
-  onOpenDetails: (item: VocabularyItem) => void;
 }
 
 export function showVocabularyNotice(
@@ -139,12 +138,6 @@ export function renderVocabularyList(
       speakVocabularyWord(item, callbacks.getSettings(), callbacks.noticeEl)
     );
 
-    const detailsBtn = doc.createElement('button');
-    detailsBtn.type = 'button';
-    detailsBtn.className = 'mini-btn vocab-details-btn';
-    detailsBtn.textContent = zh ? '詳細資料' : en ? 'Details' : 'Chi tiết';
-    detailsBtn.addEventListener('click', () => callbacks.onOpenDetails(item));
-
     const removeBtn = doc.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'mini-btn vocab-remove-btn';
@@ -152,7 +145,7 @@ export function renderVocabularyList(
     removeBtn.setAttribute('aria-label', zh ? `移除「${item.word}」` : en ? `Remove ${item.word}` : `Xoá ${item.word}`);
     removeBtn.addEventListener('click', () => callbacks.onRemove(item.id));
 
-    actions.append(speakBtn, detailsBtn, removeBtn);
+    actions.append(speakBtn, removeBtn);
     head.append(titleWrap, actions);
     card.appendChild(head);
 
@@ -292,17 +285,12 @@ export interface VocabularyTabController extends SidePanelTab {
   render(): void;
 }
 
-export interface VocabularyTabOptions {
-  onOpenDetails: (details: { word: string; pinyin?: string }) => void;
-}
-
 /**
  * Stateful Side Panel Vocabulary controller owning lazy-load/dirty flags, search,
  * import preview state, export actions, and VOCABULARY_UPDATED IPC handling.
  */
 export function createVocabularyTab(
-  store: WorkspaceStore,
-  options: VocabularyTabOptions
+  store: WorkspaceStore
 ): VocabularyTabController {
   let vocabItems: VocabularyItem[] = [];
   let vocabSearchQuery = '';
@@ -346,9 +334,6 @@ export function createVocabularyTab(
         noticeEl,
         onRemove: (id) => {
           void removeEntry(id);
-        },
-        onOpenDetails: (item) => {
-          options.onOpenDetails({ word: item.word, pinyin: item.pinyin || undefined });
         }
       });
     }

@@ -8,7 +8,7 @@ import {
 } from '../shared/types';
 import { readingModeLabel as formatReadingModeLabel, t as translateKey } from './i18n';
 
-export type TopTabId = 'live' | 'dictionary' | 'translate' | 'vocabulary' | 'settings';
+export type TopTabId = 'live' | 'translate' | 'vocabulary' | 'settings';
 
 export interface SidePanelTab {
   readonly id: TopTabId;

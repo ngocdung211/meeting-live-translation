@@ -288,7 +288,7 @@ describe('Side Panel Vocabulary tab', () => {
     expect(document.querySelectorAll('#vocab-list .vocab-card')).toHaveLength(2);
   });
 
-  it('refreshes live on VOCABULARY_UPDATED, speaks items with voice warning, renders opt-in sourceUrl, and opens Dictionary details', async () => {
+  it('refreshes live on VOCABULARY_UPDATED, speaks items with voice warning, renders opt-in sourceUrl, and omits Details button', async () => {
     vi.useFakeTimers();
     const speakMock = vi.fn();
     let voices: Array<{ lang: string; voiceURI: string }> = [{ lang: 'zh-TW', voiceURI: 'tw-1' }];
@@ -352,15 +352,11 @@ describe('Side Panel Vocabulary tab', () => {
     expect(notice.classList.contains('hidden')).toBe(false);
     expect(notice.textContent).toContain('zh-TW');
 
-    // Open in Dictionary tab
-    card.querySelector<HTMLButtonElement>('.vocab-details-btn')?.click();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(document.getElementById('top-tab-dictionary')?.getAttribute('aria-selected')).toBe('true');
-    expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('潛力');
-    expect(env.sendMessage).toHaveBeenCalledWith({
-      type: 'LOOKUP_DICTIONARY_DETAILS',
-      query: '潛力'
-    });
+    // Details button was removed with the Dictionary tab
+    expect(card.querySelector('.vocab-details-btn')).toBeNull();
+    expect(card.textContent).not.toContain('Chi tiết');
+    expect(card.textContent).not.toContain('Details');
+    expect(card.textContent).not.toContain('詳細資料');
   });
 
   it('lazy-loads and lazy-renders Vocabulary only when the Vocabulary tab is opened', async () => {

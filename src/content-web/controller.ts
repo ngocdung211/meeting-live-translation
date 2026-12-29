@@ -39,15 +39,15 @@ import {
   type WebLearningPublicSettings
 } from '../shared/types';
 import {
-  extractContextSentence,
-  extractSentenceAtOffset,
+  collectInlineRunAround,
   HAN_CHAR_RE,
   hitTestChineseAtPoint,
   hitTestSentenceAtPoint,
+  INTERACTIVE_CONTROL_SELECTOR,
   type CaretHitResult
 } from './caret-hit-test';
 import { isExcludedWebTarget } from './exclusions';
-import { READING_RUBY_ATTR, ReadingModeAnnotator } from './reading-mode';
+import { READING_RUBY_ATTR, ReadingModeAnnotator, serializeCleanCopyFragment } from './reading-mode';
 
 export const WEB_LEARNING_HOST_ID = 'mbt-web-learning-host';
 
@@ -148,32 +148,120 @@ function getSelectionRect(range: Range): RectSnapshot {
   return snapshotRect(range.getBoundingClientRect());
 }
 
+function closestElementMatching(node: Node | null, selector: string): Element | null {
+  if (!node) return null;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest(selector) ?? null;
+}
+
 function getCleanSelectionText(sel: Selection): string {
   if (sel.rangeCount === 0) return '';
   const raw = sel.toString();
   if (!raw) return '';
-  const fragment = sel.getRangeAt(0).cloneContents();
-  const readingRubies = fragment.querySelectorAll(`ruby[${READING_RUBY_ATTR}="1"]`);
-  if (readingRubies.length === 0) return raw.trim();
-  for (const ruby of Array.from(readingRubies)) {
-    for (const annotation of Array.from(ruby.querySelectorAll('rt, rp'))) {
-      annotation.remove();
+  const range = sel.getRangeAt(0);
+  if (closestElementMatching(range.commonAncestorContainer, 'rt, rp')) {
+    return '';
+  }
+  const fragment = range.cloneContents();
+  const hasAnnotations = fragment.querySelector('rt, rp') !== null;
+  const readingRubySelector = `ruby[${READING_RUBY_ATTR}="1"]`;
+  const hasReadingRuby =
+    fragment.querySelector(readingRubySelector) !== null ||
+    closestElementMatching(range.startContainer, readingRubySelector) !== null ||
+    closestElementMatching(range.endContainer, readingRubySelector) !== null;
+  if (!hasAnnotations && !hasReadingRuby) return raw.trim();
+  return serializeCleanCopyFragment(fragment, READING_RUBY_ATTR).trim();
+}
+
+function findFirstCleanTextNodeInSubtree(
+  doc: Document,
+  root: Node,
+  win: Window | undefined,
+  hiddenStyleCache: WeakMap<Element, boolean>,
+  skipInteractive: boolean
+): Text | null {
+  if (root.nodeType === Node.TEXT_NODE) {
+    if (isExcludedWebTarget(root, win, hiddenStyleCache)) return null;
+    if (skipInteractive && closestElementMatching(root, INTERACTIVE_CONTROL_SELECTOR)) return null;
+    if (!(root.nodeValue ?? '').trim()) return null;
+    return root as Text;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE) return null;
+  const rootEl = root as Element;
+  if (isExcludedWebTarget(rootEl, win, hiddenStyleCache)) return null;
+  if (skipInteractive && rootEl.matches(INTERACTIVE_CONTROL_SELECTOR)) return null;
+  const walker = doc.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
+  let cur: Node | null;
+  while ((cur = walker.nextNode())) {
+    if (isExcludedWebTarget(cur, win, hiddenStyleCache)) continue;
+    if (skipInteractive && closestElementMatching(cur, INTERACTIVE_CONTROL_SELECTOR)) continue;
+    if (!(cur.nodeValue ?? '').trim()) continue;
+    return cur as Text;
+  }
+  return null;
+}
+
+function resolveRangeStartTextPoint(
+  doc: Document,
+  range: Range
+): { node: Text; offset: number } | null {
+  const win = doc.defaultView ?? undefined;
+  const hiddenStyleCache = new WeakMap<Element, boolean>();
+  const { startContainer, startOffset, endContainer, endOffset } = range;
+
+  if (startContainer.nodeType === Node.TEXT_NODE) {
+    if (!isExcludedWebTarget(startContainer, win, hiddenStyleCache)) {
+      return { node: startContainer as Text, offset: startOffset };
+    }
+  } else if (startContainer.nodeType === Node.ELEMENT_NODE) {
+    const startEl = startContainer as Element;
+    const limit = startContainer === endContainer ? endOffset : startEl.childNodes.length;
+    let fallback: Text | null = null;
+    for (let i = startOffset; i < limit; i += 1) {
+      const child = startEl.childNodes[i];
+      const preferred = findFirstCleanTextNodeInSubtree(doc, child, win, hiddenStyleCache, true);
+      if (preferred) return { node: preferred, offset: 0 };
+      if (!fallback) {
+        fallback = findFirstCleanTextNodeInSubtree(doc, child, win, hiddenStyleCache, false);
+      }
+    }
+    if (fallback) return { node: fallback, offset: 0 };
+  }
+
+  const root = range.commonAncestorContainer;
+  if (root.nodeType === Node.ELEMENT_NODE || root.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let fallback: Text | null = null;
+    let cur: Node | null;
+    while ((cur = walker.nextNode())) {
+      if (typeof range.intersectsNode === 'function' && !range.intersectsNode(cur)) continue;
+      if (isExcludedWebTarget(cur, win, hiddenStyleCache)) continue;
+      if (!(cur.nodeValue ?? '').trim()) continue;
+      if (!closestElementMatching(cur, INTERACTIVE_CONTROL_SELECTOR)) {
+        return { node: cur as Text, offset: cur === startContainer ? startOffset : 0 };
+      }
+      if (!fallback) fallback = cur as Text;
+    }
+    if (fallback) {
+      return { node: fallback, offset: fallback === startContainer ? startOffset : 0 };
     }
   }
-  return (fragment.textContent ?? raw).trim();
+
+  return null;
 }
 
 function extractSelectionContext(
+  doc: Document,
   range: Range,
   selectedText: string,
   includeLatinPeriod = false
 ): string {
-  const containerText = range.startContainer?.textContent;
-  if (typeof containerText === 'string' && containerText.length > selectedText.length) {
-    const sentence = includeLatinPeriod
-      ? extractSentenceAtOffset(containerText, range.startOffset, 140)
-      : extractContextSentence(containerText, range.startOffset);
-    return sentence || selectedText.slice(0, 140);
+  const startPoint = resolveRangeStartTextPoint(doc, range);
+  if (startPoint) {
+    const run = collectInlineRunAround(doc, startPoint.node, startPoint.offset, includeLatinPeriod);
+    if (run.sentence) {
+      return run.sentence.slice(0, 140);
+    }
   }
   return selectedText.slice(0, 140);
 }
@@ -872,7 +960,7 @@ export class WebLearningController {
       firstHanOffset: firstHanOffset >= 0 ? firstHanOffset : 0,
       rect,
       range: range.cloneRange(),
-      contextSentence: extractSelectionContext(range, rawText, !hasHan)
+      contextSentence: extractSelectionContext(this.doc, range, rawText, !hasHan)
     };
     this.showSelectionTrigger(rect, !hasHan);
   }

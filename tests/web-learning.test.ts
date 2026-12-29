@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CharacterEntry, DictionaryEntry, DictionarySpanMatch } from '../src/shared/dictionary-types';
 import { DEFAULT_SETTINGS, type ExtensionSettings, type RuntimeMessage } from '../src/shared/types';
+import { hitTestChineseAtPoint } from '../src/content-web/caret-hit-test';
 import { WebLearningController, type WebLearningAdapter } from '../src/content-web/controller';
+import { ReadingModeAnnotator } from '../src/content-web/reading-mode';
 
 const flush = async () => {
   await Promise.resolve();
@@ -840,4 +842,301 @@ it('translates surrounding non-Chinese sentence on Alt+Shift / Ctrl+Shift only w
   } finally {
     ctrl.destroy();
   }
+});
+
+describe('Reading Mode copy sanitizer & Threads context exclusion (v2.3 T1)', () => {
+  function dispatchCopy(target: EventTarget = document) {
+    const data: Record<string, string> = {};
+    const setData = vi.fn((type: string, value: string) => {
+      data[type] = value;
+    });
+    const event = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      configurable: true,
+      value: { setData }
+    });
+    target.dispatchEvent(event);
+    return { event, data, setData };
+  }
+
+  function selectContents(node: Node) {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    return range;
+  }
+
+  it('copies clean single-line Chinese text without spurious newlines or phonetic text across Reading Modes and keeps dual-row alignment intact', async () => {
+    const sentence = '妳必須接受你很可愛很漂亮這件事';
+    const chars = Array.from(sentence);
+    const annotate = vi.fn(async (texts: string[], mode: Exclude<import('../src/shared/types').ReadingMode, 'off'>) =>
+      texts.map((text) => {
+        if (text === sentence) {
+          return chars.map((ch, idx) => ({
+            text: ch,
+            reading: mode.startsWith('han_viet') ? `hv${idx}` : `py${idx}`,
+            ...(mode.startsWith('both') && idx !== 1 ? { hanViet: `hv${idx}` } : {})
+          }));
+        }
+        return Array.from(text).map((ch) => ({
+          text: ch,
+          reading: mode.startsWith('han_viet') ? 'hv' : 'py',
+          ...(mode.startsWith('both') ? { hanViet: 'hv' } : {})
+        }));
+      })
+    );
+
+    const p = document.createElement('p');
+    p.textContent = sentence;
+    document.body.append(p);
+
+    const reader = new ReadingModeAnnotator({
+      doc: document,
+      win: window,
+      annotate,
+      mutationDelayMs: 0
+    });
+
+    try {
+      for (const mode of ['pinyin', 'han_viet', 'both', 'both_char'] as const) {
+        await reader.setMode(mode);
+        const rubies = Array.from(p.querySelectorAll<HTMLElement>('ruby[data-mbt-reading="1"]'));
+        expect(rubies.length).toBe(chars.length);
+
+        // Insert a spurious newline between the first two adjacent ruby nodes to simulate layout/serialization noise.
+        const spuriousNl = document.createTextNode('\n');
+        rubies[0].after(spuriousNl);
+        // Add an <rp> element to verify both <rt> and <rp> are stripped.
+        const rp = document.createElement('rp');
+        rp.textContent = '(';
+        rubies[0].append(rp);
+
+        if (mode === 'both') {
+          // Dual-row alignment padding stays intact when one reading row is missing.
+          expect(rubies[1].style.paddingBottom).toBeTruthy();
+        }
+
+        selectContents(p);
+        const { event, data } = dispatchCopy(p);
+        expect(event.defaultPrevented).toBe(true);
+        expect(data['text/plain']).toBe(sentence);
+        spuriousNl.remove();
+        rp.remove();
+      }
+
+      // Preserve real block/line breaks (<br>, <p>, <div>) across multi-paragraph annotated text.
+      const article = document.createElement('article');
+      article.innerHTML = '<p>第一行<br>第二行</p>\n<p>第三行</p><div>第四行</div>';
+      document.body.replaceChildren(article);
+      await reader.setMode('off');
+      await reader.setMode('pinyin');
+      selectContents(article);
+      const multi = dispatchCopy(article);
+      expect(multi.event.defaultPrevented).toBe(true);
+      expect(multi.data['text/plain']).toBe('第一行\n第二行\n第三行\n第四行');
+
+      // Plain unannotated selection is left untouched so native copy & rich text work.
+      const plain = document.createElement('span');
+      plain.textContent = 'Hello world';
+      document.body.append(plain);
+      selectContents(plain);
+      const plainCopy = dispatchCopy(plain);
+      expect(plainCopy.event.defaultPrevented).toBe(false);
+
+      // Toggling Reading Mode off removes the copy listener completely.
+      await reader.setMode('off');
+      const rawRuby = document.createElement('p');
+      rawRuby.innerHTML = '<ruby data-mbt-reading="1">妳<rt>nǐ</rt></ruby>\n<ruby data-mbt-reading="1">必<rt>bì</rt></ruby>';
+      document.body.append(rawRuby);
+      selectContents(rawRuby);
+      const afterOff = dispatchCopy(rawRuby);
+      expect(afterOff.event.defaultPrevented).toBe(false);
+    } finally {
+      reader.destroy();
+    }
+  });
+
+  it('excludes sibling Threads UI controls and non-ruby inline-flex/block/grid boundaries from hover and selection context while preserving ruby and reading wrappers', async () => {
+    const post = document.createElement('div');
+    post.innerHTML = [
+      '<span>我愛你</span>',
+      '<span role="button">Translate</span>',
+      '<button>Like 3.8K</button>',
+      '<button>Reply 2</button>',
+      '<button>Repost 590</button>',
+      '<button>Share 2K</button>',
+      '<span role="menuitem">Save</span>',
+      '<span role="tab">Follow</span>',
+      '<span role="navigation">NavLink</span>',
+      '<div role="toolbar"><button>ToolbarBtn</button></div>',
+      '<nav>TopNav</nav>',
+      '<footer>FooterText</footer>',
+      '<header>HeaderText</header>',
+      '<span style="display: inline-flex">FlexBadge</span>',
+      '<span style="display: inline-block">BlockBadge</span>',
+      '<span style="display: inline-grid">GridBadge</span>'
+    ].join('');
+    document.body.append(post);
+
+    const textSpan = post.querySelector('span')!;
+    const textNode = textSpan.firstChild as Text;
+    mockCaretHit(textNode, 0, textSpan);
+
+    // 1. Direct caret hit-test must capture strictly '我愛你'.
+    const hit = hitTestChineseAtPoint(document, 10, 10);
+    expect(hit).not.toBeNull();
+    expect(hit!.text).toBe('我愛你');
+    expect(hit!.contextSentence).toBe('我愛你');
+
+    // 2. Saving a Vocabulary Item from Selection Lookup via container-element Range (startContainer = post)
+    // must capture strictly '我愛你' without leaking sibling controls.
+    const loveEntry = makeEntry('我愛你', '我愛你', '我爱你', 'wǒ ài nǐ', 'anh yêu em');
+    const savedItems: Array<{ contextSentence?: string }> = [];
+    const adapter: WebLearningAdapter = {
+      lookupSpan: vi.fn(async () => makeSpanMatch('我愛你', loveEntry, 0, 3)),
+      lookupWordOffline: vi.fn(async () => loveEntry)
+    };
+    const ctrl = new WebLearningController({
+      url: 'https://www.threads.net/@demo/post/1',
+      getSettings: () => DEFAULT_SETTINGS,
+      adapter,
+      popupCallbacks: {
+        onSaveVocabulary: (item) => {
+          savedItems.push(item);
+          return true;
+        }
+      },
+      hoverDelayMs: 0,
+      selectionDelayMs: 0
+    });
+
+    try {
+      const range = document.createRange();
+      range.setStart(post, 0);
+      range.setEnd(post, 1);
+      range.getClientRects = () =>
+        [{ left: 10, top: 20, right: 60, bottom: 40, width: 50, height: 20 }] as unknown as DOMRectList;
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+
+      const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+      shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!.click();
+      await flush();
+      shadow.querySelector<HTMLButtonElement>('.mbt-lookup-save-vocab')!.click();
+      await flush();
+
+      expect(savedItems).toHaveLength(1);
+      const ctx = savedItems[0].contextSentence ?? '';
+      expect(ctx).toBe('我愛你');
+      for (const leaked of ['Translate', 'Like', '3.8K', 'Reply', 'Repost', 'Share', 'Save', 'Follow', 'NavLink', 'ToolbarBtn', 'TopNav', 'FooterText', 'HeaderText', 'FlexBadge', 'BlockBadge', 'GridBadge']) {
+        expect(ctx).not.toContain(leaked);
+      }
+    } finally {
+      ctrl.destroy();
+    }
+
+    // 3. Hovering text INSIDE a button still works when the button contains hitNode.
+    const btn = post.querySelector('button')!;
+    btn.textContent = '追蹤';
+    mockCaretHit(btn.firstChild as Text, 0, btn);
+    const btnHit = hitTestChineseAtPoint(document, 10, 10);
+    expect(btnHit?.text).toBe('追蹤');
+
+    // 4. Reading Mode inline-flex rubies, data-mbt-reading-wrap spans, and simple inline spans stay joined.
+    const readingHost = document.createElement('div');
+    readingHost.style.display = 'flex';
+    readingHost.innerHTML =
+      '<span data-mbt-reading-wrap="1">' +
+      '<ruby data-mbt-reading="1" style="display: inline-flex">我<rt>wǒ</rt></ruby>' +
+      '<ruby data-mbt-reading="1" style="display: inline-flex">愛<rt>ài</rt></ruby>' +
+      '<span>你</span>' +
+      '</span>';
+    document.body.append(readingHost);
+    const firstBase = readingHost.querySelector('ruby')!.firstChild as Text;
+    mockCaretHit(firstBase, 0, readingHost.querySelector('ruby')!);
+    const readingHit = hitTestChineseAtPoint(document, 10, 10);
+    expect(readingHit?.text).toBe('我愛你');
+    expect(readingHit?.contextSentence).toBe('我愛你');
+  });
+
+  it('strips orphaned <rt>/<rp> text in Selection Lookup even when selection starts or ends inside a ruby node', async () => {
+    const container = document.createElement('p');
+    container.innerHTML =
+      '<ruby data-mbt-reading="1">我<rt>wǒ</rt><rp>(</rp></ruby>' +
+      '<ruby data-mbt-reading="1">愛<rt>ài</rt></ruby>' +
+      '<span>你</span>';
+    document.body.append(container);
+
+    const lookupSpan = vi.fn(async () =>
+      makeSpanMatch('愛你', makeEntry('愛你', '愛你', '爱你', 'ài nǐ', 'yêu em'), 0, 2)
+    );
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/ruby-orphan',
+      getSettings: () => DEFAULT_SETTINGS,
+      adapter: { lookupSpan, lookupWordOffline: vi.fn(async () => null) },
+      selectionDelayMs: 0
+    });
+
+    try {
+      // Selection starts directly inside the first ruby's <rt> and ends at '你'.
+      const firstRtText = container.querySelector('rt')!.firstChild as Text;
+      const lastSpanText = container.querySelector('span')!.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(firstRtText, 0);
+      range.setEnd(lastSpanText, 1);
+      range.getClientRects = () =>
+        [{ left: 10, top: 20, right: 60, bottom: 40, width: 50, height: 20 }] as unknown as DOMRectList;
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+
+      const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+      const trigger = shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!;
+      // Note: controller checks isExcludedWebTarget(sel.anchorNode) so start inside <rt> hides trigger;
+      // verify orphaned <rt> inside a non-excluded span still strips cleanly when anchorNode is the base text or parent.
+      expect(trigger.hidden).toBe(true);
+
+      // Start at container child index 0's <rp> or base text through span, so anchorNode is element `container` (not <rt>).
+      const spanRange = document.createRange();
+      spanRange.setStart(container, 0);
+      spanRange.setEnd(lastSpanText, 1);
+      spanRange.getClientRects = () =>
+        [{ left: 10, top: 20, right: 60, bottom: 40, width: 50, height: 20 }] as unknown as DOMRectList;
+      sel.removeAllRanges();
+      sel.addRange(spanRange);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+      expect(trigger.hidden).toBe(false);
+      trigger.click();
+      await flush();
+      expect(lookupSpan).toHaveBeenCalledWith('我愛你', 0);
+
+      // Orphaned <rt> inside a native (non data-mbt-reading) partial clone must also be stripped.
+      const nativeContainer = document.createElement('div');
+      nativeContainer.innerHTML = '<span>我</span><rt>wǒ</rt><rp>)</rp><span>愛你</span>';
+      document.body.append(nativeContainer);
+      const nativeRange = document.createRange();
+      nativeRange.selectNodeContents(nativeContainer);
+      nativeRange.getClientRects = () =>
+        [{ left: 10, top: 20, right: 60, bottom: 40, width: 50, height: 20 }] as unknown as DOMRectList;
+      sel.removeAllRanges();
+      sel.addRange(nativeRange);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      await flush();
+      expect(trigger.hidden).toBe(false);
+      trigger.click();
+      await flush();
+      expect(lookupSpan).toHaveBeenLastCalledWith('我愛你', 0);
+    } finally {
+      ctrl.destroy();
+    }
+  });
 });

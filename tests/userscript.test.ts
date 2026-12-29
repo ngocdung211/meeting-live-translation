@@ -353,4 +353,99 @@ describe('Threads iOS Safari Userscript', () => {
     expect(card.querySelector('.mbt-us-orig')?.textContent).toBe('很高興認識你');
     expect(card.querySelector('.mbt-us-res')?.textContent).toBe('Rất vui được gặp bạn');
   });
+
+  it('sanitizes clipboard copy for annotated Chinese text while preserving block/line breaks and respecting toggle off', async () => {
+    vi.stubGlobal('GM', {
+      getValue: vi.fn(async () =>
+        JSON.stringify({
+          pinyinEnabled: true,
+          tapTranslateEnabled: false,
+          provider: 'google',
+          geminiApiKey: '',
+          geminiModel: 'gemini-2.5-flash',
+          targetLang: 'vi'
+        })
+      ),
+      setValue: vi.fn(async () => {})
+    });
+
+    const sentence = '妳必須接受你很可愛很漂亮這件事';
+    document.body.innerHTML = `<article><p id="single">${sentence}</p></article>`;
+    await init();
+    vi.advanceTimersByTime(400);
+
+    const dispatchCopy = (target: EventTarget) => {
+      const data: Record<string, string> = {};
+      const event = new Event('copy', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        configurable: true,
+        value: {
+          setData: (type: string, value: string) => {
+            data[type] = value;
+          }
+        }
+      });
+      target.dispatchEvent(event);
+      return { event, data };
+    };
+
+    const selectContents = (node: Node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+
+    const p = document.getElementById('single')!;
+    const rubies = p.querySelectorAll('ruby[data-mbt-us-ruby="1"]');
+    expect(rubies.length).toBe(Array.from(sentence).length);
+    const spuriousNl = document.createTextNode('\n');
+    rubies[0].after(spuriousNl);
+    const rp = document.createElement('rp');
+    rp.textContent = ')';
+    rubies[0].appendChild(rp);
+
+    selectContents(p);
+    const singleCopy = dispatchCopy(p);
+    expect(singleCopy.event.defaultPrevented).toBe(true);
+    expect(singleCopy.data['text/plain']).toBe(sentence);
+
+    // Multi-paragraph block/line break preservation (<br>, <p>, <div>)
+    const multi = document.createElement('div');
+    const p1 = document.createElement('p');
+    p1.append('第一行', document.createElement('br'), '第二行');
+    const p2 = document.createElement('p');
+    p2.textContent = '第三行';
+    const d3 = document.createElement('div');
+    d3.textContent = '第四行';
+    multi.append(p1, document.createTextNode('\n'), p2, d3);
+    document.body.appendChild(multi);
+    annotateSubtree(multi);
+    selectContents(multi);
+    const multiCopy = dispatchCopy(multi);
+    expect(multiCopy.event.defaultPrevented).toBe(true);
+    expect(multiCopy.data['text/plain']).toBe('第一行\n第二行\n第三行\n第四行');
+
+    // Unannotated selection stays untouched.
+    const plain = document.createElement('span');
+    plain.textContent = 'Plain English';
+    document.body.appendChild(plain);
+    selectContents(plain);
+    expect(dispatchCopy(plain).event.defaultPrevented).toBe(false);
+
+    // Toggling Pinyin off disables copy interception.
+    const pinyinBtn = document
+      .getElementById('mbt-us-ui-host')!
+      .shadowRoot!.querySelector('.mbt-us-btn') as HTMLButtonElement;
+    pinyinBtn.click();
+    const rawRuby = document.createElement('p');
+    const ruby = document.createElement('ruby');
+    ruby.setAttribute('data-mbt-us-ruby', '1');
+    ruby.textContent = '妳';
+    rawRuby.appendChild(ruby);
+    document.body.appendChild(rawRuby);
+    selectContents(rawRuby);
+    expect(dispatchCopy(rawRuby).event.defaultPrevented).toBe(false);
+  });
 });

@@ -905,12 +905,14 @@ export class TranslationCard {
       ? 'Open Side Panel to download'
       : 'Mở Side Panel để tải gói ngôn ngữ';
     this.remoteButton.textContent = en
-      ? 'Use Gemini (Remote Fallback)'
-      : 'Dùng Gemini (Dịch từ xa)';
-    this.translateAiButton.textContent = en ? 'Translate with AI' : 'Dịch bằng AI';
-    this.prioritizeAiButton.textContent = en ? 'Prioritize AI →' : 'Ưu tiên AI →';
+      ? 'Use Gemini Translate'
+      : 'Dùng Gemini Translate';
+    this.translateAiButton.textContent = 'Gemini Translate';
+    this.prioritizeAiButton.textContent = 'Gemini Translate →';
     this.translationSettingsButton.textContent = en ? 'Translation settings →' : 'Cài đặt dịch →';
-    this.openAiSettingsButton.textContent = en ? 'Open AI Settings' : 'Mở Cài đặt AI';
+    this.openAiSettingsButton.textContent = en
+      ? 'Open Gemini Translate Settings'
+      : 'Mở Cài đặt Gemini Translate';
     this.switchLookupButton.textContent = en ? 'Word Lookup' : 'Tra từ';
     this.switchLookupButton.hidden =
       !this.hooks.onSwitchToLookup || !HAN_CHAR_RE.test(this.currentSourceText);

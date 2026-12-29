@@ -27,6 +27,7 @@ function setupSidePanelHarness(options: {
   const store: Record<string, unknown> = {
     mbt_settings_v1: { ...DEFAULT_SETTINGS },
     mbt_gemma4_clean_v10: true,
+    mbt_gemini_default_v23: true,
     mbt_overlay_size_v2: true,
     ...(options.initialStore ?? {})
   };
@@ -192,7 +193,14 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
   it('translates locally via Chrome Translator, shows provider label, supports copy/retry, and cancels stale requests', async () => {
     vi.useFakeTimers();
     const env = setupSidePanelHarness({
-      initialStore: { mbt_settings_v1: { ...DEFAULT_SETTINGS, readingAppearance: { translateHanViet: true } } },
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          pageTranslationMode: 'auto_local',
+          pageTranslationCacheEnabled: false,
+          readingAppearance: { translateHanViet: true }
+        }
+      },
       onRuntimeMessage: msg => msg.type === 'ANNOTATE_READING_TEXT'
         ? { ok: true, annotations: [[{ text: '台灣', hanViet: 'Đài Loan' }, { text: '的半導體產業' }]] }
         : undefined
@@ -331,6 +339,13 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
   it('shows user-gesture download button + progress when downloadable, and offers explicit Gemini Remote Fallback when unavailable', async () => {
     vi.useFakeTimers();
     const env = setupSidePanelHarness({
+      initialStore: {
+        mbt_settings_v1: {
+          ...DEFAULT_SETTINGS,
+          pageTranslationMode: 'auto_local',
+          pageTranslationCacheEnabled: false
+        }
+      },
       onRuntimeMessage: (msg) => {
         if (msg.type === 'TRANSLATE_PAGE_TEXT' && msg.mode === 'remote_fallback') {
           if (!msg.allowRemoteFallback) {
@@ -443,6 +458,7 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
       initialStore: {
         mbt_settings_v1: {
           ...DEFAULT_SETTINGS,
+          pageTranslationMode: 'auto_local',
           pageTranslationCacheEnabled: true,
           pageTranslationIncludeStudy: true,
           pageTranslationContext: 'Dùng giọng văn thân thiện'
@@ -479,7 +495,7 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     expect(translator.create).toHaveBeenCalledTimes(1);
   });
 
-  it('exposes opt-in translation cache toggle (off by default), clear button, and security disclosure in Settings', async () => {
+  it('removes cache & study checkboxes while retaining Clear Cache button, status readout, and #ai-settings wrapper', async () => {
     await setCachedPageTranslation(
       {
         sourceText: '測試',
@@ -497,20 +513,18 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
     await import('../src/sidepanel/index');
     await vi.advanceTimersByTimeAsync(0);
 
-    const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement;
+    expect(document.getElementById('chk-page-translation-cache')).toBeNull();
+    expect(document.getElementById('chk-page-translation-include-study')).toBeNull();
+    expect(document.getElementById('caption-online-consent')).toBeNull();
+    expect(document.getElementById('page-online-consent')).toBeNull();
+    expect(document.getElementById('page-hosted-consent')).toBeNull();
+    expect(document.getElementById('ai-settings')).not.toBeNull();
+
     const clearBtn = document.getElementById('btn-clear-translation-cache') as HTMLButtonElement;
     const vaultNotice = document.getElementById('gemini-vault-notice');
-
-    expect(cacheChk.checked).toBe(false);
+    expect(document.getElementById('translation-cache-status')).not.toBeNull();
     expect(vaultNotice).not.toBeNull();
     expect(vaultNotice?.textContent).toMatch(/vault|két|mã hoá|an toàn/i);
-
-    cacheChk.checked = true;
-    cacheChk.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect((env.store.mbt_settings_v1 as { pageTranslationCacheEnabled?: boolean }).pageTranslationCacheEnabled).toBe(
-      true
-    );
 
     clearBtn.click();
     await vi.advanceTimersByTimeAsync(20);
@@ -520,36 +534,83 @@ describe('Side Panel Translate Tab & Cache Settings', () => {
   });
 });
 
-it('requires opt-in for automatic online routing and remembers revocation', async () => {
+it('shows unified Gemini Translate consent banner at top until granted, then relocates to bottom Settings toggle and remembers revocation', async () => {
   vi.useFakeTimers();
-  const env = setupSidePanelHarness();
+  const env = setupSidePanelHarness({
+    initialStore: {
+      mbt_settings_v1: {
+        ...DEFAULT_SETTINGS,
+        uiLocale: 'vi',
+        pageTranslationMode: 'ai_first',
+        hostedAiBaseUrl: 'https://worker.example.test'
+      }
+    }
+  });
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
+
+  const siteBar = document.querySelector('.site-bar')!;
+  const banner = document.getElementById('gemini-consent-top-banner')!;
+  const allowBtn = document.getElementById('btn-allow-gemini-translate') as HTMLButtonElement;
+  const settingsRow = document.getElementById('gemini-consent-settings-row')!;
+  const unified = document.getElementById('unified-online-consent') as HTMLInputElement;
+
+  expect(siteBar.nextElementSibling).toBe(banner);
+  expect(banner.hidden).toBe(false);
+  expect(allowBtn.textContent?.trim()).toBe('Cho phép Gemini Translate');
+  expect(settingsRow.hidden).toBe(true);
+  expect(unified.checked).toBe(false);
+
+  // Standardized Gemini Translate mode & engine labels
+  expect(document.querySelector('#sel-translation-mode option[value="hybrid"]')?.textContent?.trim())
+    .toBe('Google Translate + Gemini Translate');
+  expect(document.querySelector('#sel-page-translation-mode option[value="ai_first"]')?.textContent?.trim())
+    .toBe('Gemini Translate');
+
+  // Granting from top banner hides banner, reveals bottom Settings toggle, writes all 3 flags + origins
+  allowBtn.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(banner.hidden).toBe(true);
+  expect(settingsRow.hidden).toBe(false);
+  expect(unified.checked).toBe(true);
+  expect(env.store.mbt_settings_v1).toMatchObject({
+    captionOnlineConsent: true,
+    pageOnlineConsent: true,
+    pageHostedConsent: true,
+    captionConsentOrigin: 'https://worker.example.test',
+    pageConsentOrigin: 'https://worker.example.test'
+  });
+
+  // Revoking via unified checkbox clears all flags + origins and restores top banner
+  unified.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(banner.hidden).toBe(false);
+  expect(settingsRow.hidden).toBe(true);
+  expect(env.store.mbt_settings_v1).toMatchObject({
+    captionOnlineConsent: false,
+    pageOnlineConsent: false,
+    pageHostedConsent: false,
+    captionConsentOrigin: '',
+    pageConsentOrigin: ''
+  });
+
+  // Switching to local_only hides both banner and Settings row and disables consent
   const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
-  mode.value = 'google_first';
+  mode.value = 'local_only';
   mode.dispatchEvent(new Event('change'));
-  const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
-  expect(consent.checked).toBe(false);
-  expect(consent.disabled).toBe(true);
   await vi.advanceTimersByTimeAsync(0);
-  expect(consent.disabled).toBe(false);
-  consent.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: true, pageTranslationMode: 'google_first'});
-  document.querySelector<HTMLTextAreaElement>('#inp-translate-source')!.value = '台灣';
-  document.getElementById('btn-translate-local')!.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(env.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
-    type: 'TRANSLATE_PAGE_TEXT', mode: 'auto_local', text: '台灣', allowRemoteFallback: false
-  }));
-  consent.click();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: false});
+  expect(banner.hidden).toBe(true);
+  expect(settingsRow.hidden).toBe(true);
+  expect(unified.disabled).toBe(true);
 });
 
 it('reopens local history, filters, copies and retranslates with current consent, and removes entries', async () => {
-  const env = setupSidePanelHarness();
+  const env = setupSidePanelHarness({
+    initialStore: {
+      mbt_settings_v1: { ...DEFAULT_SETTINGS, pageTranslationMode: 'auto_local' }
+    }
+  });
   const writeText = vi.fn(async () => {});
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   vi.stubGlobal('Translator', {
@@ -647,20 +708,30 @@ describe('Issue #37 Side Panel Settings & 3-section streaming Translate tab', ()
     expect(translationDetails.contains(group)).toBe(true);
 
     const mode = document.getElementById('sel-page-translation-mode') as HTMLSelectElement;
-    const consent = document.getElementById('page-online-consent') as HTMLInputElement;
     const warning = document.getElementById('page-online-consent-warning')!;
-    expect(group.contains(consent)).toBe(true);
+    const topBanner = document.getElementById('gemini-consent-top-banner')!;
+    const allowTopBtn = document.getElementById('btn-allow-gemini-translate') as HTMLButtonElement;
+    const settingsRow = document.getElementById('gemini-consent-settings-row')!;
+    const unified = document.getElementById('unified-online-consent') as HTMLInputElement;
     expect(group.contains(warning)).toBe(true);
+    expect(translationDetails.contains(settingsRow)).toBe(true);
+    expect(document.getElementById('chk-page-translation-include-study')).toBeNull();
 
-    // Warning shown immediately on populate when mode is ai_first and consent is false
+    // Warning and top banner shown immediately on populate when mode is ai_first and consent is false
     await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(false));
+    expect(topBanner.hidden).toBe(false);
+    expect(settingsRow.hidden).toBe(true);
 
-    // Enabling consent hides warning
-    consent.click();
+    // Enabling unified consent via top banner hides banner & warning and reveals bottom toggle
+    allowTopBtn.click();
     await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(true));
+    expect(topBanner.hidden).toBe(true);
+    expect(settingsRow.hidden).toBe(false);
+    expect(unified.checked).toBe(true);
 
     // Switching to auto_local without consent keeps warning hidden
-    consent.click();
+    unified.click();
+    await vi.waitFor(() => expect(topBanner.hidden).toBe(false));
     mode.value = 'auto_local';
     mode.dispatchEvent(new Event('change'));
     await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(true));
@@ -669,15 +740,6 @@ describe('Issue #37 Side Panel Settings & 3-section streaming Translate tab', ()
     mode.value = 'google_first';
     mode.dispatchEvent(new Event('change'));
     await vi.waitFor(() => expect(warning.classList.contains('hidden')).toBe(false));
-
-    // Include study checkbox persists
-    const includeStudy = document.getElementById('chk-page-translation-include-study') as HTMLInputElement;
-    expect(includeStudy.checked).toBe(true);
-    includeStudy.checked = false;
-    includeStudy.dispatchEvent(new Event('change', { bubbles: true }));
-    await vi.waitFor(() =>
-      expect((env.store.mbt_settings_v1 as { pageTranslationIncludeStudy?: boolean }).pageTranslationIncludeStudy).toBe(false)
-    );
 
     // Page Translation Context persists and enforces 1500 char max
     const contextInp = document.getElementById('inp-page-translation-context') as HTMLTextAreaElement;

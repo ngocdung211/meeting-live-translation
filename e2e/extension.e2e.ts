@@ -135,7 +135,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
-    const consent = panel.locator('#caption-online-consent');
+    const consent = panel.locator('#unified-online-consent');
     await consent.setChecked(enabled);
     await expect.poll(() => panel.evaluate(async () =>
       (await chrome.storage.local.get('mbt_settings_v1')).mbt_settings_v1.captionOnlineConsent
@@ -635,27 +635,18 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await page.keyboard.press('Escape');
     await expect(translationCard).toBeHidden();
 
-    // 4. Side Panel four-tab navigation & offline dictionary lookup
+    // 4. Side Panel four-tab navigation (no Dictionary tab)
     const sidePanelPage = await context.newPage();
     await sidePanelPage.goto(`chrome-extension://${extensionId}/sidepanel.html`, {
       waitUntil: 'domcontentloaded'
     });
 
     const topTabs = sidePanelPage.locator('.top-tab');
-    await expect(topTabs).toHaveCount(5);
+    await expect(topTabs).toHaveCount(4);
+    await expect(sidePanelPage.locator('#top-tab-dictionary')).toHaveCount(0);
+    await expect(lookupPopup.locator('.mbt-lookup-details')).toHaveCount(0);
     await expect(sidePanelPage.locator('#top-tab-live')).toHaveAttribute('aria-selected', 'true');
     await expect(sidePanelPage.locator('#top-panel-live')).toBeVisible();
-
-    await sidePanelPage.locator('#top-tab-dictionary').click();
-    await expect(sidePanelPage.locator('#top-tab-dictionary')).toHaveAttribute('aria-selected', 'true');
-    await expect(sidePanelPage.locator('#top-panel-dictionary')).toBeVisible();
-    await expect(sidePanelPage.locator('#top-panel-live')).toBeHidden();
-
-    // Search Dictionary tab completely offline
-    await sidePanelPage.locator('#inp-dict-search').fill('潛力');
-    await sidePanelPage.locator('#btn-dict-search').click();
-    await expect(sidePanelPage.locator('#dict-details-container')).toContainText('qián lì');
-    await expect(sidePanelPage.locator('#dict-details-container')).toContainText('tiềm lực');
 
     await sidePanelPage.locator('#top-tab-translate').click();
     await expect(sidePanelPage.locator('#top-tab-translate')).toHaveAttribute('aria-selected', 'true');
@@ -985,7 +976,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.emulateMedia({ colorScheme: 'dark' });
     for (const width of [320, 400, 480]) {
       await panel.setViewportSize({ width, height: 780 });
-      for (const tab of ['live', 'dictionary', 'translate', 'vocabulary', 'settings']) {
+      for (const tab of ['live', 'translate', 'vocabulary', 'settings']) {
         await panel.locator(`#top-tab-${tab}`).click();
         const metrics = await panel.evaluate(() => ({
           overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -1079,14 +1070,14 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
     await panel.locator('#top-tab-settings').click();
 
-    const group = panel.locator('#page-translation-settings-group');
+    const group = panel.locator('#translation-settings');
     const mode = group.locator('#sel-page-translation-mode');
-    const consent = group.locator('#page-online-consent');
+    const consent = group.locator('#unified-online-consent');
     const warning = group.locator('#page-online-consent-warning');
 
     await expect(mode).toBeVisible();
     await expect(consent).toBeVisible();
-    await expect(warning).toBeHidden();
+    await expect(warning).toBeVisible();
 
     // An online-first choice needs consent even when hosted AI is unavailable.
     await mode.selectOption('google_first');
@@ -1096,12 +1087,17 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await consent.check();
     await expect(warning).toBeHidden();
 
-    // Restore clean defaults
+    // Restore clean defaults (ai_first is disabled in unconfigured dist/ dropdown)
     await consent.uncheck();
-    await mode.selectOption('auto_local');
-    await expect(warning).toBeHidden();
+    await panel.evaluate(async () => {
+      const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+      await chrome.storage.local.set({ mbt_settings_v1: { ...s, pageTranslationMode: 'ai_first' } });
+    });
+    await expect(warning).toBeVisible();
 
-    await expect(panel.locator('#chk-page-translation-include-study')).toBeChecked();
+    await expect(panel.locator('#chk-page-translation-include-study')).toHaveCount(0);
+    await expect(panel.locator('#chk-page-translation-cache')).toHaveCount(0);
+    await expect(panel.locator('#btn-clear-translation-cache')).toBeAttached();
     const ctx = panel.locator('#inp-page-translation-context');
     await expect(ctx).toHaveAttribute('maxlength', '1500');
 
@@ -1348,7 +1344,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         }, scopeLabel);
 
       const allLeaks: string[] = [];
-      for (const tab of ['live', 'dictionary', 'translate', 'vocabulary'] as const) {
+      for (const tab of ['live', 'translate', 'vocabulary'] as const) {
         await panel.locator(`#top-tab-${tab}`).click();
         allLeaks.push(...(await collectVietnameseLeaks(`tab:${tab}`)));
       }
@@ -1616,6 +1612,468 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
         else await chrome.storage.local.remove('mbt_settings_v1');
       }, previous);
+    }
+  });
+});
+
+test.describe('v2.3 UX Polish E2E Suite', () => {
+  test('auto-opens guide.html once on fresh install and exposes 4-tab Gemini Translate Side Panel', async () => {
+    const hosted = await launchHostedFixture([], { closeGuideTab: false });
+    try {
+      expect(await hosted.guideTabOpened).toBe(true);
+      const guideUrl = `chrome-extension://${hosted.extensionId}/guide.html`;
+      await expect
+        .poll(() => hosted.context.pages().filter((p) => p.url() === guideUrl).length)
+        .toBe(1);
+
+      const panel = await hosted.context.newPage();
+      await panel.goto(`chrome-extension://${hosted.extensionId}/sidepanel.html`, {
+        waitUntil: 'domcontentloaded'
+      });
+
+      // 4-tab Side Panel without Dictionary tab
+      await expect(panel.locator('.top-tab')).toHaveCount(4);
+      await expect(panel.locator('#top-tab-dictionary')).toHaveCount(0);
+
+      // Top consent banner visible before approval with Gemini Translate copy
+      const topBanner = panel.locator('#gemini-consent-top-banner');
+      const settingsRow = panel.locator('#gemini-consent-settings-row');
+      await expect(topBanner).toBeVisible();
+      await expect(panel.locator('#btn-allow-gemini-translate')).toContainText('Gemini Translate');
+      await expect(settingsRow).toBeHidden();
+
+      // Grant via top banner -> moves beneath Settings
+      await panel.locator('#btn-allow-gemini-translate').click();
+      await expect(topBanner).toBeHidden();
+      await panel.locator('#top-tab-settings').click();
+      await expect(settingsRow).toBeVisible();
+      await expect(panel.locator('#unified-online-consent')).toBeChecked();
+
+      // Study/cache checkboxes removed while Clear Cache remains
+      await expect(panel.locator('#chk-page-translation-include-study')).toHaveCount(0);
+      await expect(panel.locator('#chk-page-translation-cache')).toHaveCount(0);
+      await expect(panel.locator('#btn-clear-translation-cache')).toBeAttached();
+      await expect(panel.locator('#sel-page-translation-mode option[value="ai_first"]')).toHaveText('Gemini Translate');
+
+      await panel.close();
+    } finally {
+      await hosted.close();
+    }
+  });
+
+  test('copies single-line Chinese without newlines or Pinyin under active Reading Mode', async () => {
+    const targetSentence = '妳必須接受你很可愛很漂亮這件事';
+    const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="UTF-8" /></head>
+      <body style="font-size:20px;padding:24px"><p id="copy-target">${targetSentence}</p></body></html>`;
+    const server = await startFixtureServer(html);
+    const ext = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
+    try {
+      await ext.context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+        origin: server.baseUrl
+      });
+      const worker = ext.context.serviceWorkers()[0];
+      await expect
+        .poll(() =>
+          worker.evaluate(async () =>
+            (await chrome.scripting.getRegisteredContentScripts({ ids: ['mbt-web-learning'] })).length
+          )
+        )
+        .toBe(1);
+      const page = await ext.context.newPage();
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+
+      for (const mode of ['pinyin', 'both', 'pinyin_char'] as const) {
+        await worker.evaluate(async (readingMode) => {
+          const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+          await chrome.storage.local.set({
+            mbt_settings_v1: { ...s, siteReadingModes: { '127.0.0.1': readingMode } }
+          });
+        }, mode);
+        await expect(page.locator('#copy-target ruby[data-mbt-reading="1"]').first()).toBeVisible({
+          timeout: 10_000
+        });
+        await page.locator('#copy-target').evaluate((el) => {
+          const sel = window.getSelection()!;
+          sel.removeAllRanges();
+          sel.selectAllChildren(el);
+        });
+        await page.keyboard.press('Control+c');
+        await expect
+          .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+          .toBe(targetSentence);
+      }
+      await page.close();
+    } finally {
+      await ext.close();
+      await server.close();
+    }
+  });
+
+  test('Threads-like DOM saves clean 我愛你 contextSentence to Vocabulary without sibling button text', async () => {
+    const threadsHtml = `<!doctype html><html lang="zh-Hant"><head><meta charset="UTF-8" /></head>
+      <body style="font-family:system-ui;padding:24px">
+        <article>
+          <div>
+            <span id="post-text">我愛你</span>
+            <button type="button">Translate</button>
+            <button type="button">Like 3.8K</button>
+            <button type="button">Reply 2</button>
+            <button type="button">Repost 590</button>
+            <button type="button">Share 2K</button>
+            <button type="button">Save</button>
+            <button type="button">Follow</button>
+          </div>
+        </article>
+      </body></html>`;
+    const server = await startFixtureServer(threadsHtml);
+    const ext = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
+    try {
+      const worker = ext.context.serviceWorkers()[0];
+      await expect
+        .poll(() =>
+          worker.evaluate(async () =>
+            (await chrome.scripting.getRegisteredContentScripts({ ids: ['mbt-web-learning'] })).length
+          )
+        )
+        .toBe(1);
+      const page = await ext.context.newPage();
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+
+      await page.locator('#post-text').evaluate((el) => {
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.selectAllChildren(el);
+        const rect = el.getBoundingClientRect();
+        document.dispatchEvent(
+          new MouseEvent('mouseup', {
+            bubbles: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2
+          })
+        );
+      });
+      await page.locator('.mbt-selection-trigger').click();
+      const lookup = page.locator('#mbt-web-learning-host .mbt-lookup');
+      await expect(lookup).toBeVisible({ timeout: 10_000 });
+      await expect(lookup.locator('.mbt-lookup-result')).toContainText('wǒ', { timeout: 10_000 });
+      await expect(lookup.locator('.mbt-lookup-details')).toHaveCount(0);
+      await lookup.locator('.mbt-lookup-save-vocab').click();
+      await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
+
+      const panel = await ext.context.newPage();
+      await panel.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+      await panel.locator('#top-tab-vocabulary').click();
+      const card = panel.locator('#vocab-list .vocab-card').first();
+      await expect(card).toBeVisible();
+      await expect(card.locator('.vocab-details-btn')).toHaveCount(0);
+      const stored = await panel.evaluate(async () => {
+        const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' });
+        return res?.items ?? [];
+      });
+      expect(stored.length).toBeGreaterThanOrEqual(1);
+      expect(stored[0].contextSentence).toBe('我愛你');
+      await panel.close();
+      await page.close();
+    } finally {
+      await ext.close();
+      await server.close();
+    }
+  });
+
+  test('TranslationCard before consent shows Gemini Translate select + inline consent and syncs Side Panel on trusted click', async () => {
+    const html = `<!doctype html><html lang="zh-Hant"><head><meta charset="UTF-8" /></head>
+      <body style="font-size:20px;padding:24px"><p id="sel-target">台灣的半導體產業發展非常迅速。</p></body></html>`;
+    const server = await startFixtureServer(html);
+    const hosted = await launchHostedFixture(['http://127.0.0.1/*']);
+    try {
+      const worker = hosted.context.serviceWorkers()[0];
+      await worker.evaluate(async () => {
+        const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({
+          mbt_settings_v1: {
+            ...s,
+            uiLocale: 'vi',
+            sourceLang: 'zh-TW',
+            targetLang: 'vi',
+            pageTranslationMode: 'ai_first',
+            pageHostedConsent: false,
+            pageOnlineConsent: false,
+            captionOnlineConsent: false
+          }
+        });
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = async (input, init) => {
+          if (String(input).startsWith('https://fixture.workers.dev/v1/ai/translate')) {
+            return Response.json({
+              ok: true,
+              translatedText: 'Ngành bán dẫn Đài Loan phát triển rất nhanh.'
+            });
+          }
+          if (String(input).startsWith('chrome-extension:')) return originalFetch(input, init);
+          throw new Error('Unexpected fetch');
+        };
+      });
+      await expect
+        .poll(() =>
+          worker.evaluate(async () =>
+            (await chrome.scripting.getRegisteredContentScripts({ ids: ['mbt-web-learning'] })).length
+          )
+        )
+        .toBe(1);
+
+      const page = await hosted.context.newPage();
+      await page.goto(`${server.baseUrl}/`, { waitUntil: 'domcontentloaded' });
+      await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
+      await page.locator('#sel-target').evaluate((el) => {
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.selectAllChildren(el);
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 120, clientY: 40 }));
+      });
+      await page.locator('.mbt-selection-trigger').click();
+      const card = page.locator('#mbt-web-learning-host .mbt-tr-card');
+      await expect(card).toBeVisible();
+      // Selection trigger stays hidden while the card is open for the same text
+      await expect(page.locator('#mbt-web-learning-host .mbt-selection-trigger')).toBeHidden();
+      await expect(card.locator('.mbt-tr-mode-select')).toHaveValue('ai_first');
+      await expect(card.locator('.mbt-tr-consent')).toBeVisible();
+      await expect(card.locator('.mbt-tr-error')).toBeHidden();
+      const allowBtn = card.locator('.mbt-tr-allow-consent');
+      await expect(allowBtn).toHaveText('Cho phép Gemini Translate');
+
+      // Real trusted click grants unified consent and immediately translates
+      await allowBtn.click();
+      await expect(card.locator('.mbt-tr-output')).toContainText('Ngành bán dẫn Đài Loan phát triển rất nhanh.');
+      await expect(card.locator('.mbt-tr-copy')).toHaveText('Sao chép');
+
+      // Side Panel syncs unified consent state
+      const panel = await hosted.context.newPage();
+      await panel.goto(`chrome-extension://${hosted.extensionId}/sidepanel.html`);
+      await expect(panel.locator('#gemini-consent-top-banner')).toBeHidden();
+      await panel.locator('#top-tab-settings').click();
+      await expect(panel.locator('#gemini-consent-settings-row')).toBeVisible();
+      await expect(panel.locator('#unified-online-consent')).toBeChecked();
+      await panel.close();
+      await page.close();
+    } finally {
+      await hosted.close();
+      await server.close();
+    }
+  });
+
+  test('silent NotebookLM export for captions & vocabulary, Quizlet/Anki TSV copy, and collapsed backup', async () => {
+    const ext = await launchExtensionContext();
+    try {
+      const nbUrl = 'https://notebook.google.com/notebook/e2e-test-123';
+
+      const panel = await ext.context.newPage();
+      await panel.addInitScript(() => {
+        Object.assign(window, { __copiedText: '' });
+        const origWrite = navigator.clipboard?.writeText?.bind(navigator.clipboard);
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            writeText: async (text: string) => {
+              (window as typeof window & { __copiedText: string }).__copiedText = text;
+              if (origWrite) await origWrite(text).catch(() => {});
+            }
+          }
+        });
+      });
+      await panel.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+      await panel.evaluate(async (url) => {
+        const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({
+          mbt_settings_v1: {
+            ...s,
+            uiLocale: 'en',
+            defaultNotebookUrl: url,
+            vocabNotebookUrl: url
+          },
+          mbt_active_session_v1: {
+            id: 'e2e-cap',
+            meetingCode: 'e2e-cap',
+            title: 'E2E Meeting',
+            startedAt: 1000,
+            updatedAt: 2000,
+            segments: [
+              {
+                id: 'seg-1',
+                meetingCode: 'e2e-cap',
+                sourceText: '今天討論產品進度。',
+                translatedText: 'Today we discuss product progress.',
+                speaker: 'Host',
+                status: 'done',
+                timestamp: 1000,
+                isFinal: true
+              }
+            ]
+          }
+        });
+        await chrome.runtime.sendMessage({
+          type: 'VOCABULARY_SAVE',
+          item: {
+            word: '顶美',
+            simplified: '顶美',
+            pinyin: 'dǐng měi',
+            hanViet: 'đỉnh mỹ',
+            meaning: 'Top-tier\tbeauty\nline2',
+            contextSentence: '然后他们管这种叫“顶美”'
+          }
+        });
+      }, nbUrl);
+      await panel.reload();
+
+      // 1. Vocabulary tab: collapsed backup, Quizlet/Anki 2-column TSV, silent NotebookLM export
+      await panel.locator('#top-tab-vocabulary').click();
+      await expect(panel.locator('#vocab-backup-details')).not.toHaveJSProperty('open', true);
+      await panel.locator('#btn-vocab-copy-flashcards').click();
+      await expect
+        .poll(() => panel.evaluate(() => (window as typeof window & { __copiedText: string }).__copiedText))
+        .toContain('顶美 (dǐng měi)\tTop-tier beauty line2');
+      const tsv = await panel.evaluate(() => (window as typeof window & { __copiedText: string }).__copiedText);
+      expect(tsv.split('\n')).toHaveLength(1);
+      expect(tsv.split('\t')).toHaveLength(2);
+
+      // Pre-create a Playwright-attached tab before chrome.tabs.create fires so Playwright's
+      // route mock is already attached and no real request can leave the browser before interception.
+      const runSilentExport = async (
+        triggerClick: () => Promise<void>,
+        statusLocator: ReturnType<typeof panel.locator>,
+        expectedText: string
+      ) => {
+        const nbPage = await ext.context.newPage();
+        await nbPage.route('https://notebook.google.com/**', async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html><body>
+              <h1>E2E Notebook</h1>
+              <div role="dialog">
+                <textarea id="nb-ta" style="width:300px;height:140px"></textarea>
+                <button id="nb-insert" type="button">Insert</button>
+              </div>
+              <script>
+                document.getElementById('nb-insert').addEventListener('click', () => {
+                  window.__insertedText = document.getElementById('nb-ta').value;
+                });
+              </script>
+            </body></html>`
+          });
+        });
+        await nbPage.goto('about:blank');
+        const worker = ext.context.serviceWorkers()[0];
+        await worker.evaluate(async (targetUrl) => {
+          const allTabs = await chrome.tabs.query({});
+          const blankTab = allTabs.filter((t) => t.url === 'about:blank' && t.id != null).pop();
+          const origCreate = chrome.tabs.create.bind(chrome.tabs);
+          Object.assign(globalThis, { __restoreTabsCreate: () => { chrome.tabs.create = origCreate; } });
+          chrome.tabs.create = (async (props: chrome.tabs.CreateProperties) => {
+            if (props.url === targetUrl && blankTab?.id != null) {
+              return chrome.tabs.update(blankTab.id, { url: targetUrl, active: true });
+            }
+            return origCreate(props);
+          }) as typeof chrome.tabs.create;
+        }, nbUrl);
+
+        try {
+          await triggerClick();
+          await nbPage.waitForURL(nbUrl, { waitUntil: 'domcontentloaded' });
+          await expect(statusLocator).toContainText(/NotebookLM|vocabulary|caption|source|added|pasted/i, {
+            timeout: 15_000
+          });
+          await expect(nbPage.locator('#mbt-notebooklm-helper-host')).toHaveCount(0);
+          await expect
+            .poll(() =>
+              nbPage.evaluate(() => (window as typeof window & { __insertedText?: string }).__insertedText ?? ''),
+              { timeout: 15_000 }
+            )
+            .toContain(expectedText);
+        } finally {
+          await worker.evaluate(() => (globalThis as typeof globalThis & { __restoreTabsCreate?: () => void }).__restoreTabsCreate?.());
+          await nbPage.close();
+        }
+      };
+
+      await runSilentExport(
+        () => panel.locator('#btn-vocab-send-notebooklm').click(),
+        panel.locator('#vocab-status-notice'),
+        '顶美'
+      );
+
+      // 2. Captions NotebookLM export: silent paste + Side Panel status
+      await panel.locator('#top-tab-live').click();
+      await panel.locator('[data-tab="export"]').click();
+      await runSilentExport(
+        () => panel.locator('#btn-send-notebooklm').click(),
+        panel.locator('#export-status'),
+        '今天討論產品進度。'
+      );
+      await panel.close();
+    } finally {
+      await ext.close();
+    }
+  });
+
+  test('interactive 5-step guide.html runs end-to-end and saves 顶美 to real Vocabulary', async () => {
+    const ext = await launchExtensionContext({ closeGuideTab: false });
+    try {
+      expect(await ext.guideTabOpened).toBe(true);
+      const guideUrl = `chrome-extension://${ext.extensionId}/guide.html`;
+      const guide = ext.context.pages().find((p) => p.url() === guideUrl) ?? (await ext.context.newPage());
+      if (guide.url() !== guideUrl) await guide.goto(guideUrl);
+
+      // Step 1: live states visible
+      await expect(guide.locator('#guide-step-1')).toBeVisible();
+      await expect(guide.locator('#guide-site-access-badge')).toBeVisible();
+      await expect(guide.locator('#guide-consent-badge')).toBeVisible();
+
+      // Step 2: default Pinyin on 顶美 sentence, selection reveals floating icon -> card + live shortcut strip
+      await guide.locator('#guide-btn-next').click();
+      await expect(guide.locator('#guide-step-2')).toBeVisible();
+      await expect(guide.locator('#guide-pill-py')).toHaveAttribute('aria-pressed', 'true');
+      await expect(guide.locator('#guide-sample-sentence')).toContainText('dǐng měi');
+      await guide.locator('#guide-sample-sentence').evaluate((el) => {
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.selectAllChildren(el);
+        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      await expect(guide.locator('#guide-floating-icon')).toBeVisible();
+      await guide.locator('#guide-floating-icon').click();
+      await expect(guide.locator('#guide-gemini-card')).toBeVisible();
+      await expect(guide.locator('#guide-gemini-card')).toContainText('顶美');
+
+      await guide.keyboard.down('Alt');
+      await guide.keyboard.down('Shift');
+      await expect(guide.locator('[data-keycap="alt"].active').first()).toBeVisible();
+      await expect(guide.locator('[data-keycap="shift"].active').first()).toBeVisible();
+      await guide.keyboard.up('Shift');
+      await guide.keyboard.up('Alt');
+
+      // Step 3: save 顶美 to real Vocabulary and confirm in Side Panel
+      await guide.locator('#guide-btn-next').click();
+      await expect(guide.locator('#guide-step-3')).toBeVisible();
+      await guide.locator('#guide-step3-save-dingmei').click();
+      await expect(guide.locator('#guide-step3-save-badge')).toContainText(/Saved|Đã lưu|已儲存/);
+
+      const panel = await ext.context.newPage();
+      await panel.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+      await panel.locator('#top-tab-vocabulary').click();
+      await expect(panel.locator('#vocab-list .vocab-card')).toContainText('顶美');
+      await panel.close();
+
+      // Step 4 & Step 5 + Finish banner
+      await guide.locator('#guide-btn-next').click();
+      await expect(guide.locator('#guide-step-4')).toBeVisible();
+      await guide.locator('#guide-btn-next').click();
+      await expect(guide.locator('#guide-step-5')).toBeVisible();
+      await guide.locator('#guide-btn-next').click();
+      await expect(guide.locator('#guide-complete-banner')).toBeVisible();
+    } finally {
+      await ext.close();
     }
   });
 });

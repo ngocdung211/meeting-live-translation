@@ -21,10 +21,11 @@ import {
   getTranslationCacheCount,
   setCachedPageTranslation
 } from '../shared/translation-cache';
-import type {
-  ExtensionSettings,
-  PendingPageTranslation,
-  RuntimeMessage
+import {
+  HOSTED_AI_UNCONFIGURED,
+  type ExtensionSettings,
+  type PendingPageTranslation,
+  type RuntimeMessage
 } from '../shared/types';
 import { translatePageTextViaGemini } from './gemini';
 import { translatePageTextViaHostedAi } from './hosted-ai';
@@ -343,12 +344,17 @@ export async function coordinatePageTranslation(
   ) {
     return failure('CONSENT_REQUIRED');
   }
+  const aiAvailable = !(
+    typeof __DEV_BUILD__ === 'boolean' &&
+    !__DEV_BUILD__ &&
+    HOSTED_AI_UNCONFIGURED
+  );
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
     : localOnly || (!hasAiConsent && settings.pageOnlineConsent !== true)
       ? orders.local_only
       : (orders[effectiveMode] ?? orders.local_only).filter(provider =>
           provider === 'local_translator' ||
-          (provider === 'google' ? settings.pageOnlineConsent === true : hasAiConsent));
+          (provider === 'google' ? settings.pageOnlineConsent === true : hasAiConsent && aiAvailable));
   const controller = new AbortController();
   const signal = controller.signal;
   activeControllers.set(requestId, controller);

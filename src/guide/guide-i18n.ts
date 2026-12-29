@@ -166,7 +166,7 @@ export const GUIDE_COPY: Record<GuideLocale, GuideCopy> = {
       saveHeroBtn: 'Lưu “顶美” vào Từ vựng', savedHeroBadge: '✅ Đã lưu vào Từ vựng', pendingHeroBadge: 'Chưa lưu',
       contextLabel: 'Ngữ cảnh:',
       cards: [
-        { title: 'Vocabulary NotebookLM', desc: 'Gắn một Notebook riêng cho từ vựng và gửi danh sách từ đã lưu chỉ bằng 1 chạm.', chips: ['Notebook riêng', 'Tự động dán'] },
+        { title: 'NotebookLM Từ vựng', desc: 'Gắn một Notebook riêng cho từ vựng và gửi danh sách từ đã lưu chỉ bằng 1 chạm.', chips: ['Notebook riêng', 'Tự động dán'] },
         { title: 'Copy cho Quizlet / Anki', desc: 'Sao chép dạng TSV 2 cột chuẩn sạch (mặt trước / mặt sau) để nhập thẳng vào Quizlet hoặc Anki.', chips: ['TSV 2 cột', 'Sao lưu JSON/CSV'] },
         { title: 'Từ đã biết (Known Words)', desc: 'Đánh dấu từ quen thuộc và lọc theo ngưỡng HSK để tự ẩn Pinyin của những từ bạn đã nắm.', chips: ['HSK 1–6', 'Đồng bộ Phồn/Giản'] }
       ]
@@ -187,7 +187,7 @@ export const GUIDE_COPY: Record<GuideLocale, GuideCopy> = {
       lead: 'Chỉ thiết lập link Notebook mặc định đúng một lần — mọi thao tác dán diễn ra gọn gàng phía sau.',
       s1Title: 'Dán link Notebook mặc định',
       s1Desc: 'Mở notebook.google.com, sao chép đường link và dán vào tab NotebookLM trong Side Panel.',
-      s1Placeholder: 'https://notebook.google.com/notebook/your-notebook-id',
+      s1Placeholder: 'https://notebook.google.com/notebook/abc123',
       s2Title: 'Bấm gửi & theo dõi ngay trong Side Panel',
       s2Desc: 'Duno tự mở/tìm tab NotebookLM, dán nội dung im lặng không hiện popup nổi và cập nhật trạng thái trực tiếp.',
       s2Btn: 'Gửi sang Google NotebookLM',
@@ -261,7 +261,7 @@ export const GUIDE_COPY: Record<GuideLocale, GuideCopy> = {
       lead: 'Paste your default Notebook URL once — Duno pastes silently and reports status in the Side Panel.',
       s1Title: 'Paste your default Notebook URL',
       s1Desc: 'Open notebook.google.com, copy the URL, and paste it in the Side Panel NotebookLM tab.',
-      s1Placeholder: 'https://notebook.google.com/notebook/your-notebook-id',
+      s1Placeholder: 'https://notebook.google.com/notebook/abc123',
       s2Title: 'Send & track status inside Side Panel',
       s2Desc: 'Duno finds your NotebookLM tab, silently pastes the source without floating popups, and updates status inline.',
       s2Btn: 'Send to Google NotebookLM',
@@ -314,7 +314,7 @@ export const GUIDE_COPY: Record<GuideLocale, GuideCopy> = {
       saveHeroBtn: '儲存「顶美」到單字本', savedHeroBadge: '✅ 已儲存至單字本', pendingHeroBadge: '尚未儲存',
       contextLabel: '例句：',
       cards: [
-        { title: 'Vocabulary NotebookLM', desc: '綁定專用單字本筆記本，一鍵將單字匯出至 NotebookLM。', chips: ['專用網址', '自動貼上'] },
+        { title: '單字本 NotebookLM', desc: '綁定專用單字本筆記本，一鍵將單字匯出至 NotebookLM。', chips: ['專用網址', '自動貼上'] },
         { title: '複製給 Quizlet / Anki', desc: '複製乾淨的雙欄 TSV 字卡，直接匯入 Quizlet 或 Anki。', chips: ['雙欄 TSV', 'JSON/CSV 備份'] },
         { title: '已學會的字詞', desc: '標記熟悉字詞並依 HSK 等級自動隱藏已知字詞的拼音。', chips: ['HSK 1–6', '繁簡同步'] }
       ]
@@ -335,7 +335,7 @@ export const GUIDE_COPY: Record<GuideLocale, GuideCopy> = {
       lead: '預設筆記本網址只需設定一次，後續匯出會靜默完成並在側邊欄顯示狀態。',
       s1Title: '貼上預設筆記本網址',
       s1Desc: '開啟 notebook.google.com 複製網址，貼到側邊欄的 NotebookLM 分頁。',
-      s1Placeholder: 'https://notebook.google.com/notebook/your-notebook-id',
+      s1Placeholder: 'https://notebook.google.com/notebook/abc123',
       s2Title: '一鍵傳送並在側邊欄追蹤進度',
       s2Desc: 'Duno 會自動找到 NotebookLM 分頁靜默貼上，不顯示多餘浮動卡，並在側邊欄回報結果。',
       s2Btn: '傳送至 Google NotebookLM',

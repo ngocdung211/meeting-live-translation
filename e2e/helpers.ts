@@ -55,6 +55,7 @@ export interface ExtensionTestContext {
   extensionId: string;
   userDataDir: string;
   remoteRequests: string[];
+  guideTabOpened: Promise<boolean>;
   close: () => Promise<void>;
 }
 
@@ -63,7 +64,12 @@ export interface ExtensionTestContext {
  * and blocks/records any unexpected remote network requests.
  */
 export async function launchExtensionContext(
-  options: { distDir?: string; prefix?: string; preGrantOrigins?: string[] } = {}
+  options: {
+    distDir?: string;
+    prefix?: string;
+    preGrantOrigins?: string[];
+    closeGuideTab?: boolean;
+  } = {}
 ): Promise<ExtensionTestContext> {
   const sourceDistDir = options.distDir ?? DIST_DIR;
   if (!fs.existsSync(path.join(sourceDistDir, 'manifest.json'))) {
@@ -121,13 +127,56 @@ export async function launchExtensionContext(
     sw = await context.waitForEvent('serviceworker', { timeout: 15_000 });
   }
   const extensionId = new URL(sw.url()).host;
+  const guideUrl = `chrome-extension://${extensionId}/guide.html`;
+  const shouldCloseGuide = options.closeGuideTab !== false;
+
+  const maybeCloseGuidePage = async (page: import('@playwright/test').Page): Promise<boolean> => {
+    if (page.isClosed()) return false;
+    if (page.url() === guideUrl) {
+      if (shouldCloseGuide) await page.close();
+      return true;
+    }
+    return false;
+  };
+
+  let resolveGuide!: (opened: boolean) => void;
+  const guideTabOpened = new Promise<boolean>((resolve) => {
+    resolveGuide = resolve;
+  });
+
+  const handlePage = (page: import('@playwright/test').Page) => {
+    void (async () => {
+      if (await maybeCloseGuidePage(page)) {
+        resolveGuide(true);
+        return;
+      }
+      page.once('framenavigated', () => {
+        void maybeCloseGuidePage(page).then((matched) => {
+          if (matched) resolveGuide(true);
+        });
+      });
+    })();
+  };
+  context.on('page', handlePage);
+  for (const existing of context.pages()) {
+    handlePage(existing);
+  }
+  const guideFallbackTimer = setTimeout(() => resolveGuide(false), 3_000);
+  void guideTabOpened.finally(() => clearTimeout(guideFallbackTimer));
+
+  if (shouldCloseGuide) {
+    await guideTabOpened;
+  }
 
   return {
     context,
     extensionId,
     userDataDir,
     remoteRequests,
+    guideTabOpened,
     close: async () => {
+      clearTimeout(guideFallbackTimer);
+      context.off('page', handlePage);
       await context.close();
       if (fs.existsSync(userDataDir)) {
         fs.rmSync(userDataDir, { recursive: true, force: true });
@@ -160,7 +209,10 @@ export function buildZoomCaptionFixtureHtml(speaker: string, text: string): stri
 }
 
 // Exercise the same production packaging path without replacing the release under test.
-export async function launchHostedFixture(preGrantOrigins: string[] = []): Promise<ExtensionTestContext> {
+export async function launchHostedFixture(
+  preGrantOrigins: string[] = [],
+  options: { closeGuideTab?: boolean } = {}
+): Promise<ExtensionTestContext> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'duno-hosted-'));
   const distDir = path.join(root, 'dist');
   try {
@@ -171,7 +223,7 @@ export async function launchHostedFixture(preGrantOrigins: string[] = []): Promi
       cwd: root,
       env: { ...process.env, DUNO_WORKER_ORIGIN: 'https://fixture.workers.dev' }
     });
-    const ext = await launchExtensionContext({ distDir, preGrantOrigins });
+    const ext = await launchExtensionContext({ distDir, preGrantOrigins, ...options });
     return {
       ...ext,
       async close() {

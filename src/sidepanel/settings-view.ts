@@ -1758,18 +1758,22 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
     const notebooks = sortNotebooksForPicker(s.savedNotebooks || [], s.uiLocale);
-    const isEn = s.uiLocale === 'en';
+    const loc = s.uiLocale;
     savedSel.innerHTML = '';
     const placeholderOpt = document.createElement('option');
     placeholderOpt.value = '';
     placeholderOpt.textContent =
       notebooks.length > 0
-        ? isEn
-          ? '-- Select one of your Notebooks --'
-          : '-- Chọn một Notebook của bạn --'
-        : isEn
-        ? '-- Open notebook.google.com once to auto-list --'
-        : '-- Mở notebook.google.com 1 lần để tự lấy danh sách --';
+        ? loc === 'zh-TW'
+          ? '-- 選擇筆記本 --'
+          : loc === 'en'
+            ? '-- Select a Notebook --'
+            : '-- Chọn Notebook --'
+        : loc === 'zh-TW'
+          ? '-- 選擇最近開啟的筆記本 --'
+          : loc === 'en'
+            ? '-- Select recent Notebook --'
+            : '-- Chọn Notebook gần đây --';
     savedSel.appendChild(placeholderOpt);
 
     for (const nb of notebooks) {

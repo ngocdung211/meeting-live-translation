@@ -350,6 +350,12 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     await expect(panel.locator('#known-settings summary')).toHaveText('已學會的字詞');
     await panel.locator('#top-tab-settings').click();
     await expect(panel.locator('#sel-source-lang option:checked')).toHaveText('繁體中文');
+    for (const id of ['sel-hide-pinyin-preset', 'sel-hide-lookup-preset']) {
+      await expect(panel.locator(`#${id} option:checked`)).toHaveText('全部顯示');
+    }
+    await expect(panel.locator('[data-i18n="privacyGroup"]').first()).toHaveText('隱私權與資料');
+    await expect(panel.locator('[data-i18n="secSiteAccess"]').first()).toHaveText('網站存取權限');
+    await expect(panel.locator('[data-i18n="btnRevokeAllSites"]').first()).toHaveText('撤銷所有授權');
     await expect(panel.locator('#top-panel-settings')).not.toContainText(/Hard word|Hide familiar|Advanced settings/);
     expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
   } finally {

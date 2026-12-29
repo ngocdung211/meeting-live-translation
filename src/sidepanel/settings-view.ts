@@ -1673,7 +1673,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       s.sentencesPerBlock ?? 2
     );
 
-    const hideVal = s.hidePinyinThreshold ?? 150;
+    const hideVal = s.hidePinyinThreshold ?? 0;
     (document.getElementById('rng-hide-pinyin') as HTMLInputElement).value = String(hideVal);
     (document.getElementById('inp-hide-pinyin') as HTMLInputElement).value = String(hideVal);
     syncPresetSelectValue(
@@ -1681,7 +1681,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       hideVal
     );
 
-    const hideLookupVal = s.hideLookupThreshold ?? 150;
+    const hideLookupVal = s.hideLookupThreshold ?? 0;
     (document.getElementById('rng-hide-lookup') as HTMLInputElement).value = String(hideLookupVal);
     (document.getElementById('inp-hide-lookup') as HTMLInputElement).value = String(hideLookupVal);
     syncPresetSelectValue(

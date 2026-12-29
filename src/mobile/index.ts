@@ -1189,14 +1189,14 @@ function populateSettingsUI(): void {
 
   (document.getElementById('chk-pinyin') as HTMLInputElement).checked = settings.showPinyin;
   (document.getElementById('sel-hsk-hide') as HTMLSelectElement).value = String(
-    settings.hidePinyinThreshold ?? 150
+    settings.hidePinyinThreshold ?? 0
   );
   const chkSentenceTrans = document.getElementById('chk-show-sentence-trans') as HTMLInputElement | null;
   if (chkSentenceTrans) chkSentenceTrans.checked = settings.showSentenceTranslation !== false;
   const chkInlineGloss = document.getElementById('chk-show-inline-gloss') as HTMLInputElement | null;
   if (chkInlineGloss) chkInlineGloss.checked = settings.showInlineGloss !== false;
   const selGlossHide = document.getElementById('sel-hsk-gloss-hide') as HTMLSelectElement | null;
-  if (selGlossHide) selGlossHide.value = String(settings.hideLookupThreshold ?? 150);
+  if (selGlossHide) selGlossHide.value = String(settings.hideLookupThreshold ?? 0);
   document
     .getElementById('row-hsk-gloss-hide')
     ?.classList.toggle('hidden', settings.showInlineGloss === false);
@@ -1395,7 +1395,7 @@ function setupEventListeners(): void {
     const hideLookupThreshold = Number(
       (document.getElementById('sel-hsk-gloss-hide') as HTMLSelectElement | null)?.value ??
         settings.hideLookupThreshold ??
-        150
+        0
     );
     document
       .getElementById('row-hsk-gloss-hide')

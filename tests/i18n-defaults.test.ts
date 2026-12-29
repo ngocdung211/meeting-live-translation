@@ -158,7 +158,7 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
 
   it('keeps legacy developer fields dormant without duplicating them on production upgrades', async () => {
     vi.stubGlobal('__DEV_BUILD__', false);
-    const legacy = { geminiApiKey: 'synthetic-a', groqApiKey: 'synthetic-b', hidePinyinThreshold: 150 };
+    const legacy = { geminiApiKey: 'synthetic-a', groqApiKey: 'synthetic-b', hidePinyinThreshold: 150, hideLookupThreshold: 300 };
     const store = stubChromeStorage({ mbt_settings_v1: legacy }, 'en-US');
     const storage = await import('../src/shared/storage');
     for (const settings of [
@@ -172,6 +172,7 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
       expect(settings.groqApiKey).toBeFalsy();
       expect(settings.geminiKeys).toBeUndefined();
       expect(settings.hidePinyinThreshold).toBe(150);
+      expect(settings.hideLookupThreshold).toBe(300);
     }
     expect(store.mbt_settings_v1).toMatchObject({ ...legacy, targetLang: 'ja' });
     expect(store.mbt_settings_v1).not.toHaveProperty('geminiKeys');

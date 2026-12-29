@@ -449,7 +449,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   sentencesPerBlock: 2,
   minBlockUnits: 12,
   hidePinyinThreshold: 0,
-  hideLookupThreshold: 150,
+  hideLookupThreshold: 0,
   enableLevelColor: true,
   highLevelThreshold: 600,
   showSpeakerInOverlay: false,

@@ -284,7 +284,7 @@ export function evaluateTokenVisualStyle(
 
   const isSaved = savedWords.has(token.simplified);
   const explicitlyKnown = knownWords.has(token.simplified);
-  const isFamiliarByThreshold = token.rank <= (settings.hidePinyinThreshold ?? 150);
+  const isFamiliarByThreshold = token.rank <= (settings.hidePinyinThreshold ?? 0);
   const isKnown = explicitlyKnown || isFamiliarByThreshold;
 
   let showPinyin = false;
@@ -294,7 +294,7 @@ export function evaluateTokenVisualStyle(
     } else if (explicitlyKnown) {
       showPinyin = false;
     } else {
-      showPinyin = token.rank > (settings.hidePinyinThreshold ?? 150);
+      showPinyin = token.rank > (settings.hidePinyinThreshold ?? 0);
     }
   }
 
@@ -308,7 +308,7 @@ export function evaluateTokenVisualStyle(
     } else if (explicitlyKnown) {
       showInlineGloss = false;
     } else {
-      showInlineGloss = token.rank > (settings.hideLookupThreshold ?? 150);
+      showInlineGloss = token.rank > (settings.hideLookupThreshold ?? 0);
     }
   }
 

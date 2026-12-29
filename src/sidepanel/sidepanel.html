@@ -477,7 +477,7 @@
                     Ẩn đến cấp
                   </label>
                   <select id="sel-hide-pinyin-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
+                    <option value="0" data-i18n="presetShowAll">Hiện tất cả</option>
                     <option value="150">HSK 1 (150)</option>
                     <option value="300">HSK 2 (300)</option>
                     <option value="600">HSK 3 (600)</option>
@@ -489,9 +489,9 @@
                 </div>
                 <div class="slider-with-num">
                   <label class="sr-only" for="rng-hide-pinyin" data-i18n="lblHidePinyinThreshold">Ngưỡng ẩn Pinyin</label>
-                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
+                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="0" />
                   <label class="sr-only" for="inp-hide-pinyin" data-i18n="lblHidePinyinNumber">Giá trị ngưỡng ẩn Pinyin</label>
-                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
+                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="0" />
                 </div>
               </div>
           <label id="row-show-inline-gloss" class="row-item clickable" for="chk-show-inline-gloss">
@@ -504,7 +504,7 @@
                     Ẩn nghĩa ngắn từ quen
                   </label>
                   <select id="sel-hide-lookup-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
+                    <option value="0" data-i18n="presetShowAll">Hiện tất cả</option>
                     <option value="150">HSK 1 (150)</option>
                     <option value="300">HSK 2 (300)</option>
                     <option value="600">HSK 3 (600)</option>
@@ -516,9 +516,9 @@
                 </div>
                 <div class="slider-with-num">
                   <label class="sr-only" for="rng-hide-lookup" data-i18n="lblHideLookupThreshold">Ngưỡng ẩn nghĩa ngắn</label>
-                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
+                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="0" />
                   <label class="sr-only" for="inp-hide-lookup" data-i18n="lblHideLookupNumber">Giá trị ngưỡng ẩn nghĩa ngắn</label>
-                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
+                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="0" />
                 </div>
               </div>
       </section>

@@ -27,6 +27,7 @@ import {
 import type { DictionaryEntry } from './dictionary-types';
 import {
   getHtmlLangTag,
+  HOSTED_AI_UNCONFIGURED,
   type PendingSettingsFocusSection,
   type SaveVocabularyInput,
   type PageTranslationRequestMode,
@@ -750,7 +751,7 @@ export class TranslationCard {
         readingKeys.forEach((key, index) => {
           const button = this.readingButtons.get(key)!;
           button.textContent = labels[index];
-          button.setAttribute('aria-pressed', String(settings[key] ?? (key !== 'cardCharacters')));
+          button.setAttribute('aria-pressed', String(settings[key] ?? (key === 'cardPinyin')));
         });
       }
       void this.renderReadings(this.hooks.annotate, settings);
@@ -811,7 +812,7 @@ export class TranslationCard {
         const visible = readingVisibility(token.text, known, settings.readingAppearance);
         if (visible.difficult) highlightReading(unit, settings.readingAppearance);
         if (visible.pinyin && settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
-        if (visible.hanViet && settings.cardHanViet !== false && token.hanViet) {
+        if (visible.hanViet && settings.cardHanViet === true && token.hanViet) {
           unit.dataset.hanViet = token.hanViet;
           if (token.hanVietSource === 'character-derived') {
             unit.title = settings.uiLocale === 'en' ? 'Character-derived Hán Việt' : 'Hán Việt ghép từ từng chữ';
@@ -918,7 +919,9 @@ export class TranslationCard {
   private canExplain(): boolean {
     const settings = this.getSettings();
     const host = this.hooks.getSourceHostname?.() ?? this.win.location.hostname;
-    return settings.pageOnlineConsent === true && settings.pageTranslationMode !== 'local_only' &&
+    const consent = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+      ? settings.pageHostedConsent : settings.pageOnlineConsent;
+    return consent === true && settings.pageTranslationMode !== 'local_only' &&
       !isHostnameBlacklisted(host, settings.localOnlySites) &&
       !isHostnameBlacklisted(host, settings.siteBlacklist);
   }
@@ -1050,7 +1053,7 @@ export class TranslationCard {
       this.loadingEl.hidden = true;
 
       if (result.ok) {
-        this.explainButton.hidden = false;
+        this.explainButton.hidden = HOSTED_AI_UNCONFIGURED;
         this.explainButton.disabled = !this.canExplain();
         this.explainButton.textContent = en ? 'Deep Explain · Gemini' : 'Giải thích sâu hơn · Gemini';
         this.currentTranslatedText = result.translatedText;
@@ -1078,7 +1081,8 @@ export class TranslationCard {
             settings.pageTranslationMode === 'local_only' ||
             isHostnameBlacklisted(host, settings.localOnlySites);
           if (!isLocalOnly) {
-            if (settings.pageOnlineConsent !== false) {
+            if (!HOSTED_AI_UNCONFIGURED && (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+                ? settings.pageHostedConsent === true : settings.pageOnlineConsent !== false)) {
               this.translateAiButton.hidden = false;
               this.prioritizeAiButton.hidden = false;
             } else {

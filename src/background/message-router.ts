@@ -127,7 +127,7 @@ export interface BackgroundMessageRouterDeps {
   };
   ai: {
     explainSegment: typeof explainSegmentWithGemini;
-    testGeminiApiKey: typeof testGeminiApiKey;
+    testGeminiApiKey?: typeof testGeminiApiKey;
   };
   storage: {
     getSettings(): Promise<ExtensionSettings>;
@@ -190,13 +190,14 @@ function localizeOfflineEntry(
 function localizeOnlineEntry(
   dictionary: BackgroundMessageRouterDeps['dictionary'],
   entry: Parameters<typeof localizeDictionaryEntry>[0],
-  targetLang: string
+  targetLang: string,
+  signal: AbortSignal
 ) {
   return dictionary.localizeDictionaryEntry(
     entry,
     targetLang,
     async (text, sourceLang) =>
-      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang)).translatedText
+      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang, signal)).translatedText
   );
 }
 
@@ -242,7 +243,10 @@ function createLiveSessionDispatcher(deps: BackgroundMessageRouterDeps): DomainD
   return (message, sender) => {
     switch (message.type) {
       case 'CAPTION_SEGMENT_UPSERT':
-        return deps.liveSession.upsertSegment(message.segment).then(() => ({ ok: true }));
+        return deps.liveSession.upsertSegment({
+          ...message.segment,
+          sourceHost: normalizeSiteHostname(sender.tab?.url || sender.url || '') ?? undefined
+        }).then(() => ({ ok: true }));
 
       case 'RETRY_TRANSLATION':
         return deps.liveSession.retryUntranslatedSegments().then(() => ({ ok: true }));
@@ -273,13 +277,36 @@ function createLiveSessionDispatcher(deps: BackgroundMessageRouterDeps): DomainD
         return deps.sidePanel.openForTab(sender.tab?.id).then(() => ({ ok: true }));
 
       case 'GENERATE_SUMMARY':
+        if (!isSidePanelSender(sender.url, deps.getExtensionUrl('sidepanel.html'))) {
+          return Promise.resolve({ ok: false });
+        }
         return deps.liveSession
-          .generateSummary({ meetingCode: message.meetingCode, sessionId: message.sessionId })
+          .generateSummary({
+            meetingCode: message.meetingCode,
+            sessionId: message.sessionId,
+            confirmed: message.confirmed
+          })
           .then((result) => ({ ok: true, ...result }));
 
       case 'EXPLAIN_SEGMENT':
         return (async () => {
           const settings = await deps.storage.getSettings();
+          if (!isSidePanelSender(sender.url, deps.getExtensionUrl('sidepanel.html'))) {
+            return { ok: false, error: 'Open Duno to explain a caption.' };
+          }
+          if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+            const hosts = message.sourceHosts ?? [];
+            if ((settings.siteBlacklist.length || settings.localOnlySites?.length) &&
+                (!hosts.length || hosts.some(host => !host || isHostBlacklisted(settings, host) ||
+                  isHostBlacklisted({ siteBlacklist: settings.localOnlySites ?? [] }, host)))) {
+              return { ok: false, error: 'Local Only' };
+            }
+            const result = await deps.pageTranslation.coordinate({
+              type: 'TRANSLATE_PAGE_TEXT', requestId: crypto.randomUUID(),
+              text: message.sourceText, explain: true, fromCaptionSurface: true
+            }, settings, hosts[0]);
+            return result.ok ? { ok: true, explanation: result.translatedText } : result;
+          }
           const explanation = await deps.ai.explainSegment(
             message.sourceText,
             message.contextText,
@@ -365,8 +392,36 @@ function createLiveSessionDispatcher(deps: BackgroundMessageRouterDeps): DomainD
   };
 }
 
+let lookupController = new AbortController();
+
+export function cancelOnlineLookups(): void {
+  lookupController.abort();
+  lookupController = new AbortController();
+}
+
+// Chrome can report different hosts for a frame and the top-level tab.
+// A block on either takes precedence over Local Only, then ordinary access.
+function policyHost(settings: ExtensionSettings, tab: string | null, frame: string | null): string | null {
+  if (!tab || !frame || tab === frame) return tab || frame;
+  if (isHostBlacklisted(settings, tab)) return tab;
+  if (isHostBlacklisted(settings, frame)) return frame;
+  return isHostBlacklisted({ siteBlacklist: settings.localOnlySites ?? [] }, frame) ? frame : tab;
+}
+
+function canTranslateLookup(settings: ExtensionSettings, sender: chrome.runtime.MessageSender): boolean {
+  if (settings.pageOnlineConsent !== true || settings.pageTranslationMode === 'local_only') return false;
+  const host = policyHost(settings, normalizeSiteHostname(sender.tab?.url || ''),
+    normalizeSiteHostname(sender.url || ''));
+  if (!host) return !settings.localOnlySites?.length && !settings.siteBlacklist?.length;
+  return !isHostBlacklisted(settings, host) &&
+    !isHostBlacklisted({ siteBlacklist: settings.localOnlySites ?? [] }, host);
+}
+
 function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): DomainDispatcher {
   return (message, sender) => {
+    // Capture before awaiting storage or dictionary assets so an old permission
+    // cannot start a new request after the user revokes it.
+    const signal = lookupController.signal;
     switch (message.type) {
       case 'OPEN_DICTIONARY_DETAILS':
         return (async () => {
@@ -395,7 +450,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
             .lookupCaptionDictionary(message.word, message.candidates, uiLocale)
             .catch(() => undefined);
           if (dictionaryEntry) {
-            if (message.offlineOnly) {
+            if (message.offlineOnly || !canTranslateLookup(settings, sender)) {
               const offlineEntry = targetLang.startsWith('vi')
                 ? dictionaryEntry
                 : await localizeOfflineEntry(deps.dictionary, dictionaryEntry, targetLang);
@@ -404,17 +459,18 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
             const localized = await localizeOnlineEntry(
               deps.dictionary,
               dictionaryEntry,
-              targetLang
+              targetLang,
+              signal
             );
             return { ok: true, ...localized };
           }
-          if (message.offlineOnly) {
+          if (message.offlineOnly || !canTranslateLookup(settings, sender)) {
             const character = await deps.dictionary
               .lookupCharacterEntry(message.word)
               .catch(() => undefined);
             return character ? { ok: true, character } : { ok: false, error: 'Not found' };
           }
-          const res = await deps.dictionary.lookupChineseWordMeaning(message.word, targetLang);
+          const res = await deps.dictionary.lookupChineseWordMeaning(message.word, targetLang, signal);
           return { ok: true, ...res };
         })();
 
@@ -441,11 +497,12 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
         return (async () => {
           const settings = await deps.storage.getSettings();
           const targetLang = message.targetLang || settings.targetLang || 'en';
+          if (!canTranslateLookup(settings, sender)) return { ok: false, error: 'Local Only' };
           const senses = await deps.dictionary.translateDictionarySenses(
             message.word,
             message.pinyin,
             async (text) =>
-              (await deps.dictionary.translateGoogleFast(text, targetLang, false, 'en'))
+              (await deps.dictionary.translateGoogleFast(text, targetLang, false, 'en', signal))
                 .translatedText
           );
           return { ok: true, senses };
@@ -464,11 +521,13 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
             words,
             targetLang,
             async (batchWords, lang) => {
+              if (!canTranslateLookup(settings, sender)) return [];
               const res = await deps.dictionary.translateGoogleFast(
                 batchWords.join('\n'),
                 lang,
                 false,
-                'zh-TW'
+                'zh-TW',
+                signal
               );
               return res.translatedText
                 .split(/\r?\n/)
@@ -487,11 +546,11 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
           const result = await deps.dictionary.lookupDictionaryDetails(message.query, uiLocale);
           const entry = !result.entry
             ? undefined
-            : targetLang.startsWith('en')
+            : targetLang.startsWith('en') || !canTranslateLookup(settings, sender)
               ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
               : targetLang.startsWith('vi')
                 ? result.entry
-                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang);
+                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang, signal);
           return { ok: true, ...result, ...(entry ? { entry } : {}) };
         })();
 
@@ -565,10 +624,11 @@ function createPageTranslationDispatcher(deps: BackgroundMessageRouterDeps): Dom
     switch (message.type) {
       case 'TRANSLATE_PAGE_TEXT':
         return (async () => {
-          const site =
-            normalizeSiteHostname(sender.tab?.url || sender.url || '') ||
-            normalizeSiteHostname((await deps.tabs.findActiveTab())?.url || '');
+          const frame = normalizeSiteHostname(sender.url || '');
+          let tab = normalizeSiteHostname(sender.tab?.url || '');
+          if (!tab && !frame) tab = normalizeSiteHostname((await deps.tabs.findActiveTab())?.url || '');
           const settings = await deps.storage.getSettings();
+          const site = policyHost(settings, tab, frame);
           const forward = (update: RuntimeMessage) =>
             deps.pageTranslation.forwardToSender(sender.tab?.id, update);
           return deps.pageTranslation.coordinate(
@@ -769,30 +829,31 @@ function createContentSettingsAndNotebookDispatcher(
   deps: BackgroundMessageRouterDeps
 ): DomainDispatcher {
   return (message, sender) => {
-    switch (message.type) {
-      case 'TEST_GEMINI_KEY':
-        return (async () => {
-          if (!isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
-            return { ok: false };
-          }
-          const key = (await deps.storage.getSettings()).geminiKeys?.find(
-            (item) => item.id === message.keyId && item.enabled
-          );
-          if (!key) {
-            return { ok: false, error: 'Enable a saved key.', latencyMs: 0 };
-          }
-          const started = Date.now();
-          try {
-            return await deps.ai.testGeminiApiKey(key.apiKey, message.model);
-          } catch (error) {
-            return {
-              ok: false,
-              error: error instanceof Error ? error.message : 'Check connectivity.',
-              latencyMs: Date.now() - started
-            };
-          }
-        })();
+    if ((typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) && message.type === 'TEST_GEMINI_KEY') {
+      return (async () => {
+        if (!deps.ai.testGeminiApiKey || !isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
+          return { ok: false };
+        }
+        const key = (await deps.storage.getSettings()).geminiKeys?.find(
+          (item) => item.id === message.keyId && item.enabled
+        );
+        if (!key) {
+          return { ok: false, error: 'Enable a saved key.', latencyMs: 0 };
+        }
+        const started = Date.now();
+        try {
+          return await deps.ai.testGeminiApiKey(key.apiKey, message.model);
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : 'Check connectivity.',
+            latencyMs: Date.now() - started
+          };
+        }
+      })();
+    }
 
+    switch (message.type) {
       case 'PREPARE_NOTEBOOKLM':
         return (async () => {
           // Prefer the exact session snapshot visible in Side Panel so captions are never lost.

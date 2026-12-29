@@ -1,4 +1,4 @@
-import { detectGoogleSourceLang, translateWithGoogle } from '../shared/google-translate';
+import { detectGoogleSourceLang, GoogleHttpError, translateWithGoogle } from '../shared/google-translate';
 import { recordTranslation } from '../shared/translation-history';
 import {
   formatPageTranslationError,
@@ -201,6 +201,7 @@ export async function commitLocalPageTranslation(
   settings: ExtensionSettings,
   hostname = ''
 ): Promise<{ ok: boolean }> {
+  if (isHostnameBlacklisted(hostname, settings.siteBlacklist)) return { ok: false };
   const validation = validatePageTranslationText(message.sourceText);
   const translatedText = (message.translatedText || '').trim();
   if (!validation.ok || !translatedText) {
@@ -299,19 +300,20 @@ export async function coordinatePageTranslation(
   const mode = settings.pageTranslationMode ?? 'auto_local';
   const localOnly = mode === 'local_only' || message.mode === 'local_only' ||
     isHostnameBlacklisted(hostname, settings.localOnlySites);
-  const failure = (code: 'CANCELLED' | 'CONSENT_REQUIRED' | 'OFFLINE' | 'REMOTE_ERROR'): PageTranslationResult =>
+  const failure = (code: 'CANCELLED' | 'CONSENT_REQUIRED' | 'OFFLINE' | 'REMOTE_ERROR' | 'RATE_LIMITED'): PageTranslationResult =>
     ({ ok: false, requestId, code, error: formatPageTranslationError(code, locale) });
   if (isHostnameBlacklisted(hostname, settings.siteBlacklist)) {
     return { ok: false, requestId, code: 'LOCAL_UNAVAILABLE',
       error: locale === 'en' ? 'Site blocked.' : 'Trang web đã bị chặn.' };
   }
 
-  const isHostedMode = Boolean(settings.hostedAiBaseUrl?.trim());
-  const hasOnlineConsent = isHostedMode
+  const isHostedMode = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) ||
+    Boolean(settings.hostedAiBaseUrl?.trim());
+  const hasAiConsent = isHostedMode
     ? settings.pageHostedConsent === true
     : settings.pageOnlineConsent === true;
   const explain = message.explain === true;
-  if (explain && (localOnly || !hasOnlineConsent)) {
+  if (explain && (localOnly || !hasAiConsent)) {
     return failure('CONSENT_REQUIRED');
   }
   // Legacy explicit one-shot Gemini consent never authorizes automatic fallback.
@@ -332,7 +334,11 @@ export async function coordinatePageTranslation(
   );
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
-    : localOnly || !hasOnlineConsent ? orders.local_only : orders[effectiveMode] ?? orders.local_only;
+    : localOnly || (!hasAiConsent && settings.pageOnlineConsent !== true)
+      ? orders.local_only
+      : (orders[effectiveMode] ?? orders.local_only).filter(provider =>
+          provider === 'local_translator' ||
+          (provider === 'google' ? settings.pageOnlineConsent === true : hasAiConsent));
   const controller = new AbortController();
   const signal = controller.signal;
   activeControllers.set(requestId, controller);
@@ -424,8 +430,9 @@ export async function coordinatePageTranslation(
               targetLanguage,
               providerLabel: formatPageTranslationProviderLabel(provider, locale)
             };
-          } catch {
-            last = failure('REMOTE_ERROR');
+          } catch (error) {
+            last = failure(error instanceof GoogleHttpError && error.status === 429
+              ? 'RATE_LIMITED' : 'REMOTE_ERROR');
           }
         }
       }
@@ -466,7 +473,7 @@ export async function coordinatePageTranslation(
       return { ...last, providerLabel: last.providerLabel + ' · ' + (Date.now() - started) + ' ms' };
     }
     if (localFailure && !localFailure.ok) {
-      return { ...localFailure, canOfferRemoteFallback: !localOnly && settings.pageOnlineConsent === undefined };
+      return { ...localFailure, canOfferRemoteFallback: !isHostedMode && !localOnly && settings.pageOnlineConsent === undefined };
     }
     return last;
   } finally {

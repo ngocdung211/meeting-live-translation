@@ -3,6 +3,7 @@ import {
   buildTeamsCaptionFixtureHtml,
   buildZoomCaptionFixtureHtml,
   launchExtensionContext,
+  launchHostedFixture,
   startFixtureServer,
   type ExtensionTestContext,
   type FixtureServer
@@ -130,12 +131,25 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     });
   }
 
+  async function toggleCaptionConsent(enabled: boolean) {
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await panel.locator('#top-tab-settings').click();
+    const consent = panel.locator('#caption-online-consent');
+    await consent.setChecked(enabled);
+    await expect.poll(() => panel.evaluate(async () =>
+      (await chrome.storage.local.get('mbt_settings_v1')).mbt_settings_v1.captionOnlineConsent
+    )).toBe(enabled);
+    await panel.close();
+  }
+
   test('Meet Chinese caption replay during video presentation', async () => {
     const page = await context.newPage();
     const url = 'https://meet.google.com/abc-defg-hij';
     await page.route(url, route => route.fulfill({contentType: 'text/html',
       body: '<video autoplay muted width="640"></video><div role="region" aria-label="Captions"></div>'}));
     const worker = context.serviceWorkers()[0];
+    await toggleCaptionConsent(true);
     await worker.evaluate(() => {
       const original = globalThis.fetch;
       Object.assign(globalThis, { restoreReplay: () => { globalThis.fetch = original; } });
@@ -204,6 +218,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     } finally {
       await page.close();
       await worker.evaluate(() => (globalThis as any).restoreReplay());
+      await toggleCaptionConsent(false);
     }
   });
 
@@ -219,6 +234,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       </main>`
     }));
     // Keep the caption pipeline deterministic without contacting translation providers.
+    await toggleCaptionConsent(true);
     await worker.evaluate(() => {
       const original = globalThis.fetch;
       Object.assign(globalThis, { restoreCaptionFetch: () => { globalThis.fetch = original; } });
@@ -309,6 +325,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     } finally {
       await page.close();
       await worker.evaluate(() => (globalThis as typeof globalThis & {restoreCaptionFetch(): void}).restoreCaptionFetch());
+      await toggleCaptionConsent(false);
     }
   });
 
@@ -446,6 +463,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await card.getByText('Hán Việt', {exact: true}).click();
       await words.first().click();
       await expect(lookup).toBeVisible();
+      await expect(lookup.locator('.mbt-lookup-hanviet-value')).toBeVisible();
       await lookup.locator('.mbt-lookup-save-vocab').click();
       await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
       await lookup.locator('.mbt-lookup-close').click();
@@ -1077,8 +1095,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(consent).toBeVisible();
     await expect(warning).toBeHidden();
 
-    // Switching to ai_first without consent immediately shows inline warning
-    await mode.selectOption('ai_first');
+    // An online-first choice needs consent even when hosted AI is unavailable.
+    await mode.selectOption('google_first');
     await expect(warning).toBeVisible();
 
     // Checking consent immediately hides inline warning
@@ -1116,81 +1134,62 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test('TranslationCard renders 3-section AI output in light/dark themes and unclipped local action bar', async () => {
-    const worker = context.serviceWorkers()[0];
-    const previous = await worker.evaluate(async () => {
-      const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
-      await chrome.storage.local.set({
-        mbt_settings_v1: {
-          ...settings,
-          pageTranslationMode: 'ai_first',
-          pageOnlineConsent: true,
-          pageHostedConsent: true,
-          hostedAiBaseUrl: 'https://fixture.workers.dev',
-          pageTranslationIncludeStudy: true,
-          pageTranslationCacheEnabled: false,
-          localOnlySites: [],
-          geminiKeys: [{ id: 'e2e-key', name: 'E2E', apiKey: 'test-key-e2e', enabled: true }],
-          liveModel: 'gemini-3.1-flash-lite',
-          fallbackLiveModel: 'none'
-        }
-      });
-
-      const originalFetch = globalThis.fetch;
-      const originalSendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
-      Object.assign(globalThis, {
-        restoreTrCardE2E: () => {
-          globalThis.fetch = originalFetch;
-          chrome.runtime.sendMessage = originalSendMessage;
-        }
-      });
-
-      globalThis.fetch = async (input, init) => {
-        if (String(input).startsWith('https://fixture.workers.dev/v1/ai/translate')) {
-          return Response.json({
-            ok: true,
-            translatedText: 'Ngành bán dẫn của Đài Loan phát triển rất nhanh.',
-            vocab: [
-              { word: '半導體', pinyin: 'bàn dǎo tǐ', meaning: 'chất bán dẫn' },
-              { word: '發展', pinyin: 'fā zhǎn', meaning: 'phát triển' }
-            ],
-            nuance: 'Nhấn mạnh tốc độ tăng trưởng vượt trội.'
-          });
-        }
-        if (String(input).includes('generativelanguage.googleapis.com')) {
-          const sse = [
-            'data: {"candidates":[{"content":{"parts":[{"text":"[TRANSLATION]\\nNgành bán dẫn của Đài Loan phát triển rất nhanh.\\n[VOCAB]\\n- 半導體 (bàn dǎo tǐ): chất bán dẫn\\n- 發展 (fā zhǎn): phát triển\\n[NUANCE]\\nNhấn mạnh tốc độ tăng trưởng vượt trội."}]}}]}',
-            '',
-            ''
-          ].join('\n');
-          return new Response(sse, {
-            status: 200,
-            headers: { 'Content-Type': 'text/event-stream' }
-          });
-        }
-        return originalFetch(input, init);
-      };
-
-      chrome.runtime.sendMessage = (async (msg: { type?: string; requestId?: string; text?: string }) => {
-        if (msg?.type === 'OFFSCREEN_TRANSLATE_PAGE' || msg?.type === 'SIDEPANEL_LOCAL_TRANSLATE') {
-          return {
-            ok: true,
-            requestId: msg.requestId ?? 'e2e-local',
-            sourceText: msg.text ?? '',
-            translatedText: 'Bản dịch trên thiết bị.',
-            provider: 'local_translator',
-            providerLabel: 'Local Translator (Trên thiết bị)',
-            sourceLanguage: 'zh-Hant',
-            targetLanguage: 'vi'
-          };
-        }
-        return originalSendMessage(msg as Parameters<typeof chrome.runtime.sendMessage>[0]);
-      }) as typeof chrome.runtime.sendMessage;
-
-      return settings;
-    });
-
-    const page = await context.newPage();
+    const hosted = await launchHostedFixture(['http://127.0.0.1/*']);
     try {
+      const { context, remoteRequests } = hosted;
+      const worker = context.serviceWorkers()[0];
+      await worker.evaluate(async () => {
+        const { mbt_settings_v1: settings } = await chrome.storage.local.get('mbt_settings_v1');
+        await chrome.storage.local.set({
+          mbt_settings_v1: {
+            ...settings,
+            pageTranslationMode: 'ai_first',
+            pageOnlineConsent: true,
+            pageHostedConsent: true,
+            pageConsentOrigin: 'https://fixture.workers.dev',
+            pageTranslationIncludeStudy: true,
+            pageTranslationCacheEnabled: false,
+            localOnlySites: []
+          }
+        });
+
+        const originalFetch = globalThis.fetch;
+        const originalSendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
+
+        globalThis.fetch = async (input, init) => {
+          if (String(input).startsWith('https://fixture.workers.dev/v1/ai/translate')) {
+            return Response.json({
+              ok: true,
+              translatedText: 'Ngành bán dẫn của Đài Loan phát triển rất nhanh.',
+              vocab: [
+                { word: '半導體', pinyin: 'bàn dǎo tǐ', meaning: 'chất bán dẫn' },
+                { word: '發展', pinyin: 'fā zhǎn', meaning: 'phát triển' }
+              ],
+              nuance: 'Nhấn mạnh tốc độ tăng trưởng vượt trội.'
+            });
+          }
+          if (String(input).startsWith('chrome-extension:')) return originalFetch(input, init);
+          throw new Error('Unexpected provider');
+        };
+
+        chrome.runtime.sendMessage = (async (msg: { type?: string; requestId?: string; text?: string }) => {
+          if (msg?.type === 'OFFSCREEN_TRANSLATE_PAGE' || msg?.type === 'SIDEPANEL_LOCAL_TRANSLATE') {
+            return {
+              ok: true,
+              requestId: msg.requestId ?? 'e2e-local',
+              sourceText: msg.text ?? '',
+              translatedText: 'Bản dịch trên thiết bị.',
+              provider: 'local_translator',
+              providerLabel: 'Local Translator (Trên thiết bị)',
+              sourceLanguage: 'zh-Hant',
+              targetLanguage: 'vi'
+            };
+          }
+          return originalSendMessage(msg as Parameters<typeof chrome.runtime.sendMessage>[0]);
+        }) as typeof chrome.runtime.sendMessage;
+
+      });
+      const page = await context.newPage();
       await page.setViewportSize({ width: 420, height: 760 });
       await page.emulateMedia({ colorScheme: 'light' });
       await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
@@ -1278,12 +1277,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
 
       expect(remoteRequests).toEqual([]);
     } finally {
-      await page.close();
-      await worker.evaluate(async (settings) => {
-        (globalThis as typeof globalThis & { restoreTrCardE2E?: () => void }).restoreTrCardE2E?.();
-        if (settings) await chrome.storage.local.set({ mbt_settings_v1: settings });
-        else await chrome.storage.local.remove('mbt_settings_v1');
-      }, previous);
+      await hosted.close();
     }
   });
 
@@ -1401,8 +1395,13 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test('offline English LookupPopup shows CC-CEDICT English meanings with zero remote calls and no Vietnamese examples', async () => {
-    const page = await context.newPage();
+    // Earlier layout checks deliberately change the card reading preferences.
+    const fresh = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
     try {
+      const page = await fresh.context.newPage();
+      await expect.poll(() => fresh.context.serviceWorkers()[0].evaluate(async () =>
+        (await chrome.scripting.getRegisteredContentScripts({ ids: ['mbt-web-learning'] })).length
+      )).toBe(1);
       await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
       await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
 
@@ -1424,6 +1423,12 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(lookupPopup).toContainText('潛力');
       await expect(lookupPopup).toContainText('qián lì');
       await expect(lookupPopup.locator('h4 .mbt-lookup-tag').first()).toHaveText('English definitions');
+
+      const reading = lookupPopup.locator('.mbt-lookup-hanviet-value');
+      await expect(reading).toBeHidden();
+      await lookupPopup.locator('.mbt-lookup-hanviet > summary').click();
+      await expect(reading).toBeVisible();
+      await expect(reading).toHaveText('tiềm lực');
 
       const sensesText = await lookupPopup.locator('.mbt-lookup-result > ol').allTextContents();
       expect(sensesText.join(' ')).toMatch(/potential|capacity/i);
@@ -1462,9 +1467,9 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(lookupPopup.locator('.mbt-lookup-lexical-details > summary')).toHaveText('Synonyms');
       await page.keyboard.up('Alt');
 
-      expect(remoteRequests).toEqual([]);
+      expect(fresh.remoteRequests).toEqual([]);
     } finally {
-      await page.close();
+      await fresh.close();
     }
   });
 

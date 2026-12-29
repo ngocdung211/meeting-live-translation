@@ -672,8 +672,8 @@ describe('WebLearningController & initWebLearning — live Reading Mode & Lookup
     await flush();
 
     // Another host's Reading Mode does not affect example.org
-    expect(ctrl?.getReadingMode()).toBe('off');
-    expect(p.querySelectorAll('ruby')).toHaveLength(0);
+    expect(ctrl?.getReadingMode()).toBe('pinyin');
+    expect(p.querySelectorAll('ruby')).toHaveLength(1);
 
     // Side Panel toggles example.org to Pinyin live
     onMessageListener?.({

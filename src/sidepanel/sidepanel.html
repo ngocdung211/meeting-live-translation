@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Meeting Live Translation</title>
+    <title>Duno — Meeting Live Translation</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
@@ -227,6 +227,15 @@
 
       <div id="transcript-list" class="transcript-list">
         <div id="transcript-empty-state" class="empty-state">
+          <details id="quick-start" open>
+            <summary data-i18n="quickTitle">Bắt đầu với Duno</summary>
+            <p data-i18n="quickRead"></p>
+            <p data-i18n="quickTranslate"></p>
+            <div class="quick-actions">
+              <button id="quick-word" type="button" class="btn btn-primary" data-i18n="quickWord"></button>
+              <button id="quick-skip" type="button" class="btn" data-i18n="quickSkip"></button>
+            </div>
+          </details>
           <p id="transcript-empty-text" data-i18n="emptyTranscript">
             Chưa có phụ đề nào. Bật phụ đề (CC) trên Google Meet, Teams Web hoặc Zoom Web, hoặc thử đoạn mẫu bên dưới.
           </p>
@@ -367,24 +376,35 @@
             </label>
             <select id="sel-translation-mode" class="row-select">
               <option value="google_free">Google Translate</option>
-              <option value="hybrid">Google + AI (Gemma / Gemini)</option>
+              <option value="hybrid">Google Translate + Duno</option>
             </select>
           </div>
 
+          <p id="hosted-unavailable" class="inline-status hidden" role="status" data-i18n="hostedUnavailable"></p>
+          <p class="model-hint" data-i18n="onlinePrivacy"></p>
+          <label class="checkbox-row" for="caption-online-consent">
+            <input id="caption-online-consent" type="checkbox" />
+            <span data-i18n="captionOnlineConsent"></span>
+          </label>
+          <p id="consent-save-error" class="inline-status warn hidden" role="alert"></p>
           <p id="engine-save-status" class="inline-status hidden" role="status"></p>
           <div class="row-item" id="page-translation-settings-group">
             <label class="row-label" for="sel-page-translation-mode" data-i18n="lblPageTranslationMode">
               Chế độ dịch trang
             </label>
             <select id="sel-page-translation-mode" class="row-select">
-              <option value="ai_first">AI First · AI → Google → Local</option>
-              <option value="google_first">Google First · Google → AI</option>
-              <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị (+ Gemini từ xa khi cần)</option>
+              <option value="ai_first" data-i18n="pageModeHosted">Duno</option>
+              <option value="google_first" data-i18n="pageModeGoogle">Google Translate</option>
+              <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị</option>
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
             <label class="checkbox-row page-online-consent-row" for="page-online-consent">
               <input type="checkbox" id="page-online-consent" />
               <span data-i18n="pageOnlineConsent"></span>
+            </label>
+            <label class="checkbox-row page-online-consent-row" for="page-hosted-consent">
+              <input type="checkbox" id="page-hosted-consent" />
+              <span data-i18n="pageHostedConsent"></span>
             </label>
             <p id="page-online-consent-warning" class="inline-status page-consent-warning hidden" role="status" data-i18n="pageOnlineConsentWarning">
               Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.
@@ -457,7 +477,7 @@
                     Ẩn đến cấp
                   </label>
                   <select id="sel-hide-pinyin-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
+                    <option value="0" data-i18n="presetShowAll">Hiện tất cả</option>
                     <option value="150">HSK 1 (150)</option>
                     <option value="300">HSK 2 (300)</option>
                     <option value="600">HSK 3 (600)</option>
@@ -469,9 +489,9 @@
                 </div>
                 <div class="slider-with-num">
                   <label class="sr-only" for="rng-hide-pinyin" data-i18n="lblHidePinyinThreshold">Ngưỡng ẩn Pinyin</label>
-                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="150" />
+                  <input id="rng-hide-pinyin" type="range" min="0" max="5000" step="25" value="0" />
                   <label class="sr-only" for="inp-hide-pinyin" data-i18n="lblHidePinyinNumber">Giá trị ngưỡng ẩn Pinyin</label>
-                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="150" />
+                  <input id="inp-hide-pinyin" type="number" min="0" max="5000" step="10" value="0" />
                 </div>
               </div>
           <label id="row-show-inline-gloss" class="row-item clickable" for="chk-show-inline-gloss">
@@ -484,7 +504,7 @@
                     Ẩn nghĩa ngắn từ quen
                   </label>
                   <select id="sel-hide-lookup-preset" class="mini-select">
-                    <option value="0">0 (HSK 0)</option>
+                    <option value="0" data-i18n="presetShowAll">Hiện tất cả</option>
                     <option value="150">HSK 1 (150)</option>
                     <option value="300">HSK 2 (300)</option>
                     <option value="600">HSK 3 (600)</option>
@@ -496,9 +516,9 @@
                 </div>
                 <div class="slider-with-num">
                   <label class="sr-only" for="rng-hide-lookup" data-i18n="lblHideLookupThreshold">Ngưỡng ẩn nghĩa ngắn</label>
-                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="150" />
+                  <input id="rng-hide-lookup" type="range" min="0" max="5000" step="25" value="0" />
                   <label class="sr-only" for="inp-hide-lookup" data-i18n="lblHideLookupNumber">Giá trị ngưỡng ẩn nghĩa ngắn</label>
-                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="150" />
+                  <input id="inp-hide-lookup" type="number" min="0" max="5000" step="10" value="0" />
                 </div>
               </div>
       </section>
@@ -884,9 +904,6 @@
             </button>
           </div>
           <p id="translation-cache-status" class="inline-status sub-box no-border" role="status"></p>
-          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
-            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
-          </p>
           <label class="row-item clickable" for="chk-settings-vocab-capture-url">
             <span class="row-label" data-i18n="lblVocabCaptureUrl">Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)</span>
             <input type="checkbox" id="chk-settings-vocab-capture-url" />
@@ -920,6 +937,9 @@
       </details>
       <details id="ai-settings">
         <summary data-i18n="aiGroup"></summary>
+          <p id="gemini-vault-notice" class="model-hint sub-box" data-i18n="geminiVaultNotice">
+            Lưu ý bảo mật: API Key chỉ được lưu cục bộ trong <code>chrome.storage.local</code> (không phải két bảo mật phần cứng / vault) và chỉ dùng từ tiến trình nền, không bao giờ gửi xuống trang web.
+          </p>
           <div id="gemini-config-group" class="sub-box">
             <label class="sr-only" for="inp-api-key">API Key</label>
             <div class="input-group">
@@ -973,7 +993,7 @@
                   placeholder="Chủ đề họp / từ chuyên ngành (tuỳ chọn)"
                 />
                 <div class="model-hint" data-i18n="modelQuotaHint">
-                  Khuyên dùng: <b>Gemma 4 31B</b> làm model chính (30 RPM, 14.4K lượt/ngày) + <b>Gemini 3.1 Flash Lite</b> dự phòng. Luôn hiện Google Translate trước rồi AI tinh chỉnh mượt sau.
+                  Duno tự chọn dịch vụ dịch.
                 </div>
               </div>
             </section>
@@ -1090,7 +1110,7 @@
             Dịch (Trên thiết bị)
           </button>
           <button id="btn-translate-remote" type="button" class="btn btn-sm" data-i18n="btnTranslateRemote">
-            Dịch Gemini (Từ xa)
+            Dịch trực tuyến
           </button>
           <button id="btn-translate-clear" type="button" class="btn btn-sm" data-i18n="btnClear">
             Xoá
@@ -1119,11 +1139,11 @@
 
         <div id="translate-remote-prompt" class="translate-prompt translate-prompt-warn hidden" role="region">
           <p class="translate-prompt-text" data-i18n="translateRemoteConsentDesc">
-            Trình dịch trên thiết bị chưa sẵn sàng. Bạn có muốn gửi đoạn văn này tới Gemini API (sử dụng API Key đã cấu hình) không?
+            Gửi đoạn văn này và bối cảnh dịch tới Google Gemini? Chỉ dùng nội dung công khai.
           </p>
           <div class="translate-prompt-actions">
             <button id="btn-translate-remote-confirm" type="button" class="btn btn-sm" data-i18n="btnTranslateRemoteConfirm">
-              Cho phép dịch qua Gemini (Từ xa)
+              Cho phép dịch lần này
             </button>
           </div>
         </div>

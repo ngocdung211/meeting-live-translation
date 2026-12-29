@@ -19,7 +19,7 @@ import {
 } from '../shared/types';
 import { createCurrentSiteBar } from './current-site-bar';
 import { createDictionaryTab } from './dictionary-view';
-import { applyUiLocaleDom } from './i18n';
+import { applyUiLocaleDom, languageLabel } from './i18n';
 import {
   createLiveCaptionsTab,
   groupSegmentsForReading,
@@ -37,7 +37,6 @@ import {
 export { groupSegmentsForReading, safeCopyText, sortNotebooksForPicker };
 
 function populateLanguageDropdowns(s: ExtensionSettings): void {
-  const isEn = s.uiLocale === 'en';
   const srcSel = document.getElementById('sel-source-lang') as HTMLSelectElement;
   const tgtSel = document.getElementById('sel-target-lang') as HTMLSelectElement;
 
@@ -45,7 +44,7 @@ function populateLanguageDropdowns(s: ExtensionSettings): void {
   for (const lang of SOURCE_LANGUAGES) {
     const opt = document.createElement('option');
     opt.value = lang.code;
-    opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+    opt.textContent = languageLabel(lang, s.uiLocale);
     srcSel.appendChild(opt);
   }
   srcSel.value = s.sourceLang || 'zh-TW';
@@ -54,7 +53,7 @@ function populateLanguageDropdowns(s: ExtensionSettings): void {
   for (const lang of TARGET_LANGUAGES) {
     const opt = document.createElement('option');
     opt.value = lang.code;
-    opt.textContent = isEn ? lang.labelEn : lang.labelVi;
+    opt.textContent = languageLabel(lang, s.uiLocale);
     tgtSel.appendChild(opt);
   }
   tgtSel.value = s.targetLang || 'vi';
@@ -271,6 +270,26 @@ export async function bootstrapSidePanel(): Promise<void> {
     await saveSettings({ uiLocale: nextLocale });
   });
 
+  const guide = document.querySelector<HTMLDetailsElement>('#quick-start');
+  if (guide) {
+    const preference = 'dunoQuickStartClosed';
+    guide.open = !localStorage.getItem(preference);
+    guide.addEventListener('toggle', () => {
+      if (guide.open) localStorage.removeItem(preference);
+      else localStorage.setItem(preference, '1');
+    });
+    document.getElementById('quick-skip')?.addEventListener('click', () => {
+      guide.open = false;
+      guide.querySelector('summary')?.focus();
+    });
+    document.getElementById('quick-word')?.addEventListener('click', () => {
+      store.setActiveTab('dictionary');
+      const input = document.querySelector<HTMLInputElement>('#inp-dict-search')!;
+      if (!input.value.trim()) input.value = '潛力';
+      document.getElementById('btn-dict-search')?.click();
+      input.select();
+    });
+  }
   dictionaryTab.setup();
   vocabularyTab.setup();
   liveTab.setup();

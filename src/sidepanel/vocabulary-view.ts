@@ -1,3 +1,4 @@
+import { usesTraditionalChinese } from './i18n';
 import { speakWithNotice } from '../shared/speech';
 import { formatLocalDateYYYYMMDD, saveSettings } from '../shared/storage';
 import type { ExtensionSettings, RuntimeMessage, VocabularyItem } from '../shared/types';
@@ -56,6 +57,7 @@ export function renderVocabularyList(
   const doc = container.ownerDocument;
   const settings = callbacks.getSettings();
   const en = settings.uiLocale === 'en';
+  const zh = usesTraditionalChinese(settings.uiLocale);
   container.replaceChildren();
 
   if (items.length === 0) {
@@ -64,11 +66,11 @@ export function renderVocabularyList(
     empty.className = 'empty-state';
     const p = doc.createElement('p');
     if (query.trim() && totalCount > 0) {
-      p.textContent = en
+      p.textContent = zh ? `找不到符合「${query.trim()}」的字詞。` : en
         ? `No Vocabulary Items match "${query.trim()}".`
         : `Không tìm thấy từ vựng khớp "${query.trim()}".`;
     } else {
-      p.textContent = en
+      p.textContent = zh ? '尚未儲存任何字詞。在網頁或即時字幕中查詞時，按 ☆ 就能加入單字本。' : en
         ? 'No saved vocabulary yet. Click the ☆ button in any Lookup Popup (on webpages or live captions) to save Vocabulary Items here.'
         : 'Chưa có từ vựng nào được lưu. Bấm nút ☆ trong cửa sổ tra từ (trên trang web hoặc phụ đề) để lưu từ vào đây.';
     }
@@ -131,8 +133,8 @@ export function renderVocabularyList(
     speakBtn.type = 'button';
     speakBtn.className = 'mini-btn vocab-speak-btn';
     speakBtn.textContent = '🔊';
-    speakBtn.setAttribute('aria-label', en ? `Pronounce ${item.word}` : `Phát âm ${item.word}`);
-    speakBtn.title = en ? 'Pronounce' : 'Phát âm';
+    speakBtn.setAttribute('aria-label', zh ? `朗讀「${item.word}」` : en ? `Pronounce ${item.word}` : `Phát âm ${item.word}`);
+    speakBtn.title = zh ? '朗讀' : en ? 'Pronounce' : 'Phát âm';
     speakBtn.addEventListener('click', () =>
       speakVocabularyWord(item, callbacks.getSettings(), callbacks.noticeEl)
     );
@@ -140,14 +142,14 @@ export function renderVocabularyList(
     const detailsBtn = doc.createElement('button');
     detailsBtn.type = 'button';
     detailsBtn.className = 'mini-btn vocab-details-btn';
-    detailsBtn.textContent = en ? 'Details' : 'Chi tiết';
+    detailsBtn.textContent = zh ? '詳細資料' : en ? 'Details' : 'Chi tiết';
     detailsBtn.addEventListener('click', () => callbacks.onOpenDetails(item));
 
     const removeBtn = doc.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'mini-btn vocab-remove-btn';
-    removeBtn.textContent = en ? 'Remove' : 'Xoá';
-    removeBtn.setAttribute('aria-label', en ? `Remove ${item.word}` : `Xoá ${item.word}`);
+    removeBtn.textContent = zh ? '移除' : en ? 'Remove' : 'Xoá';
+    removeBtn.setAttribute('aria-label', zh ? `移除「${item.word}」` : en ? `Remove ${item.word}` : `Xoá ${item.word}`);
     removeBtn.addEventListener('click', () => callbacks.onRemove(item.id));
 
     actions.append(speakBtn, detailsBtn, removeBtn);
@@ -211,16 +213,17 @@ export function renderVocabularyImportPreview(
   container.classList.remove('hidden');
   container.replaceChildren();
 
+  const zh = en && usesTraditionalChinese('en');
   const title = doc.createElement('div');
   title.className = 'vocab-preview-title';
-  title.textContent = en
+  title.textContent = zh ? `匯入預覽 · ${filename}（${preview.format.toUpperCase()}）` : en
     ? `Import preview · ${filename} (${preview.format.toUpperCase()})`
     : `Xem trước nhập dữ liệu · ${filename} (${preview.format.toUpperCase()})`;
 
   const summary = doc.createElement('div');
   summary.id = 'vocab-import-summary';
   summary.className = 'vocab-preview-summary';
-  summary.textContent = en
+  summary.textContent = zh ? `共 ${preview.totalRows} 筆 · 新增 ${preview.validItems.length} 筆 · 略過 ${preview.duplicateCount} 筆重複資料 · ${preview.errorCount} 筆錯誤` : en
     ? `Total rows: ${preview.totalRows} · New: ${preview.validItems.length} · Duplicates skipped: ${preview.duplicateCount} · Errors: ${preview.errorCount}`
     : `Tổng dòng: ${preview.totalRows} · Thêm mới: ${preview.validItems.length} · Trùng bỏ qua: ${preview.duplicateCount} · Lỗi: ${preview.errorCount}`;
 
@@ -233,7 +236,7 @@ export function renderVocabularyImportPreview(
     for (const err of preview.errors.slice(0, 10)) {
       const li = doc.createElement('li');
       li.textContent = err.row > 0
-        ? en
+        ? zh ? `第 ${err.row} 列：${err.message}` : en
           ? `Row ${err.row}: ${err.message}`
           : `Dòng ${err.row}: ${err.message}`
         : err.message;
@@ -241,7 +244,7 @@ export function renderVocabularyImportPreview(
     }
     if (preview.errors.length > 10) {
       const more = doc.createElement('li');
-      more.textContent = en
+      more.textContent = zh ? `另有 ${preview.errors.length - 10} 筆錯誤` : en
         ? `…and ${preview.errors.length - 10} more error(s)`
         : `…và ${preview.errors.length - 10} lỗi khác`;
       errList.appendChild(more);
@@ -257,7 +260,7 @@ export function renderVocabularyImportPreview(
   confirmBtn.type = 'button';
   confirmBtn.className = 'btn btn-primary btn-sm';
   confirmBtn.disabled = !preview.canImport;
-  confirmBtn.textContent = en
+  confirmBtn.textContent = zh ? `匯入 ${preview.validItems.length} 個字詞` : en
     ? `Import ${preview.validItems.length} item(s)`
     : `Nhập ${preview.validItems.length} từ`;
   confirmBtn.addEventListener('click', () => callbacks.onConfirm());
@@ -266,7 +269,7 @@ export function renderVocabularyImportPreview(
   cancelBtn.id = 'btn-vocab-import-cancel';
   cancelBtn.type = 'button';
   cancelBtn.className = 'btn btn-sm';
-  cancelBtn.textContent = en ? 'Cancel' : 'Huỷ';
+  cancelBtn.textContent = zh ? '取消' : en ? 'Cancel' : 'Huỷ';
   cancelBtn.addEventListener('click', () => callbacks.onCancel());
 
   actions.append(confirmBtn, cancelBtn);
@@ -431,7 +434,7 @@ export function createVocabularyTab(
     const count = Number(res.itemCount ?? vocabItems.length);
     showVocabularyNotice(
       noticeEl,
-      en
+      usesTraditionalChinese(store.getLocale()) ? `已將 ${count} 個字詞匯出至 ${filename}。` : en
         ? `Exported ${count} item(s) to ${filename}.`
         : `Đã xuất ${count} từ ra tệp ${filename}.`,
       'info'
@@ -467,7 +470,7 @@ export function createVocabularyTab(
     const errs = Number(res.errorCount ?? 0);
     showVocabularyNotice(
       noticeEl,
-      en
+      usesTraditionalChinese(store.getLocale()) ? `已匯入 ${added} 個字詞，略過 ${dupes} 筆重複資料，${errs} 筆格式錯誤。` : en
         ? `Imported ${added} item(s), skipped ${dupes} duplicate(s), ${errs} invalid row(s).`
         : `Đã nhập ${added} từ, bỏ qua ${dupes} từ trùng, ${errs} dòng lỗi.`,
       errs > 0 ? 'warn' : 'info'

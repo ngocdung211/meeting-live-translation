@@ -119,6 +119,7 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
   const isVietnamese = /^vi(?:[-_]|$)/.test(lang);
   return {
     ...DEFAULT_SETTINGS,
+    ...(typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__ && { translationMode: 'hybrid' as const }),
     uiLocale: isVietnamese ? 'vi' : 'en',
     sourceLang: 'zh-TW',
     targetLang: isVietnamese ? 'vi' : 'en',
@@ -143,7 +144,34 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
   };
 }
 
+const productionBuild = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__;
+
+const workerOrigin = typeof __DUNO_WORKER_ORIGIN__ === 'string' ? __DUNO_WORKER_ORIGIN__ : '';
+
 export async function getSettings(): Promise<ExtensionSettings> {
+  return runtimeSettings(await readStoredSettings());
+}
+
+function runtimeSettings(stored: ExtensionSettings): ExtensionSettings {
+  // Retain original upgrade data at rest without handing credentials to public features.
+  const settings = { ...stored };
+  if (productionBuild) {
+    settings.geminiApiKey = '';
+    delete settings.geminiKeys;
+    delete settings.groqApiKey;
+    // A previous release may have used another provider or Google Translate alone.
+    if (workerOrigin && stored.pageConsentOrigin !== workerOrigin) settings.pageHostedConsent = false;
+    if (workerOrigin && stored.captionConsentOrigin !== workerOrigin) settings.captionOnlineConsent = false;
+  }
+  // Never revive a previous build's destination when the release has no endpoint.
+  if (typeof __DUNO_WORKER_ORIGIN__ === 'string') {
+    if (__DUNO_WORKER_ORIGIN__) settings.hostedAiBaseUrl = __DUNO_WORKER_ORIGIN__;
+    else if (!__DEV_BUILD__) delete settings.hostedAiBaseUrl;
+  }
+  return settings;
+}
+
+async function readStoredSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
     SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
@@ -169,7 +197,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const storedRaw = (data[SETTINGS_KEY] || {}) as Partial<ExtensionSettings>;
   const stored = { ...storedRaw, availableModels: DEFAULT_SETTINGS.availableModels };
   // Keep a stable opaque ID if multiple extension contexts upgrade at once.
-  const migrateKey = hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
+  const migrateKey = !productionBuild && hasChromeStorage() && !stored.geminiKeys && stored.geminiApiKey?.trim();
   if (migrateKey) {
     stored.geminiKeys = [{ id: 'legacy', name: 'Key 1', apiKey: migrateKey, enabled: true }];
   }
@@ -254,13 +282,28 @@ let lastSettingsWrite: Promise<unknown> = Promise.resolve();
 
 export function saveSettings(partial: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
-    const next = { ...current, ...partial };
-    if (partial.geminiKeys) {
-      next.geminiApiKey = partial.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
+    const current = await readStoredSettings();
+    const changes = { ...partial };
+    if (productionBuild) {
+      delete changes.geminiApiKey;
+      delete changes.geminiKeys;
+      delete changes.groqApiKey;
+      delete changes.hostedAiBaseUrl;
+      delete changes.pageConsentOrigin;
+      delete changes.captionConsentOrigin;
+      if (changes.pageHostedConsent !== undefined) {
+        changes.pageConsentOrigin = changes.pageHostedConsent ? workerOrigin : '';
+      }
+      if (changes.captionOnlineConsent !== undefined) {
+        changes.captionConsentOrigin = changes.captionOnlineConsent ? workerOrigin : '';
+      }
+    }
+    const next = { ...current, ...changes };
+    if (changes.geminiKeys) {
+      next.geminiApiKey = changes.geminiKeys.find(key => key.enabled)?.apiKey ?? '';
     }
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -270,12 +313,12 @@ export function setSiteReadingMode(hostOrUrl: string, mode: ReadingMode): Promis
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const nextModes = { ...(current.siteReadingModes || {}) };
     nextModes[host] = mode;
     const next = { ...current, siteReadingModes: nextModes };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -285,12 +328,12 @@ export function resetSiteReadingMode(hostOrUrl: string): Promise<ExtensionSettin
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const nextModes = { ...(current.siteReadingModes || {}) };
     delete nextModes[host];
     const next = { ...current, siteReadingModes: nextModes };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -300,7 +343,7 @@ export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promi
   const host = normalizeSiteHostname(hostOrUrl);
   if (!host) return getSettings();
   const nextWrite = lastSettingsWrite.then(async () => {
-    const current = await getSettings();
+    const current = await readStoredSettings();
     const existing = (current.siteBlacklist || [])
       .map((entry) => normalizeSiteHostname(entry))
       .filter((entry): entry is string => Boolean(entry));
@@ -312,7 +355,7 @@ export function setSiteBlacklist(hostOrUrl: string, blacklisted: boolean): Promi
     }
     const next = { ...current, siteBlacklist: [...set] };
     await kvSet({ [SETTINGS_KEY]: next });
-    return next;
+    return runtimeSettings(next);
   });
   lastSettingsWrite = nextWrite.catch(() => {});
   return nextWrite;
@@ -474,6 +517,16 @@ export function computeChronologicalSessionTitles(
   }
 
   return out;
+}
+
+export async function saveArchivedSummary(sessionId: string, summary: string): Promise<MeetingSession> {
+  // Re-read after the network round trip to preserve renames and respect deletion.
+  const archive = await getSessionArchive();
+  const session = archive.find(entry => entry.id === sessionId);
+  if (!session) throw new Error('Session unavailable.');
+  session.aiSummary = summary;
+  await kvSet({ [SESSION_ARCHIVE_KEY]: archive });
+  return session;
 }
 
 export async function removeArchivedSession(sessionId: string): Promise<MeetingSession[]> {

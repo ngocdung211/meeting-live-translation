@@ -28,6 +28,7 @@ function createHarness(options: {
   let archive: MeetingSession[] = options.archive ? structuredClone(options.archive) : [];
   let settings: ExtensionSettings = {
     ...DEFAULT_SETTINGS,
+    captionOnlineConsent: true,
     translationMode: 'hybrid',
     geminiApiKey: 'test-key',
     ...options.settings
@@ -38,6 +39,12 @@ function createHarness(options: {
 
   const storage: LiveSessionStorageAdapter = {
     getStoredSession: vi.fn(async () => (storedSession ? structuredClone(storedSession) : null)),
+    saveArchivedSummary: vi.fn(async (id, summary) => {
+      const session = archive.find(item => item.id === id);
+      if (!session) throw new Error('Session unavailable.');
+      session.aiSummary = summary;
+      return structuredClone(session);
+    }),
     saveStoredSession: vi.fn(async (session) => {
       savedSessions.push(structuredClone(session));
       storedSession = structuredClone(session);
@@ -449,16 +456,33 @@ describe('LiveSessionEngine', () => {
     };
     const h = createHarness({ archive: [archived], summary: async () => 'Tóm tắt họp' });
 
-    const { summary, session } = await h.engine.generateSummary({ sessionId: 'arch-1' });
+    const { summary, session } = await h.engine.generateSummary({ confirmed: true, sessionId: 'arch-1' });
     expect(summary).toBe('Tóm tắt họp');
     expect(session.aiSummary).toBe('Tóm tắt họp');
-    expect(h.broadcasts.some((m) => m.type === 'SESSION_UPDATED' && m.session.id === 'arch-1')).toBe(
-      true
-    );
+    expect(h.broadcasts.some(m => m.type === 'SESSION_UPDATED' && m.session.id === 'arch-1')).toBe(false);
+    expect((await h.storage.getStoredSession())?.id).not.toBe('arch-1');
+    expect((await h.engine.getArchive())[0].aiSummary).toBe(summary);
 
     await h.engine.runStandaloneDemo();
     const state = await h.engine.getSessionState();
     expect(state.session.segments).toHaveLength(3);
+  });
+
+  it('keeps the new room active when a summary finishes after switching rooms', async () => {
+    const h = createHarness({
+      summary: async () => {
+        await h.engine.ensureSession('xyz-abcd-efg');
+        return 'First room summary';
+      }
+    });
+    await h.engine.upsertSegment({
+      id: 'first', meetingCode: 'abc-defg-hij', speaker: 'Host',
+      sourceText: 'First room', isFinal: true, timestamp: 1000
+    });
+    const { session } = await h.engine.generateSummary({ confirmed: true });
+    expect(session.meetingCode).toBe('abc-defg-hij');
+    expect(session.aiSummary).toBe('First room summary');
+    expect((await h.storage.getStoredSession())?.meetingCode).toBe('xyz-abcd-efg');
   });
 
   it('aborts in-flight requests and draft timers on handleLanguageChanged, retries unfinished segments, and preserves done segments', async () => {
@@ -617,7 +641,7 @@ describe('LiveSessionEngine', () => {
     expect(demoSpeakersVi).toContain('Bạn');
   });
 
-  it('uses hosted AI enhancement without geminiApiKey when pageOnlineConsent is true, and falls back to Google on failure', async () => {
+  it('uses hosted AI enhancement without geminiApiKey with caption consent, and falls back to Google on failure', async () => {
     let failGemini = false;
     const { engine, translator, segmentUpdates } = createHarness({
       settings: {
@@ -666,38 +690,45 @@ describe('LiveSessionEngine', () => {
     });
   });
 
-  it('blocks hosted AI enhancement and summary when pageOnlineConsent is missing or pageTranslationMode is local_only', async () => {
-    const { engine, translator, segmentUpdates, storedSession: getStoredSession } = (() => {
-      const h = createHarness({
-        settings: {
-          translationMode: 'hybrid',
-          geminiApiKey: '',
-          hostedAiBaseUrl: 'https://worker.example.test',
-          pageOnlineConsent: false
-        }
-      });
-      return { ...h, storedSession: () => h.storage.getStoredSession() };
-    })();
-
-    await engine.upsertSegment({
-      id: 'seg-no-consent',
-      meetingCode: 'meet-auth',
-      speaker: 'Alice',
-      sourceText: 'Private note',
-      isFinal: true,
-      timestamp: 1000
+  it.each<Partial<ExtensionSettings>>([
+    { captionOnlineConsent: undefined, pageOnlineConsent: true },
+    { captionOnlineConsent: false },
+    { pageTranslationMode: 'local_only' },
+    { localOnlySites: ['google.com'] },
+    { siteBlacklist: ['meet.google.com'] }
+  ])('keeps restricted captions local, including retries, under %o', async settings => {
+    const h = createHarness({ settings: { hostedAiBaseUrl: 'https://worker.example.test', ...settings } });
+    await h.engine.upsertSegment({
+      id: 'restricted', meetingCode: 'abc-defg-hij', sourceHost: 'meet.google.com',
+      speaker: 'Host', sourceText: 'Synthetic example', isFinal: true, timestamp: 1000
     });
+    expect(h.latestSegment('restricted')).toMatchObject({ status: 'local', translatedText: '' });
+    await expect(h.engine.generateSummary({})).rejects.toThrow(/consent/i);
+    if (settings.pageTranslationMode || settings.localOnlySites || settings.siteBlacklist) {
+      await expect(h.engine.generateSummary({ confirmed: true })).rejects.toThrow(/local/i);
+    }
+    h.setSettings({ captionOnlineConsent: true, pageTranslationMode: 'auto_local', localOnlySites: [], siteBlacklist: [] });
+    await h.engine.retryUntranslatedSegments();
+    expect(h.translator.translateGoogle).not.toHaveBeenCalled();
+    expect(h.translator.translateGemini).not.toHaveBeenCalled();
+    expect(h.translator.generateSummary).not.toHaveBeenCalled();
+  });
 
-    expect(translator.translateGemini).not.toHaveBeenCalled();
-    expect(segmentUpdates('seg-no-consent').at(-1)).toMatchObject({
-      translatedText: 'G:Private note',
-      engine: 'google_fast',
-      status: 'done'
-    });
-
-    await expect(engine.generateSummary({ meetingCode: 'meet-auth' })).rejects.toThrow(/consent|authorized/i);
-    expect(translator.generateSummary).not.toHaveBeenCalled();
-    expect((await getStoredSession())?.aiSummary).toBeUndefined();
+  it.each([true, false])('never replays a local draft after consent resumes (initial consent %s)', async allowed => {
+    const h = createHarness({ settings: { captionOnlineConsent: allowed } });
+    const draft = {
+      id: 'draft', meetingCode: 'abc-defg-hij', sourceHost: 'meet.google.com',
+      speaker: 'Host', sourceText: 'Synthetic draft', isFinal: false, timestamp: 1000
+    };
+    await h.engine.upsertSegment(draft);
+    h.setSettings({ captionOnlineConsent: false });
+    h.engine.handlePrivacyChanged();
+    h.setSettings({ captionOnlineConsent: true });
+    await h.engine.retryUntranslatedSegments();
+    await h.engine.upsertSegment({ ...draft, isFinal: true });
+    expect(h.translator.translateGoogle).not.toHaveBeenCalled();
+    expect(h.translator.translateGemini).not.toHaveBeenCalled();
+    expect(h.latestSegment('draft')).toMatchObject({ status: 'local', isFinal: true });
   });
 
   it('preserves existing session when generateSummary fails and aborts in-flight hosted AI on revocation', async () => {
@@ -740,7 +771,7 @@ describe('LiveSessionEngine', () => {
     resolveGemini?.({ translatedText: 'Late', engine: 'gemini' });
     await pending;
 
-    await expect(h.engine.generateSummary({ meetingCode: 'meet-revoke' })).rejects.toThrow('503 Service Unavailable');
+    await expect(h.engine.generateSummary({ confirmed: true, meetingCode: 'meet-revoke' })).rejects.toThrow('503 Service Unavailable');
     const state = await h.engine.getSessionState('meet-revoke');
     expect(state.session?.segments.length).toBe(1);
     expect(state.session?.aiSummary).toBeUndefined();

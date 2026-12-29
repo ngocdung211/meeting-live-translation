@@ -18,6 +18,7 @@ import {
   renameStoredSession,
   saveSettings,
   saveStoredSession,
+  saveArchivedSummary,
   setKnownWord,
   setPendingDictionaryDetails,
   setPendingNotebookLMPayload,
@@ -61,7 +62,7 @@ import {
 } from './gemini';
 import { LiveSessionEngine } from './live-session-engine';
 import { generateSummaryViaHostedAi, translateCaptionViaHostedAi } from './hosted-ai';
-import { createBackgroundMessageHandler } from './message-router';
+import { cancelOnlineLookups, createBackgroundMessageHandler } from './message-router';
 import {
   cancelActiveTranslations,
   cancelPageTranslationRequest,
@@ -179,6 +180,7 @@ const liveSession = new LiveSessionEngine({
   storage: {
     getStoredSession,
     saveStoredSession,
+    saveArchivedSummary,
     getSessionArchive,
     removeArchivedSession,
     renameStoredSession,
@@ -193,10 +195,10 @@ const liveSession = new LiveSessionEngine({
         ? translateCaptionViaHostedAi(text, settings, signal)
         : translateViaGemini(text, speaker, context, settings, signal);
     },
-    generateSummary: (segments, meetingCode, settings) => {
+    generateSummary: (segments, meetingCode, settings, signal) => {
       const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
       return settings.hostedAiBaseUrl?.trim() || !isDevBuild
-        ? generateSummaryViaHostedAi(segments, settings)
+        ? generateSummaryViaHostedAi(segments, settings, signal)
         : generateMeetingSummaryWithGemini(segments, meetingCode, settings);
     }
   },
@@ -217,6 +219,8 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     const pagePolicyChanged = [
       'pageOnlineConsent',
+      'pageHostedConsent',
+      'pageConsentOrigin',
       'localOnlySites',
       'siteBlacklist',
       'pageTranslationMode'
@@ -225,8 +229,15 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     if (langChanged || pagePolicyChanged) {
       cancelActiveTranslations();
+      cancelOnlineLookups();
     }
-    if (langChanged) {
+    const captionPolicyChanged = ['captionOnlineConsent', 'captionConsentOrigin', 'localOnlySites', 'siteBlacklist'].some(
+      (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
+    ) || (change.oldValue?.pageTranslationMode === 'local_only') !==
+      (change.newValue?.pageTranslationMode === 'local_only');
+    if (captionPolicyChanged) {
+      liveSession.handlePrivacyChanged();
+    } else if (langChanged) {
       liveSession.handleLanguageChanged();
     }
   }
@@ -290,15 +301,7 @@ chrome.runtime.onMessage.addListener(
           : async () => {
               throw new Error('Direct Gemini explain is disabled in production builds.');
             },
-      testGeminiApiKey:
-        (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)
-          ? testGeminiApiKey
-          : async () => ({
-              ok: false,
-              latencyMs: 0,
-              usedModel: '',
-              error: 'Manual API key testing is disabled in production builds.'
-            })
+      ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? { testGeminiApiKey } : {})
     },
     storage: {
       getSettings,

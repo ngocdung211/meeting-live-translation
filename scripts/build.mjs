@@ -10,6 +10,12 @@ if (profile !== 'production' && profile !== 'development') {
 }
 const isDev = profile === 'development';
 
+// Only a public Worker origin belongs in a client build. Reject credentials, paths and queries.
+const hostedOrigin = process.env.DUNO_WORKER_ORIGIN || '';
+if (hostedOrigin && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.workers\.dev$/.test(hostedOrigin)) {
+  throw new Error('DUNO_WORKER_ORIGIN must be a bare HTTPS workers.dev origin.');
+}
+
 const rootDir = process.cwd();
 const outDirName = isDev ? 'dist-dev' : 'dist';
 const distDir = path.join(rootDir, outDirName);
@@ -21,7 +27,8 @@ fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 // Copy & transform manifest for target profile
 const baseManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/manifest.json'), 'utf8'));
 const hostPermissions = new Set(baseManifest.host_permissions || []);
-hostPermissions.add('https://*.workers.dev/*');
+if (hostedOrigin) hostPermissions.add(hostedOrigin + '/*');
+else if (isDev) hostPermissions.add('https://*.workers.dev/*');
 if (isDev) {
   hostPermissions.add('https://generativelanguage.googleapis.com/*');
 } else {
@@ -76,6 +83,7 @@ fs.copyFileSync(
 );
 
 const define = {
+  __DUNO_WORKER_ORIGIN__: JSON.stringify(hostedOrigin),
   __DEV_BUILD__: isDev ? 'true' : 'false'
 };
 

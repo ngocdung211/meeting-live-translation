@@ -1,4 +1,5 @@
 import {
+  PAGE_TRANSLATION_MAX_CHARS,
   formatPageTranslationError,
   formatPageTranslationProviderLabel,
   type PageTranslationResult,
@@ -8,6 +9,26 @@ import { ExtensionSettings, GEMINI_MODELS } from '../shared/types';
 import type { HostedTranslateRequest, HostedTranslateResponse } from '../worker/index';
 
 const HOSTED_AI_TIMEOUT_MS = 12_000;
+
+let installation: Promise<string> | undefined;
+
+async function loadInstallId(): Promise<string> {
+  const storage = globalThis.chrome?.storage?.local;
+  const id = (await storage?.get('hostedInstallId'))?.hostedInstallId;
+  if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id)) return id;
+  const fresh = crypto.randomUUID();
+  await storage?.set({ hostedInstallId: fresh });
+  return fresh;
+}
+
+// Create the marker lazily, only when making an authorized hosted request.
+async function hostedHeaders(): Promise<Record<string, string>> {
+  installation ??= loadInstallId().catch(() => {
+    installation = undefined;
+    throw new Error('Could not initialize translation.');
+  });
+  return { 'Content-Type': 'application/json', 'X-Duno-Install-Id': await installation };
+}
 
 export async function translatePageTextViaHostedAi(
   text: string,
@@ -48,10 +69,12 @@ export async function translatePageTextViaHostedAi(
   const controller = new AbortController();
   const timeoutMs = options.totalTimeoutMs ?? HOSTED_AI_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const responseTimer = setTimeout(() => controller.abort(), options.firstTokenTimeoutMs ?? 5000);
   const onParentAbort = () => controller.abort();
   options.signal?.addEventListener('abort', onParentAbort, { once: true });
 
   try {
+    options.signal?.throwIfAborted();
     const trimmedContext = options.customContext?.trim();
     const body: HostedTranslateRequest = {
       operation: 'page_translate',
@@ -64,25 +87,30 @@ export async function translatePageTextViaHostedAi(
       ...(trimmedContext && !options.explain ? { customContext: trimmedContext } : {})
     };
 
+    const headers = await hostedHeaders();
+    controller.signal.throwIfAborted();
     const response = await fetch(`${baseUrl}/v1/ai/translate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
       credentials: 'omit',
       redirect: 'error'
     });
 
+    clearTimeout(responseTimer);
     if (!response.ok) {
+      const code = response.status === 429 ? 'RATE_LIMITED' : response.status === 504 ? 'TIMEOUT' : 'REMOTE_ERROR';
       return {
         ok: false,
         requestId: options.requestId,
-        code: 'REMOTE_ERROR',
-        error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+        code,
+        error: formatPageTranslationError(code, settings.uiLocale)
       };
     }
 
     const data = (await response.json()) as HostedTranslateResponse;
+    controller.signal.throwIfAborted();
     if (!data.ok || !data.translatedText?.trim()) {
       return {
         ok: false,
@@ -114,22 +142,16 @@ export async function translatePageTextViaHostedAi(
       model: resolvedModel,
       providerLabel
     };
-  } catch (err) {
-    if (options.signal?.aborted || (err instanceof Error && err.name === 'AbortError' && options.signal?.aborted)) {
-      return {
-        ok: false,
-        requestId: options.requestId,
-        code: 'CANCELLED',
-        error: formatPageTranslationError('CANCELLED', settings.uiLocale)
-      };
-    }
+  } catch {
+    const code = options.signal?.aborted ? 'CANCELLED' : controller.signal.aborted ? 'TIMEOUT' : 'REMOTE_ERROR';
     return {
       ok: false,
       requestId: options.requestId,
-      code: 'REMOTE_ERROR',
-      error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
+      code,
+      error: formatPageTranslationError(code, settings.uiLocale)
     };
   } finally {
+    clearTimeout(responseTimer);
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onParentAbort);
   }
@@ -144,7 +166,8 @@ export async function translateCaptionViaHostedAi(
   if (!baseUrl) {
     throw new Error('Hosted AI service URL is not configured.');
   }
-  const model = settings.liveModel || GEMINI_MODELS[0];
+  signal?.throwIfAborted();
+  const model = GEMINI_MODELS[0];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HOSTED_AI_TIMEOUT_MS);
   const onParentAbort = () => controller.abort();
@@ -158,9 +181,11 @@ export async function translateCaptionViaHostedAi(
       sourceLanguage: settings.sourceLang,
       targetLanguage: settings.targetLang
     };
+    const headers = await hostedHeaders();
+    controller.signal.throwIfAborted();
     const response = await fetch(`${baseUrl}/v1/ai/translate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
       credentials: 'omit',
@@ -170,8 +195,9 @@ export async function translateCaptionViaHostedAi(
       throw new Error(`Hosted AI caption translation failed (${response.status})`);
     }
     const data = (await response.json()) as HostedTranslateResponse;
+    controller.signal.throwIfAborted();
     if (!data.ok || !data.translatedText?.trim()) {
-      throw new Error(data.error || 'Hosted AI caption translation returned empty result');
+      throw new Error('Hosted AI caption translation returned empty result');
     }
     return { translatedText: data.translatedText.trim(), engine: 'gemini' };
   } finally {
@@ -181,49 +207,66 @@ export async function translateCaptionViaHostedAi(
 }
 
 export async function generateSummaryViaHostedAi(
-  segments: Array<{ speaker?: string; sourceText: string; translatedText?: string }>,
-  settings: Pick<ExtensionSettings, 'hostedAiBaseUrl' | 'targetLang' | 'liveModel'>
+  segments: Array<{ sourceText: string }>,
+  settings: Pick<ExtensionSettings, 'hostedAiBaseUrl' | 'targetLang'>,
+  signal?: AbortSignal
 ): Promise<string> {
+  signal?.throwIfAborted();
   const baseUrl = settings.hostedAiBaseUrl?.trim().replace(/\/+$/, '');
-  if (!baseUrl) {
-    throw new Error('Hosted AI service URL is not configured.');
+  if (!baseUrl) throw new Error('Summary service unavailable.');
+
+  // Send only the original captions. Bound long meetings to a single request,
+  // sampling across the session so closing decisions can still be represented.
+  const source = segments.map(s => s.sourceText).join('\n').trim();
+  if (!source) throw new Error('No captions available.');
+  const chars = Array.from(source);
+  const partial = chars.length > PAGE_TRANSLATION_MAX_CHARS;
+  let transcript = source;
+  if (partial) {
+    const count = 5;
+    const separator = '\n[…]\n';
+    const size = Math.floor((PAGE_TRANSLATION_MAX_CHARS - separator.length * (count - 1)) / count);
+    transcript = Array.from({ length: count }, (_, index) => {
+      const start = Math.floor(index * (chars.length - size) / (count - 1));
+      return chars.slice(start, start + size).join('');
+    }).join(separator);
   }
-  const transcript = segments
-    .map((s) => `${s.speaker ? `${s.speaker}: ` : ''}${s.sourceText}${s.translatedText ? ` (${s.translatedText})` : ''}`)
-    .join('\n')
-    .slice(0, 4800);
-  if (!transcript.trim()) {
-    throw new Error('No transcript segments available to summarize.');
-  }
-  const model = settings.liveModel || GEMINI_MODELS[0];
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), HOSTED_AI_TIMEOUT_MS);
-
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   try {
     const body: HostedTranslateRequest = {
       operation: 'meeting_summary',
-      model,
+      model: GEMINI_MODELS[0],
       text: transcript,
       targetLanguage: settings.targetLang
     };
+    const headers = await hostedHeaders();
+    controller.signal.throwIfAborted();
     const response = await fetch(`${baseUrl}/v1/ai/translate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
       credentials: 'omit',
       redirect: 'error'
     });
-    if (!response.ok) {
-      throw new Error(`Hosted AI summary failed (${response.status})`);
-    }
+    if (!response.ok) throw new Error('Summary unavailable.');
     const data = (await response.json()) as HostedTranslateResponse;
-    if (!data.ok || !data.translatedText?.trim()) {
-      throw new Error(data.error || 'Hosted AI summary returned empty result');
-    }
-    return data.translatedText.trim();
+    controller.signal.throwIfAborted();
+    if (!data.ok || !data.translatedText?.trim()) throw new Error('Summary unavailable.');
+    const summary = data.translatedText.trim();
+    if (!partial) return summary;
+    const note = settings.targetLang === 'vi'
+      ? 'Tóm tắt từ các đoạn trích. Một số chi tiết có thể bị bỏ sót.'
+      : settings.targetLang.startsWith('zh')
+        ? '本摘要僅根據部分摘錄整理，可能遺漏細節。'
+        : 'Based on excerpts. Some details may be missing.';
+    return `${note}\n\n${summary}`;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
-

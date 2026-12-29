@@ -531,6 +531,9 @@ it('requires opt-in for automatic online routing and remembers revocation', asyn
   mode.dispatchEvent(new Event('change'));
   const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
   expect(consent.checked).toBe(false);
+  expect(consent.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(consent.disabled).toBe(false);
   consent.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({pageOnlineConsent: true, pageTranslationMode: 'google_first'});
@@ -615,6 +618,7 @@ it('keeps unattributed history local across retry and language pack download', a
       type: 'TRANSLATE_PAGE_TEXT', mode: 'local_only'
     })));
   }
+  await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('#btn-translate-download')!.disabled).toBe(false));
   click('#btn-translate-download');
   await vi.waitFor(async () => expect((await readHistory())[0]).toMatchObject({
     result: 'local result', localOnly: true

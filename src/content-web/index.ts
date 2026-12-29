@@ -37,11 +37,7 @@ function applySiteStateUpdate(message: RuntimeMessage): void {
 
   const nextModes = { ...currentSettings.siteReadingModes };
   if (matchesExact && !message.blacklisted) {
-    if (message.readingMode === 'off') {
-      delete nextModes[currentHost];
-    } else {
-      nextModes[currentHost] = message.readingMode;
-    }
+    nextModes[currentHost] = message.readingMode;
   }
 
   currentSettings = {

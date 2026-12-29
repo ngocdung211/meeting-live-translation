@@ -897,6 +897,7 @@ describe('Side Panel Current Site Bar & Workspace', () => {
       expect(sel && sel.options.length > 0).toBe(true);
     });
     const summaryBtn = document.getElementById('btn-generate-summary') as HTMLButtonElement;
+    vi.stubGlobal('confirm', vi.fn(() => true));
     summaryBtn.disabled = false;
     summaryBtn.click();
     await vi.waitFor(() => {
@@ -914,4 +915,24 @@ describe('Side Panel Current Site Bar & Workspace', () => {
       );
     });
   });
+});
+
+it('lets a beginner skip, revisit and try an offline word without granting access', async () => {
+  vi.useFakeTimers();
+  const env = setupSidePanelEnvironment();
+  document.body.innerHTML = loadSidePanelHtml();
+  await import('../src/sidepanel/index');
+  await vi.advanceTimersByTimeAsync(0);
+
+  const guide = document.querySelector<HTMLDetailsElement>('#quick-start')!;
+  expect(guide.open).toBe(true);
+  document.getElementById('quick-skip')!.click();
+  expect(guide.open).toBe(false);
+  guide.querySelector('summary')!.click();
+  expect(guide.open).toBe(true);
+  document.getElementById('quick-word')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.getElementById('top-panel-dictionary')?.hidden).toBe(false);
+  expect(document.querySelector<HTMLInputElement>('#inp-dict-search')?.value).toBe('潛力');
+  expect(env.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'INJECT_DEMO_CAPTIONS' }));
 });

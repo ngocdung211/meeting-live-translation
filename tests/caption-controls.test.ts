@@ -244,15 +244,22 @@ describe('Extension entrypoints with simulated Chrome storage', () => {
     // Inline gloss threshold stays visible while showInlineGloss is enabled
     expect(document.querySelector('#hide-lookup-threshold-block')?.classList.contains('hidden')).toBe(false);
 
-    // Re-enable click lookup: familiar word "我們" has no .seg-gloss yet stays clickable, hard word "中文" shows .seg-gloss
     mode.value = 'click';
     mode.dispatchEvent(new Event('change'));
     await vi.advanceTimersByTimeAsync(0);
+    const preset = document.querySelector<HTMLSelectElement>('#sel-hide-lookup-preset')!;
+    expect(preset.value).toBe('0');
+    expect(document.querySelector('[data-lookup-word="我們"] .seg-gloss')).not.toBeNull();
+
+    // Only an explicit HSK filter hides familiar glosses. Lookup stays available.
+    preset.value = '150';
+    preset.dispatchEvent(new Event('change'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(records.mbt_settings_v1).toMatchObject({ hideLookupThreshold: 150 });
     expect(document.querySelector('[data-lookup-word="我們"]')).not.toBeNull();
     expect(document.querySelector('[data-lookup-word="我們"] .seg-gloss')).toBeNull();
     expect(document.querySelector('[data-lookup-word="中文"] .seg-gloss')?.textContent).toBe('tiếng Trung');
 
-    const preset = document.querySelector<HTMLSelectElement>('#sel-hide-lookup-preset')!;
     preset.value = '0';
     preset.dispatchEvent(new Event('change'));
     await vi.advanceTimersByTimeAsync(0);

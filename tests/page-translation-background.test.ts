@@ -400,7 +400,7 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     });
 
     const harness = await createBackgroundHarness({
-      initialSettings: { translationMode: 'google_free' },
+      initialSettings: { translationMode: 'google_free', captionOnlineConsent: true },
       fetchImpl: fetchSpy
     });
 
@@ -505,7 +505,7 @@ it('falls back to clients5.google.com mirror for Google stage in Page Translatio
       const url = new URL(String(input));
       hosts.push(url.hostname);
       if (url.hostname === 'translate.googleapis.com') {
-        return new Response('', { status: 429 });
+        return new Response('', { status: 503 });
       }
       return Response.json(['Xin chào qua mirror']);
     }
@@ -911,4 +911,49 @@ it('honors active Translation Pair across Google, Local offscreen, Gemini, cache
     sourceLanguage: 'en',
     targetLanguage: 'zh-TW'
   });
+});
+
+it.each([
+  {},
+  { pageOnlineConsent: false },
+  { pageOnlineConsent: true, pageTranslationMode: 'local_only' },
+  { pageOnlineConsent: true, localOnlySites: ['example.org'] }
+])('keeps dictionary misses offline under %j', async initialSettings => {
+  const network = vi.fn(async (_url: RequestInfo | URL) => new Response('', { status: 503 }));
+  const harness = await createBackgroundHarness({ initialSettings, fetchImpl: network });
+  await harness.sendToBg({ type: 'LOOKUP_WORD', word: '測試生詞甲乙丙' },
+    { url: 'https://example.org/lesson' });
+  expect(network.mock.calls.filter(([url]) => /^https?:/.test(String(url)))).toHaveLength(0);
+});
+
+it.each(['localOnlySites', 'siteBlacklist'])('honors %s on both the sending frame and its top-level tab', async key => {
+  const network = vi.fn(async (_url: RequestInfo | URL) => Response.json([[['Sample']]]));
+  const harness = await createBackgroundHarness({
+    initialSettings: { [key]: ['restricted.example'], pageOnlineConsent: true, pageTranslationMode: 'google_first' },
+    fetchImpl: network
+  });
+  const restricted = 'https://sub.restricted.example/lesson';
+  const other = 'https://public.example/';
+  for (const [url, tabUrl] of [[restricted, other], [other, restricted]]) {
+    const sender = { url, tab: { id: 7, url: tabUrl } as chrome.tabs.Tab };
+    await harness.sendToBg({ type: 'TRANSLATE_PAGE_TEXT', requestId: 'frame', text: '晴天。' }, sender);
+    await harness.sendToBg({ type: 'LOOKUP_WORD', word: '測試生詞甲乙丙' }, sender);
+  }
+  expect(network.mock.calls.filter(([url]) => /^https?:/.test(String(url)))).toHaveLength(0);
+});
+
+it('does not commit a completed local download to cache or history on a blocked site', async () => {
+  const harness = await createBackgroundHarness({
+    initialSettings: { siteBlacklist: ['wikipedia.org'], pageTranslationCacheEnabled: true }
+  });
+  harness.store.translationHistoryEnabled = true;
+  const { readHistory } = await import('../src/shared/translation-history');
+  const before = await readHistory();
+  const result = await harness.sendToBg({
+    type: 'COMMIT_LOCAL_PAGE_TRANSLATION', manual: true,
+    sourceText: '晴天。', translatedText: 'Sunny.', sourceLanguage: 'zh-Hant', targetLanguage: 'en'
+  }, { url: 'chrome-extension://test/sidepanel.html' });
+  expect(result).toEqual({ ok: false });
+  expect(await getTranslationCacheCount()).toBe(0);
+  expect(await readHistory()).toEqual(before);
 });

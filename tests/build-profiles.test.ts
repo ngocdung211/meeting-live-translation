@@ -29,7 +29,7 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(prodManifest.host_permissions).not.toContain('https://generativelanguage.googleapis.com/*');
-    expect(prodManifest.host_permissions).toContain('https://*.workers.dev/*');
+    expect(prodManifest.host_permissions).not.toContain('https://*.workers.dev/*');
     expect(prodManifest.host_permissions).toContain('https://meet.google.com/*');
     expect(prodManifest.host_permissions).toContain('https://translate.googleapis.com/*');
 
@@ -37,16 +37,15 @@ describe('Build profiles: production vs development', () => {
     expect(prodSidePanelHtml).not.toContain('id="ai-settings"');
     expect(prodSidePanelHtml).not.toContain('id="inp-api-key"');
     expect(prodSidePanelHtml).not.toContain('id="sel-live-model"');
-    expect(prodSidePanelHtml).not.toContain('gemma-4-31b-it');
+    expect(prodSidePanelHtml).not.toMatch(/gemma|api[ -]key|gemini-vault-notice|sel-fallback-model/i);
 
     const jsFiles = collectJsFiles(path.join(rootDir, 'dist'));
     expect(jsFiles.length).toBeGreaterThan(0);
     for (const file of jsFiles) {
       const content = fs.readFileSync(file, 'utf8');
       expect(content).not.toContain('generativelanguage.googleapis.com/v1beta');
-      if (file.includes('sidepanel') || file.includes(`${path.sep}chunks${path.sep}`)) {
-        expect(content).not.toContain('TEST_GEMINI_KEY');
-      }
+      expect(content).not.toMatch(/gemma-4-31b-it|inp-api-key|btn-save-key|Add key/);
+      expect(content.includes('TEST_GEMINI_KEY'), path.basename(file)).toBe(false);
     }
   });
 

@@ -818,9 +818,17 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(panel.locator('#sel-live-model')).toHaveCount(0);
     await expect(panel.locator('#site-reading-mode-group')).toBeHidden();
     await expect(panel.locator('#top-panel-vocabulary #known-settings')).toHaveCount(1);
+    // A restarted suite can inherit Vietnamese from earlier settings fixtures.
+    // The dedicated clean-install test checks the browser default separately.
+    const language = panel.locator('#btn-ui-lang');
+    if ((await language.innerText()).trim() === 'VI') await language.click();
     for (const locale of ['en', 'vi']) {
       await expect(panel.locator('#settings-search')).toHaveAccessibleName(
         locale === 'vi' ? 'Tìm cài đặt' : 'Search settings');
+      await expect(panel.locator('label[for="inp-meeting-context"]')).toHaveText(
+        locale === 'vi' ? 'Chủ đề họp / thuật ngữ' : 'Meeting topic / glossary');
+      await expect(panel.locator('#inp-meeting-context')).toHaveAttribute('placeholder',
+        locale === 'vi' ? 'Chủ đề họp / từ chuyên ngành (tuỳ chọn)' : 'Meeting topic or glossary (optional)');
       for (const colorScheme of ['light', 'dark'] as const) {
         await panel.emulateMedia({ colorScheme });
         for (const width of [320, 400, 480]) {

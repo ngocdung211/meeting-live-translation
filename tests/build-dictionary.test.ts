@@ -7,6 +7,7 @@ import zlib from 'node:zlib';
 import { afterEach, expect, it } from 'vitest';
 
 const tempDirs: string[] = [];
+const python = process.platform === 'win32' ? 'python' : 'python3';
 
 afterEach(() => {
   while (tempDirs.length) {
@@ -167,12 +168,12 @@ it('merges CVDICT, CC-CEDICT, Wiktionary, and Unihan into NFC-normalized determi
   );
 
   execFileSync(
-    'python3',
+    python,
     ['scripts/build-dictionary.py', cedictPath, wiktPath, cvdictPath, unihanPath, outA],
     { encoding: 'utf8' }
   );
   execFileSync(
-    'python3',
+    python,
     ['scripts/build-dictionary.py', cedictPath, wiktPath, cvdictPath, unihanPath, outB],
     { encoding: 'utf8' }
   );
@@ -368,9 +369,9 @@ it('ingests capped Tatoeba cmn-vie examples and filtered Chinese Open Wordnet sy
     '--max-examples',
     '2'
   ];
-  execFileSync('python3', args, { encoding: 'utf8' });
+  execFileSync(python, args, { encoding: 'utf8' });
   execFileSync(
-    'python3',
+    python,
     args.map((a) => (a === outA ? outB : a)),
     { encoding: 'utf8' }
   );

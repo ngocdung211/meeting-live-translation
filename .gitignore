@@ -1,6 +1,8 @@
 node_modules/
 .DS_Store
 dist/
+/dist-dev/
+/.duno-hosted-*/
 /dist.crx
 /dist.pem
 release/

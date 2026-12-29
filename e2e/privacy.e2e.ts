@@ -350,6 +350,9 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     await expect(panel.locator('#known-settings summary')).toHaveText('已學會的字詞');
     await panel.locator('#top-tab-settings').click();
     await expect(panel.locator('#sel-source-lang option:checked')).toHaveText('繁體中文');
+    await expect(panel.locator('label[for="inp-meeting-context"]')).toHaveText('會議主題與術語');
+    await expect(panel.locator('#inp-meeting-context')).toHaveAttribute('placeholder', /專業術語（選填）/);
+    await expect(panel.locator('#sel-sentences-per-block option')).toHaveText(['1 句', '2 句（建議）', '3 句', '4 句']);
     for (const id of ['sel-hide-pinyin-preset', 'sel-hide-lookup-preset']) {
       await expect(panel.locator(`#${id} option:checked`)).toHaveText('全部顯示');
     }

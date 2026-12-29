@@ -176,12 +176,12 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     pipTip:
       'Mẹo: Nhấn <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (hoặc nút <b>⧉ Tách cửa sổ</b> trên khung phụ đề) để tách cửa sổ nổi khi chuyển tab.',
     secAdvanced: 'Cài đặt nâng cao',
+    lblMeetingContext: 'Chủ đề họp / thuật ngữ',
+    contextPlaceholder: 'Chủ đề họp / từ chuyên ngành (tuỳ chọn)',
     secAiModels: 'MODEL AI & NGỮ CẢNH',
     ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? {
       lblLiveModel: 'Model dịch chính',
       lblFallbackModel: 'Model dự phòng',
-      lblMeetingContext: 'Chủ đề họp / thuật ngữ',
-      contextPlaceholder: 'Chủ đề họp / từ chuyên ngành (tuỳ chọn)',
       modelQuotaHint:
         'Duno tự chọn dịch vụ dịch.',
     } : {}),
@@ -501,12 +501,12 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     pipTip:
       'Tip: Press <b>Alt+W</b> / <b>Ctrl+Shift+W</b> (or click <b>⧉ Pop out</b> on the subtitle box) to open an always-on-top window.',
     secAdvanced: 'Advanced settings',
+    lblMeetingContext: 'Meeting topic / glossary',
+    contextPlaceholder: 'Meeting topic or glossary (optional)',
     secAiModels: 'AI MODELS & CONTEXT',
     ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? {
       lblLiveModel: 'Primary model',
       lblFallbackModel: 'Fallback model',
-      lblMeetingContext: 'Meeting topic / glossary',
-      contextPlaceholder: 'Meeting topic or domain glossary (optional)',
       modelQuotaHint:
         'Duno chooses the translation service automatically.',
     } : {}),
@@ -711,6 +711,8 @@ const traditional: Record<string, string> = {
   viewGroup: '各畫面的設定', viewWeb: '網頁', cardReadings: '翻譯卡', viewPanel: '側邊欄',
   viewMeet: '會議', viewOnly: '僅調整此畫面的顯示內容', cardChineseSize: '原文',
   cardVietnameseSize: '譯文', secAdvanced: '進階設定',
+  lblMeetingContext: '會議主題與術語',
+  contextPlaceholder: '輸入會議主題或專業術語（選填）',
   quickTitle: '開始使用 Duno',
   quickRead: '先離線查個字詞。閱讀中文網頁時，只要允許 Duno 存取該網站，就能看到漢語拼音。',
   quickTranslate: '想翻譯句子？開啟「翻譯」，選好語言後貼上文字。',
@@ -864,7 +866,9 @@ export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): vo
   const sentSel = doc.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
   if (sentSel) {
     const isEn = locale === 'en';
-    const labels = isEn
+    const labels = zh
+      ? ['1 句', '2 句（建議）', '3 句', '4 句']
+      : isEn
       ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
       : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
     Array.from(sentSel.options).forEach((opt, i) => {

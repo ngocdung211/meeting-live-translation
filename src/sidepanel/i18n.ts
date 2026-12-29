@@ -302,6 +302,8 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnTranslateRemote: 'Dịch trực tuyến',
     translateDownloadDesc:
       'Tải gói ngôn ngữ này một lần để dịch ngay trên thiết bị.',
+    packFailed: 'Tải không thành công',
+    retryDownload: 'Tải lại gói ngôn ngữ',
     btnTranslateDownload: 'Tải gói ngôn ngữ & Dịch',
     translateRemoteConsentDesc:
       'Gửi đoạn văn này và bối cảnh dịch tới Google Gemini? Chỉ dùng nội dung công khai.',
@@ -623,6 +625,8 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     btnTranslateRemote: 'Translate online',
     translateDownloadDesc:
       'Download this language pack once to translate on this device.',
+    packFailed: 'Download failed',
+    retryDownload: 'Retry download',
     btnTranslateDownload: 'Download Language Pack & Translate',
     translateRemoteConsentDesc:
       'Send this text and translation context to Google Gemini? Use public text only.',
@@ -705,6 +709,7 @@ const traditional: Record<string, string> = {
   lblTranslateSource: '原文', translateSourcePlaceholder: '輸入或貼上要翻譯的文字（最多 5,000 字）',
   btnTranslateLocal: '翻譯', btnTranslateRemote: '線上翻譯', btnTranslateRemoteConfirm: '僅允許這一次',
   translateDownloadDesc: '下載一次語言套件，就能在這部裝置上翻譯。',
+  packFailed: '下載失敗', retryDownload: '重新下載',
   btnTranslateDownload: '下載語言套件並翻譯', btnOpenSettings: '開啟設定',
   translateRemoteConsentDesc: '要將這段文字與翻譯背景傳送給 Google Gemini 嗎？請只使用公開內容。',
   lblTranslateOriginal: '原文', lblTranslateOutput: '譯文', lblTranslateVocab: '重點詞彙',

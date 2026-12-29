@@ -1604,6 +1604,7 @@ input.box-height-field {
 }
 
 .translate-char-count {
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;

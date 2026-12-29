@@ -287,6 +287,8 @@ test('failed pack setup keeps a direct local retry and the original text', async
     await download.click();
     await expect(page.locator('#translate-error-box')).toBeVisible();
     await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
+    await expect(page.locator('#lbl-local-translator-status')).toHaveText('Download failed');
+    await expect(download).toHaveText('Retry download');
     const settings = page.locator('#btn-translate-open-settings');
     await expect(settings).toBeVisible();
     await settings.click();

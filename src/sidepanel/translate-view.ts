@@ -316,6 +316,7 @@ export class TranslateTabController {
   applyLocale(locale: UiLocale): void {
     this.populateLanguageControls();
     this.historyController?.applyLocale(locale === 'en');
+    if (this.packFailed) this.showPackFailure();
     this.updateCharCounter();
     void this.refreshAvailability();
   }
@@ -332,7 +333,7 @@ export class TranslateTabController {
     this.lastProbedPair = `${sourceLang}->${targetLang}`;
     const probe = await this.localHost.probe(sourceLang, targetLang);
 
-    if (statusEl && this.lastProbedPair === `${sourceLang}->${targetLang}`) {
+    if (statusEl && !this.packFailed && this.lastProbedPair === `${sourceLang}->${targetLang}`) {
       statusEl.dataset.availability = probe.availability;
       statusEl.textContent = this.formatAvailabilityLabel(
         probe.availability,
@@ -416,7 +417,11 @@ export class TranslateTabController {
   }
 
   private hideError(): void {
-    this.packFailed = false;
+    if (this.packFailed) {
+      this.packFailed = false;
+      this.updatePackLabels();
+      void this.refreshAvailability();
+    }
     this.getEl<HTMLElement>('translate-error-box')?.classList.add('hidden');
   }
 
@@ -496,8 +501,19 @@ export class TranslateTabController {
     this.lastTranslatedText = '';
   }
 
+  private updatePackLabels(): void {
+    const download = this.getEl('btn-translate-download');
+    const status = this.getEl('lbl-local-translator-status');
+    const description = this.getEl('translate-download-prompt')?.querySelector('p');
+    const locale = this.getLocale();
+    if (description) description.hidden = this.packFailed;
+    if (download) download.textContent = t(this.packFailed ? 'retryDownload' : 'btnTranslateDownload', locale);
+    if (status) status.textContent = this.packFailed ? t('packFailed', locale) : '';
+  }
+
   private showPackFailure(): void {
     this.packFailed = true;
+    this.updatePackLabels();
     const local = this.localOnly;
     const message = usesTraditionalChinese(this.getLocale())
       ? 'Chrome 無法下載語言套件。請檢查網路連線後再試一次。' +
@@ -690,7 +706,6 @@ export class TranslateTabController {
       // Retry the user's explicit pack download without invoking any online provider.
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
       this.showPackFailure();
-      void this.refreshAvailability();
       return;
     }
 

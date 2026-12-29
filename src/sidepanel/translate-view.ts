@@ -48,6 +48,7 @@ export class TranslateTabController {
     return this.restrictedSource || this.deps.getSettings().pageTranslationMode === 'local_only';
   }
 
+  private packFailed = false;
   private lastMode: 'local' | 'remote' = 'local';
   private lastTranslatedText = '';
   private activeStreamSourceText = '';
@@ -197,6 +198,7 @@ export class TranslateTabController {
       this.resetTranslation();
       void this.refreshAvailability();
     }
+    if (this.packFailed) this.showPackFailure();
     void this.refreshReadings();
     const localOnly = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
@@ -414,6 +416,7 @@ export class TranslateTabController {
   }
 
   private hideError(): void {
+    this.packFailed = false;
     this.getEl<HTMLElement>('translate-error-box')?.classList.add('hidden');
   }
 
@@ -491,6 +494,20 @@ export class TranslateTabController {
     this.savedVocabWords.clear();
     this.activeStreamSourceText = '';
     this.lastTranslatedText = '';
+  }
+
+  private showPackFailure(): void {
+    this.packFailed = true;
+    const local = this.localOnly;
+    const message = usesTraditionalChinese(this.getLocale())
+      ? 'Chrome 無法下載語言套件。請檢查網路連線後再試一次。' +
+        (local ? '' : '也可以開啟設定，查看線上翻譯選項。')
+      : this.isEn()
+        ? 'Chrome couldn’t download this language pack. Check your connection and try again.' +
+          (local ? '' : ' You can also open Settings to review online translation options.')
+        : 'Chrome chưa tải được gói ngôn ngữ. Hãy kiểm tra kết nối rồi thử lại.' +
+          (local ? '' : ' Bạn cũng có thể mở Cài đặt để xem các lựa chọn dịch trực tuyến.');
+    this.showError(message, { showSettings: !local });
   }
 
   private showError(
@@ -672,10 +689,7 @@ export class TranslateTabController {
     if (result.code === 'LOCAL_UNAVAILABLE') {
       // Retry the user's explicit pack download without invoking any online provider.
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
-      this.showError(usesTraditionalChinese(locale)
-        ? 'Chrome 無法準備語言套件。請檢查網路連線，再按一次下載，或改選其他語言。'
-        : en ? 'Chrome couldn’t prepare this language pack. Check your connection and try the download again, or choose another language.'
-          : 'Chrome chưa thể tải gói ngôn ngữ. Hãy kiểm tra kết nối và tải lại hoặc chọn ngôn ngữ khác.');
+      this.showPackFailure();
       void this.refreshAvailability();
       return;
     }

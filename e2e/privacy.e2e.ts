@@ -281,6 +281,15 @@ test('failed pack setup keeps a direct local retry and the original text', async
     await download.click();
     await expect(page.locator('#translate-error-box')).toBeVisible();
     await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
+    const settings = page.locator('#btn-translate-open-settings');
+    await expect(settings).toBeVisible();
+    await settings.click();
+    await expect(page.locator('#page-online-consent')).not.toBeChecked();
+    await page.locator('#sel-page-translation-mode').selectOption('local_only');
+    await expect(page.locator('#sel-page-translation-mode')).toBeEnabled();
+    await page.locator('#top-tab-translate').click();
+    await expect(settings).toBeHidden();
+    await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
     await expect(download).toBeVisible();
     await download.click();
     await expect(page.locator('#translate-output-text')).toHaveText('Pack ready.');

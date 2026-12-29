@@ -1089,13 +1089,19 @@ export class TranslationCard {
   private async handleModeChange(): Promise<void> {
     const nextMode = this.modeSelect.value as PageTranslationMode;
     if (!PAGE_TRANSLATION_MODES.includes(nextMode)) return;
+    const previousMode = this.selectedMode;
     this.selectedMode = nextMode;
     this.lastSettingsMode = nextMode;
     this.syncConsentCopy(this.getSettings());
     try {
       await saveSettings({ pageTranslationMode: nextMode });
     } catch {
-      // Keep the selected mode active in this card even if persistence fails.
+      // Persistence failed: restore the previous mode instead of translating with an unsaved one.
+      this.selectedMode = previousMode;
+      this.lastSettingsMode = previousMode;
+      this.modeSelect.value = previousMode;
+      this.syncConsentCopy(this.getSettings());
+      return;
     }
     if (!this.openState) return;
     await this.runTranslation(toRequestMode(nextMode));

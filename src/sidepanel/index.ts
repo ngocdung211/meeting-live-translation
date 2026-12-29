@@ -255,7 +255,7 @@ export async function bootstrapSidePanel(): Promise<void> {
     () => liveTab.updateExportButtonsState()
   );
   document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
-    const nextLocale: UiLocale = store.getLocale() === 'vi' ? 'en' : 'vi';
+    const nextLocale: UiLocale = { vi: 'en', en: 'zh-TW', 'zh-TW': 'vi' }[store.getLocale()] as UiLocale;
     await saveSettings({ uiLocale: nextLocale });
   });
 

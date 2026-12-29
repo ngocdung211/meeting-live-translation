@@ -185,7 +185,6 @@ function resolveStudyAndContext(
 ): { includeStudy: boolean; customContext: string; contextHash: string } {
   const includeStudy =
     !explain &&
-    settings.pageTranslationIncludeStudy !== false &&
     charCount <= PAGE_TRANSLATION_STUDY_MAX_CHARS;
   const pageContext = (settings.pageTranslationContext || '').trim();
   const meetingContext = fromCaptionSurface ? (settings.meetingContext || '').trim() : '';

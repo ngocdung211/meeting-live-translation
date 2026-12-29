@@ -154,6 +154,33 @@ describe('Hosted Gemini transport', () => {
     }
   });
 
+  it('selects from the server-only key pool and retries an invalid key with a different key', async () => {
+    const observedKeys: string[] = [];
+    const fetchImpl = vi.fn(async (_target: RequestInfo | URL, init?: RequestInit) => {
+      observedKeys.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
+      return observedKeys.length === 1
+        ? Response.json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 })
+        : candidate();
+    });
+    const result = await handleWorkerRequest(request(), env, {
+      fetchImpl,
+      randomFn: () => 0
+    });
+    expect(result.status).toBe(200);
+    expect(observedKeys).toEqual(['first', 'second']);
+
+    const selected: string[] = [];
+    const selectedResult = await handleWorkerRequest(request(), env, {
+      fetchImpl: async (_target, init) => {
+        selected.push(new Headers(init?.headers).get('x-goog-api-key') ?? '');
+        return candidate();
+      },
+      randomFn: () => 0.99
+    });
+    expect(selectedResult.status).toBe(200);
+    expect(selected).toEqual(['second']);
+  });
+
   it('aborts hung upstream fetches by the deadline', async () => {
     const result = await handleWorkerRequest(request(), env, {
       requestTimeoutMs: 10,

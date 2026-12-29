@@ -8,7 +8,7 @@
 
 - Work branch: `production-readiness-2026-12-29`; starting feature tip: `fb083344794545dbe41142683d13006b272a76b0` (`feat/serverless-ai-translation`).
 - The existing remote readiness branch had advanced to `0c7dbb808d35dd7d169ffc128656885e113a7b4e` during this work. It was fetched and integrated with a normal merge (base `4d1094ec5b03d209ab212835f7c26d1ef7dfd90e`) to protect concurrent work. Merge commit: `7db2131b51faa8bcc2a1e20c218a6d01df8b93c4`.
-- Remote: `https://github.com/ngocdung211/meeting-live-translation.git`. A normal push was rejected earlier because the branch had advanced; the fetched tip is included. A later `git ls-remote` could not resolve `github.com`. Push and remote verification remain pending; no force push was used.
+- Remote: `https://github.com/ngocdung211/meeting-live-translation.git`. A normal push was rejected earlier because the branch had advanced; the fetched tip is included. A normal push then succeeded from `0c7dbb8` through `c8775d1` (Git reported `production-readiness-2026-12-29 -> production-readiness-2026-12-29`). A later independent `git ls-remote` could not resolve `github.com`; the push was accepted, but a fresh remote read-back was unavailable. No force push was used.
 - Playwright tests use temporary Chromium user-data profiles. No personal browser profile, private text, credentials, API key, or real meeting was used.
 
 ## A400 Windows verification
@@ -19,9 +19,10 @@ Environment: Windows, Node `v24.19.0`, npm dependencies already present. Chromiu
 | --- | --- | --- |
 | `npm.cmd run typecheck` | Pass | TypeScript completed. |
 | `npm.cmd run check:guardrails` | Pass | Guardrails completed. |
-| `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Pass, 488/488 | Windows Store `python3.exe` alias returned EACCES. Re-run passed using a temporary local alias to the already installed Miniconda Python 3.13.12; no project dependency or source change. |
+| `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Pass, 489/489 | Windows Store `python3.exe` alias returned EACCES. Re-run passed using a temporary local alias to the already installed Miniconda Python 3.13.12; no project dependency or source change. |
 | `npm.cmd run build` | Pass | Production `dist/` and release ZIP generated. |
 | `npm.cmd run test:e2e -- --reporter=line --workers=1` | Pass, 38/38 | Fresh Chromium profiles, synthetic/local fixtures; no live providers. Includes Meet, YouTube, Teams and Zoom fixture flows, narrow layout, Local Only, privacy/revocation, migration/locale, 5 s and 12 s timeout UI. This is not validation on signed-in platform sites. |
+| `node scripts/qa-personas.mjs` | Pass for scripted after-change walkthroughs | Three additional fresh Chromium profiles, 340 × 720, HTTP routes blocked. EN lookup: 1 action/347 ms; VI sample captions: 1/71 ms; Traditional Chinese translation: 3/96 ms to show the language-pack prompt. All opened Settings. These are automation timings, not human usability or blind-baseline evidence. Screenshots: [EN start](personas/after-en-US-start.png), [VI task](personas/after-vi-VN-task.png), [zh-TW task](personas/after-zh-TW-task.png). |
 | `npm.cmd run build:mobile:check`; `npm.cmd run build:userscript:check` | Pass | Both profile checks completed. |
 | `node scripts/verify-release.mjs` | Pass | Release artifact checks passed. ZIP SHA-256: `BB47F26224A369EB36284A9DD0DB3253114D290481473B5518C2A0E2FCF8D892`. |
 | `npm.cmd audit --omit=dev --audit-level=moderate` | Blocked | npm registry lookup failed with `ENOTFOUND registry.npmjs.org`; no fresh advisory result. Earlier Linux report has separate audit evidence for its tested dependency tree. |
@@ -38,8 +39,8 @@ The fetched branch includes [Linux review evidence](linux-2026-12-29.md) and san
 
 | Area | Status | What remains |
 | --- | --- | --- |
-| Gemini 502, key rotation/retry, quota fallback and project limits | Blocked / not tested live | No sanitized production 502 response or authorized AI Studio quota view was available. Never infer project-level quota from local caps. Worker keys from one project share its allowance. |
-| Latency and semantic quality | Not tested live | No real Gemini request, 20–30 sentence live latency sample, or live slang/idiom/sarcasm assessment. Linux fixture timings are simulated and do not measure translation quality. |
+| Gemini 502, key rotation/retry, quota fallback and project limits | Code and fixture evidence; live status blocked | A400 Vitest now proves deterministic pool selection and retry with another synthetic key after `API_KEY_INVALID`; no real key was used. Inherited Linux Miniflare evidence injected an upstream 503 mapped to 502 and verified 24/24 synthetic requests, 12 concurrent requests (3 accepted, 9 rate-limited), and Pacific midnight reset. No sanitized production 502 response or authorized AI Studio quota view was available. Never infer project-level quota from local caps. Worker keys from one project share its allowance. Legacy Gemma model names normalize to Lite; Gemma is not a fallback or user choice. |
+| Latency and semantic quality | Simulated metrics available; not tested live | Inherited Linux Miniflare run: 24 varied synthetic requests, all HTTP 200; p50 16.74 ms and p95 23.51 ms including local response parsing. Slang, idiom, sarcasm and implied meaning used fixed fixture output, so this does not evaluate Gemini quality. No real Gemini request or live latency sample. |
 | Privacy and consent | Automated coverage passes; live service not tested | E2Es cover no request before consent, Local Only, site restrictions, revocation and service errors with intercepted fixtures. Do not send sensitive text. Google unpaid Gemini review, retention and audience eligibility remain owner/legal questions. |
 | First-use UX | Partial | Requested blind baseline cannot be reconstructed. Inherited scripted screenshots show task paths but not human discovery. Pinyin default, no HSK words hidden, Hán Việt off, simpler quick start and no production key/model controls are implemented. |
 | Chinese assets and language packs | Partial / blocked | Existing dictionary ships in the extension per inherited report. Native Chrome translation-pack installation failed in inherited Chrome probes; no workaround or success claim. |
@@ -52,4 +53,4 @@ Production packaging removes Gemini/Groq key-entry controls and user-facing mode
 
 ## Review and release
 
-Jack can review this report, the [concurrent Linux evidence](linux-2026-12-29.md), sanitized screenshots, the branch diff, and commits `7db2131` plus the subsequent A400 fixes/evidence commit. After final soak results, verify `git status`, push the branch with a normal push, and verify the remote commit. Keep the release **NO-GO** until live service eligibility and quota are authorized and checked, the native language-pack gap is resolved or accepted, and the missing blind human baseline limitations are addressed. No merge, Store publication, or Worker deployment is authorized by this report.
+Jack can review this report, the [concurrent Linux evidence](linux-2026-12-29.md), sanitized screenshots, the branch diff, and commits `7db2131` and `c8775d1`. After final soak results, commit and push the evidence update with a normal push. Keep the release **NO-GO** until live service eligibility and quota are authorized and checked, the native language-pack gap is resolved or accepted, and the missing blind human baseline limitations are addressed. No merge, Store publication, or Worker deployment is authorized by this report.

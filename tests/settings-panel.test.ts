@@ -812,7 +812,10 @@ it('localizes API Key Pool controls/badges, appearance preview, static HTML aria
   expect(previewSpansEn[2].textContent).toBe('學習');
   expect(previewSpansEn[2].getAttribute('lang')).toBe('zh-Hant');
 
-  // Toggle live to Vietnamese via button
+  // Cycle en -> zh-TW -> vi via button
+  document.getElementById('btn-ui-lang')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'zh-TW' });
   document.getElementById('btn-ui-lang')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'vi' });

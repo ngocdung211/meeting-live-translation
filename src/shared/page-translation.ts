@@ -298,8 +298,9 @@ export function formatPageTranslationProviderLabel(
   }
   if (provider === 'google') return 'Google Translate';
   if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
-    return locale === 'en' && typeof navigator !== 'undefined' &&
-      /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language)
+    return locale === 'zh-TW' ||
+      (locale === 'en' && typeof navigator !== 'undefined' &&
+        /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language))
       ? 'Gemini 翻譯'
       : 'Gemini Translate';
   }

@@ -828,6 +828,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         }
       }
       await panel.locator('#btn-ui-lang').click();
+      if (locale === 'en') await panel.locator('#btn-ui-lang').click();
     }
     await expect(panel.locator('#settings-search')).toHaveAccessibleName('Search settings');
     await expect(panel.locator('#ai-settings')).toHaveCount(0);
@@ -849,6 +850,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await panel.locator('#top-tab-settings').click();
       const search = panel.locator('#settings-search');
       await expect(search).toHaveAccessibleName('Search settings');
+      await panel.locator('#btn-ui-lang').click();
       await panel.locator('#btn-ui-lang').click();
       await expect(search).toHaveAccessibleName('Tìm cài đặt');
       await search.fill('vi tri tu day');
@@ -879,6 +881,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await search.fill('privacy');
       await panel.locator('#manage-history').click();
       await expect(panel.locator('#history-enabled')).toBeVisible();
+      await panel.locator('#btn-ui-lang').click();
       await panel.locator('#btn-ui-lang').click();
       await expect(search).toHaveAttribute('aria-label', 'Tìm cài đặt');
       expect(remoteRequests).toEqual([]);

@@ -529,3 +529,34 @@ test('changing the target language retires the old pack and translation but keep
     await ext.close();
   }
 });
+
+test('Duno toolbar action opens the installed side panel', async () => {
+  const { chromium } = await import('@playwright/test');
+  const { DIST_DIR } = await import('./helpers');
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', locale: 'en-US',
+    args: ['--enable-unsafe-extension-debugging', '--disable-extensions-except=' + DIST_DIR,
+      '--load-extension=' + DIST_DIR]
+  });
+  try {
+    const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
+    const id = new URL(worker.url()).host;
+    const page = context.pages()[0];
+    await page.route(/^https?:/, route => route.fulfill({ contentType: 'text/html', body: '<p>晴天。</p>' }));
+    await page.goto('http://127.0.0.1/');
+    await expect.poll(() => worker.evaluate(async () => (await chrome.sidePanel.getPanelBehavior()).openPanelOnActionClick)).toBe(true);
+    const browser = await context.browser()!.newBrowserCDPSession();
+    const tabs = await browser.send('Target.getTargets', { filter: [{ type: 'tab' }] });
+    const tab = tabs.targetInfos.find(t => t.url === page.url())!;
+    await browser.send('Extensions.triggerAction', { id, targetId: tab.targetId });
+    await expect.poll(() => worker.evaluate(async () =>
+      (await chrome.runtime.getContexts({ contextTypes: [chrome.runtime.ContextType.SIDE_PANEL] }))
+        .map(item => item.documentUrl)
+    )).toEqual([`chrome-extension://${id}/sidepanel.html`]);
+    const title = await worker.evaluate(() => chrome.action.getTitle({}));
+    expect(title).toMatch(/^Duno/);
+    expect(title).toBe(await worker.evaluate(() => chrome.runtime.getManifest().name));
+  } finally {
+    await context.close();
+  }
+});

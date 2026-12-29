@@ -21,7 +21,7 @@ describe('Manifest & Web Store locales (T1 #46)', () => {
         extName?: { message: string };
         extDesc?: { message: string };
       }>(relPath);
-      expect(messages.extName?.message?.trim().length).toBeGreaterThan(0);
+      expect(messages.extName?.message).toMatch(/^Duno — Meeting Live Translation/);
       const desc = messages.extDesc?.message?.trim() ?? '';
       expect(desc.length).toBeGreaterThan(0);
       expect(desc.length).toBeLessThanOrEqual(132);

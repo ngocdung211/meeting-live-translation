@@ -597,18 +597,24 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     const passageBounds = await page.evaluate(() => {
       const p = document.getElementById('passage-text')!;
       const range = document.createRange();
-      range.selectNodeContents(p.firstChild!);
-      const rect = range.getBoundingClientRect();
+      range.selectNodeContents(p);
+      const rects = [...range.getClientRects()];
+      const first = rects[0];
+      const last = rects[rects.length - 1];
       return {
-        startX: Math.max(0, rect.left - 2),
-        endX: rect.right + 2,
-        y: rect.top + rect.height / 2
+        startX: Math.max(0, first.left + 1),
+        startY: first.top + first.height / 2,
+        endX: last.right - 1,
+        endY: last.top + last.height / 2
       };
     });
-    await page.mouse.move(passageBounds.startX, passageBounds.y);
+    await page.mouse.move(passageBounds.startX, passageBounds.startY);
     await page.mouse.down();
-    await page.mouse.move(passageBounds.endX, passageBounds.y, { steps: 8 });
+    await page.mouse.move(passageBounds.endX, passageBounds.endY, { steps: 12 });
     await page.mouse.up();
+    const selectedPassage = (await page.evaluate(() => document.getSelection()?.toString() ?? ''))
+      .replace(/\s+/g, '');
+    expect(selectedPassage).toBe('台灣的半導體產業發展非常迅速。');
     await expect(selectionTrigger).toBeVisible({ timeout: 5_000 });
     await expect(selectionTrigger.locator("svg")).toBeVisible();
     await selectionTrigger.click();
@@ -661,11 +667,15 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(sidePanelPage.locator('#sel-speech-lang')).toBeVisible();
     await expect(sidePanelPage.locator('#sel-speech-voice')).toBeVisible();
     await expect(sidePanelPage.locator('#rng-speech-rate')).toBeVisible();
-    await expect(sidePanelPage.locator('#gemini-vault-notice')).toBeVisible();
+    await expect(sidePanelPage.locator('#gemini-vault-notice')).toHaveCount(0);
     await expect(sidePanelPage.locator('#site-blacklist-group')).toBeVisible();
 
     await expect(sidePanelPage.locator('#sel-page-translation-mode')).toBeVisible();
     // 5. Reading Mode (Pinyin / Hán Việt / Off) toggle & exact DOM restoration preserving links & event handlers
+    await sidePanelPage.evaluate(() => chrome.runtime.sendMessage({
+      type: 'SET_SITE_READING_MODE', hostname: '127.0.0.1', mode: 'off'
+    }));
+    await expect(page.locator('#reading-container ruby[data-mbt-reading="1"]')).toHaveCount(0);
     const originalHtml = await page.locator('#reading-container').innerHTML();
     await page.locator('#handler-btn').click();
     await expect(page.locator('#handler-count')).toHaveText('1');
@@ -775,7 +785,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(quick.locator('#font-levels-cardChineseSize')).toBeVisible();
     await expect(panel.locator('#sel-hide-lookup-preset')).toBeVisible();
     await expect(quick.locator('#cardWidth')).toBeHidden();
-    await expect(panel.locator('#tab-settings > details').last()).toHaveId('ai-settings');
+    await expect(panel.locator('#ai-settings')).toHaveCount(0);
     await quick.locator('[data-view="youtube"]').click();
     await expect(quick.locator('#font-levels-ytSize')).toBeVisible();
     await expect(quick.locator('#font-levels-cardChineseSize')).toBeHidden();
@@ -786,8 +796,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
     await expect(quick.locator('#view-py')).toBeVisible();
     await expect(quick.locator('#view-hv')).toBeVisible();
     await expect(panel.locator('#sel-hide-pinyin-preset')).toBeVisible();
-    await expect(panel.locator('#inp-api-key')).toBeHidden();
-    await expect(panel.locator('#sel-live-model')).toBeHidden();
+    await expect(panel.locator('#inp-api-key')).toHaveCount(0);
+    await expect(panel.locator('#sel-live-model')).toHaveCount(0);
     await expect(panel.locator('#site-reading-mode-group')).toBeHidden();
     await expect(panel.locator('#top-panel-vocabulary #known-settings')).toHaveCount(1);
     for (const locale of ['en', 'vi']) {
@@ -818,9 +828,9 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await panel.locator('#btn-ui-lang').click();
     }
     await expect(panel.locator('#settings-search')).toHaveAccessibleName('Search settings');
-    await expect(panel.locator('#ai-settings')).toBeHidden();
-    await expect(panel.locator('#inp-api-key')).toBeHidden();
-    await expect(panel.locator('#sel-live-model')).toBeHidden();
+    await expect(panel.locator('#ai-settings')).toHaveCount(0);
+    await expect(panel.locator('#inp-api-key')).toHaveCount(0);
+    await expect(panel.locator('#sel-live-model')).toHaveCount(0);
     await panel.close();
   });
 
@@ -1091,8 +1101,8 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       section: 'ai'
     }));
     await expect(panel.locator('#top-panel-settings')).toBeVisible();
-    await expect(panel.locator('#ai-settings')).toBeHidden();
-    await expect(panel.locator('#inp-api-key')).toBeHidden();
+    await expect(panel.locator('#ai-settings')).toHaveCount(0);
+    await expect(panel.locator('#inp-api-key')).toHaveCount(0);
 
     // Verify SETTINGS_FOCUS_REQUESTED opens page translation settings and focuses mode select
     await worker.evaluate(() => chrome.runtime.sendMessage({
@@ -1371,7 +1381,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
         }
       });
       await expect(panel.locator('#appearance-preview')).toBeVisible();
-      await expect(panel.locator('#ai-settings')).toBeHidden();
+      await expect(panel.locator('#ai-settings')).toHaveCount(0);
       allLeaks.push(...(await collectVietnameseLeaks('tab:settings-expanded')));
 
       // Also check History management panel opened via #manage-history.

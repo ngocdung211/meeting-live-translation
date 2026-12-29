@@ -693,13 +693,11 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function renderKeys(current: ExtensionSettings): void {
-    const list = document.getElementById('key-list')!;
-    list.replaceChildren();
     if (!(typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)) {
-      const aiSettings = document.getElementById('ai-settings');
-      if (aiSettings instanceof HTMLElement) aiSettings.hidden = true;
       return;
     }
+    const list = document.getElementById('key-list')!;
+    list.replaceChildren();
     const keys = current.geminiKeys ?? [];
     keys.forEach((key, index) => {
       const row = document.createElement('div');
@@ -957,15 +955,10 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function setupSettingsActions(): void {
-    const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
-    const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
-    const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
-    const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
-
-    const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement;
-    const toggleGroqKeyBtn = document.getElementById('btn-toggle-groq-key') as HTMLButtonElement;
-    const testGroqKeyBtn = document.getElementById('btn-test-groq-key') as HTMLButtonElement;
-    const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement;
+    const groqKeyInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+    const toggleGroqKeyBtn = document.getElementById('btn-toggle-groq-key') as HTMLButtonElement | null;
+    const testGroqKeyBtn = document.getElementById('btn-test-groq-key') as HTMLButtonElement | null;
+    const groqTestResultEl = document.getElementById('groq-key-test-result') as HTMLDivElement | null;
     const opacityInp = document.getElementById('inp-opacity') as HTMLInputElement;
     const opacityLbl = document.getElementById('lbl-opacity') as HTMLSpanElement;
     const speechRateRng = document.getElementById('rng-speech-rate') as HTMLInputElement | null;
@@ -1114,39 +1107,47 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       bindSave();
     });
 
-    toggleKeyBtn.addEventListener('click', () => {
-      const isPwd = apiKeyInp.type === 'password';
-      apiKeyInp.type = isPwd ? 'text' : 'password';
-      toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
-    });
+    if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
+      const apiKeyInp = document.getElementById('inp-api-key') as HTMLInputElement;
+      const toggleKeyBtn = document.getElementById('btn-toggle-key') as HTMLButtonElement;
+      const testKeyBtn = document.getElementById('btn-test-key') as HTMLButtonElement;
+      const testResultEl = document.getElementById('key-test-result') as HTMLDivElement;
 
-    document.getElementById('btn-save-key')!.onclick = async () => {
-      const apiKey = apiKeyInp.value.trim();
-      const keys = getSettings()?.geminiKeys ?? [];
-      if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
-        testResultEl.textContent = t('keyEnterNew');
-        return;
-      }
-      if (await persistKeys([...keys, {
-        id: crypto.randomUUID(), name: `Key ${keys.length + 1}`, apiKey, enabled: true
-      }])) {
-        apiKeyInp.value = '';
-        apiKeyInp.type = 'password';
-        toggleKeyBtn.textContent = t('btnShowKey');
-      }
-    };
+      toggleKeyBtn.addEventListener('click', () => {
+        const isPwd = apiKeyInp.type === 'password';
+        apiKeyInp.type = isPwd ? 'text' : 'password';
+        toggleKeyBtn.textContent = isPwd ? t('btnHideKey') : t('btnShowKey');
+      });
 
-    testKeyBtn.onclick = async () => {
-      testKeyBtn.disabled = true;
-      try {
-        for (const key of getSettings()?.geminiKeys ?? []) {
-          if (key.enabled) await checkKey(key.id);
+      document.getElementById('btn-save-key')!.onclick = async () => {
+        const apiKey = apiKeyInp.value.trim();
+        const keys = getSettings()?.geminiKeys ?? [];
+        if (!apiKey || keys.some(key => key.apiKey === apiKey)) {
+          testResultEl.textContent = t('keyEnterNew');
+          return;
         }
-      } finally {
-        testKeyBtn.disabled = false;
-      }
-    };
+        if (await persistKeys([...keys, {
+          id: crypto.randomUUID(), name: `Key ${keys.length + 1}`, apiKey, enabled: true
+        }])) {
+          apiKeyInp.value = '';
+          apiKeyInp.type = 'password';
+          toggleKeyBtn.textContent = t('btnShowKey');
+        }
+      };
 
+      testKeyBtn.onclick = async () => {
+        testKeyBtn.disabled = true;
+        try {
+          for (const key of getSettings()?.geminiKeys ?? []) {
+            if (key.enabled) await checkKey(key.id);
+          }
+        } finally {
+          testKeyBtn.disabled = false;
+        }
+      };
+    }
+
+    if (groqKeyInp && toggleGroqKeyBtn && testGroqKeyBtn && groqTestResultEl) {
     toggleGroqKeyBtn.addEventListener('click', () => {
       const isPwd = groqKeyInp.type === 'password';
       groqKeyInp.type = isPwd ? 'text' : 'password';
@@ -1176,6 +1177,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         testGroqKeyBtn.disabled = false;
       }
     });
+    }
 
     const bindSave = () => {
       const settings = getSettings();
@@ -1315,22 +1317,24 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       saveSettings({ readingAppearance }).catch(console.warn);
     });
 
-    document.getElementById('remove-groq')!.onclick = () => {
-      groqKeyInp.value = '';
-      groqKeyInp.dispatchEvent(new Event('change'));
-    };
-    groqKeyInp.onchange = async () => {
-      try {
-        const groqApiKey = groqKeyInp.value.trim();
-        await saveSettings({ groqApiKey });
+    if (groqKeyInp && toggleGroqKeyBtn && groqTestResultEl) {
+      document.getElementById('remove-groq')!.onclick = () => {
         groqKeyInp.value = '';
-        groqKeyInp.type = 'password';
-        toggleGroqKeyBtn.textContent = t('btnShowKey');
-        groqTestResultEl.textContent = groqApiKey ? t('keySaved') : t('keyRemoved');
-      } catch {
-        groqTestResultEl.textContent = t('groqStorageError');
-      }
-    };
+        groqKeyInp.dispatchEvent(new Event('change'));
+      };
+      groqKeyInp.onchange = async () => {
+        try {
+          const groqApiKey = groqKeyInp.value.trim();
+          await saveSettings({ groqApiKey });
+          groqKeyInp.value = '';
+          groqKeyInp.type = 'password';
+          toggleGroqKeyBtn.textContent = t('btnShowKey');
+          groqTestResultEl.textContent = groqApiKey ? t('keySaved') : t('keyRemoved');
+        } catch {
+          groqTestResultEl.textContent = t('groqStorageError');
+        }
+      };
+    }
     for (const id of ['cardWidth', 'cardIconSize']) {
       const input = document.querySelector<HTMLInputElement>('#' + id);
       input?.addEventListener('change', () => {
@@ -1492,26 +1496,29 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function populate(s: ExtensionSettings): void {
-    const modelPool = GEMINI_MODELS;
-    document.getElementById('model-warning')!.textContent =
-      !modelPool.includes(s.liveModel) ||
-      (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
-        ? t('modelWarningUnsupported') : '';
+    const devBuild = typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__;
+    if (devBuild) {
+      const modelPool = GEMINI_MODELS;
+      document.getElementById('model-warning')!.textContent =
+        !modelPool.includes(s.liveModel) ||
+        (s.fallbackLiveModel !== 'none' && !modelPool.includes(s.fallbackLiveModel))
+          ? t('modelWarningUnsupported') : '';
 
-    syncModelSelectOptions(
-      document.getElementById('sel-live-model') as HTMLSelectElement,
-      modelPool,
-      s.liveModel || 'gemma-4-31b-it'
-    );
-    syncModelSelectOptions(
-      document.getElementById('sel-fallback-model') as HTMLSelectElement,
-      modelPool,
-      s.fallbackLiveModel || 'gemini-3.1-flash-lite',
-      {
-        value: 'none',
-        label: s.uiLocale === 'en' ? 'Google Translate only' : 'Chỉ Google Translate'
-      }
-    );
+      syncModelSelectOptions(
+        document.getElementById('sel-live-model') as HTMLSelectElement,
+        modelPool,
+        s.liveModel || 'gemini-3.1-flash-lite'
+      );
+      syncModelSelectOptions(
+        document.getElementById('sel-fallback-model') as HTMLSelectElement,
+        modelPool,
+        s.fallbackLiveModel || 'gemini-3.1-flash-lite',
+        {
+          value: 'none',
+          label: s.uiLocale === 'en' ? 'Google Translate only' : 'Chỉ Google Translate'
+        }
+      );
+    }
 
     const srcLang = s.sourceLang || 'zh-TW';
     (document.getElementById('sel-source-lang') as HTMLSelectElement).value = srcLang;
@@ -1579,13 +1586,18 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const speechRateLbl = document.getElementById('lbl-speech-rate');
     if (speechRateRng) speechRateRng.value = String(speechRate);
     if (speechRateLbl) speechRateLbl.textContent = formatSpeechRateLabel(speechRate);
-    (document.getElementById('inp-groq-api-key') as HTMLInputElement).placeholder = s.groqApiKey
-      ? t('groqPlaceholderSaved')
-      : t('groqPlaceholderEmpty');
+    const groqKeyInput = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+    if (groqKeyInput) {
+      groqKeyInput.placeholder = s.groqApiKey
+        ? t('groqPlaceholderSaved')
+        : t('groqPlaceholderEmpty');
+    }
     (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
       s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
-    geminiGroupEl.classList.remove('hidden');
-    advancedAiGroupEl.classList.remove('hidden');
+    if (devBuild) {
+      geminiGroupEl.classList.remove('hidden');
+      advancedAiGroupEl.classList.remove('hidden');
+    }
 
     (document.getElementById('inp-meeting-context') as HTMLInputElement).value =
       s.meetingContext || '';

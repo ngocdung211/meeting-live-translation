@@ -42,10 +42,26 @@ for (const size of [16, 32, 48, 128]) {
     path.join(distDir, 'icons', `icon${size}.png`)
   );
 }
-fs.copyFileSync(
-  path.join(rootDir, 'src/sidepanel/sidepanel.html'),
-  path.join(distDir, 'sidepanel.html')
-);
+const sidePanelHtmlPath = path.join(rootDir, 'src/sidepanel/sidepanel.html');
+let sidePanelHtml = fs.readFileSync(sidePanelHtmlPath, 'utf8');
+if (!isDev) {
+  const aiSettingsBlock = /\s*<details id="ai-settings">[\s\S]*?<\/details>/;
+  if (!aiSettingsBlock.test(sidePanelHtml)) {
+    throw new Error('Production packaging could not remove the development-only AI settings UI.');
+  }
+  const meetingContextBlock = /<div class="sub-box">\s*<label class="sr-only" for="inp-meeting-context"[\s\S]*?<\/label>\s*<input[\s\S]*?id="inp-meeting-context"[\s\S]*?\/>[\s\S]*?<\/div>\s*<\/div>/;
+  const meetingContext = sidePanelHtml.match(meetingContextBlock)?.[0];
+  if (!meetingContext) {
+    throw new Error('Production packaging could not preserve the optional meeting context setting.');
+  }
+  const safeMeetingContext = meetingContext
+    .replace(/\s*<div class="model-hint"[\s\S]*?<\/div>/, '')
+    .replace(/<label class="sr-only"/, '<label class="row-label"');
+  sidePanelHtml = sidePanelHtml
+    .replace(aiSettingsBlock, `\n${safeMeetingContext}`)
+    .replace(/\s*<p id="gemini-vault-notice"[\s\S]*?<\/p>/, '');
+}
+fs.writeFileSync(path.join(distDir, 'sidepanel.html'), sidePanelHtml);
 fs.copyFileSync(
   path.join(rootDir, 'src/sidepanel/sidepanel.css'),
   path.join(distDir, 'sidepanel.css')

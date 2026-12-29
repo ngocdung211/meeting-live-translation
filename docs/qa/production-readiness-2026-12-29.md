@@ -19,7 +19,8 @@
 - `scripts/build.mjs`: create the release ZIP with Node's built-in zlib instead of requiring an external `zip` command on Windows.
 - Fresh settings default to Gemini Lite, show Chinese words by default, use Pinyin for webpage reading mode when there is no saved site choice, and turn Hán Việt off. Explicit saved site mode is retained; resetting a site mode returns to the default.
 - Production hides the Gemini model/key disclosure and ignores AI-settings deep links. The development build retains those controls. This is a UI visibility change; old key/model settings remain in storage for migration compatibility.
-- One existing selection-to-translation card interaction remains a reproduced failure in the E2E suite.
+- Production packaging removes the Gemini/Groq key and model controls and their storage warning, while preserving optional meeting context. Production mic capture shows an unavailable message instead of asking for a key.
+- The wrapped-passage selection E2E now selects across Pinyin-generated child nodes and explicitly starts its DOM restoration check with Reading Mode Off.
 
 ## Verification matrix
 
@@ -27,12 +28,12 @@
 | --- | --- | --- |
 | `npm.cmd run typecheck` | Pass | Completed on the current worktree. |
 | `npm.cmd run check:guardrails` | Pass | Guardrails passed. |
-| `npm.cmd audit --omit=dev --audit-level=moderate` | Pass | 0 production dependency vulnerabilities reported. Dev dependency audit was not used to claim a clean full audit. |
+| `npm.cmd audit --omit=dev --audit-level=moderate` | Blocked on latest run | Earlier run reported 0 production vulnerabilities. Latest retry could not reach `registry.npmjs.org` (`ENOTFOUND`); no fresh advisory data was available. |
 | `npm.cmd run build` | Pass | Required running outside the restricted filesystem sandbox because esbuild could not traverse dependencies inside it. |
-| Production ZIP structure | Pass | 28 entries; `manifest.json` present. `tests/build-profiles.test.ts` passed in sequential Vitest run and checks the production host permission and direct-key runtime path. |
-| `npm.cmd run test:e2e` | Fail | 21 passed, 1 failed (22 total), Playwright Chromium extension context with fresh temporary profile. Failure: selection lookup's “translate” action leaves `.mbt-tr-card` hidden at `e2e/extension.e2e.ts:615`. No live service was contacted. |
+| Production ZIP structure and UI controls | Pass | 28 entries; `manifest.json` present. Latest `tests/build-profiles.test.ts` passed 2/2. Production HTML has no Gemini/Groq key inputs, Gemini model selectors, Gemma option, or key-storage warning; optional meeting context remains. |
+| `npm.cmd run test:e2e` | Pass | Latest full run: 22/22 passed in Playwright Chromium with fresh temporary profile. Provider behavior uses synthetic fixtures; no live service was contacted. |
 | `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Fail | 438 passed, 8 failed, 4 unhandled errors (446 tests). Sequential run avoids shared `dist/` build-profile collisions. |
-| Production AI disclosure UI | Pass, limited | Fresh English E2E and responsive/deep-link E2Es confirm the controls are hidden in the production artifact. No manual visual screenshot was captured. |
+| Production AI disclosure UI | Pass, limited | Build-profile test verifies the key/model controls are absent from production HTML; E2Es verify settings navigation and deep links. No manual visual screenshot was captured. |
 | 3 blind first-time personas, narrow screenshots, EN/VI/Traditional Chinese visual audit | Not tested | No claim of first-use task success or screenshot evidence. |
 | Live Gemini/Cloudflare 502, project quota, key rotation/retry, latency sample, semantic evaluation | Not tested | No authorized AI Studio quota access or bounded production checks. Worker behavior was not exercised against production. |
 | Local Worker limits, concurrency, reset boundary, abuse, log redaction | Not tested | No isolated Worker fault-injection results captured in this run. |
@@ -49,15 +50,15 @@ The sequential full suite failures need follow-up before release:
 - 1 web page translation test expects a translated output but receives `undefined`.
 - 4 unhandled “Extension runtime unavailable” rejections were reported from reading-mode test timers.
 
-The full E2E suite's remaining selection-card failure is separate from those unit failures. Reproduce and fix it, then rerun both suites.
+The previous selection-card E2E failure came from test geometry: the passage wrapped into Pinyin-generated nodes, while the test selected only the first child and midpoint line. The test now covers the full paragraph and passes. The latest sequential full unit run still reports the same 8 failures and 4 unhandled errors; 438 tests pass. Full unit regression is not complete.
 
 ## Privacy and service notes
 
-No production translation request, key, quota probe, live Worker mutation, or authenticated meeting was used. The E2E provider tests are synthetic fixtures. An archive text scan found no API-key-looking literal; it did find legacy key-related UI/help strings in bundled code, while production browser tests show the AI disclosure hidden. The key UI's complete removal from the production artifact has not been verified, so this remains a review item. No claim is made about Google's unpaid Gemini terms, project quota, Cloudflare limits, data retention, or live service availability.
+No production translation request, key, quota probe, live Worker mutation, or authenticated meeting was used. The E2E provider tests are synthetic fixtures. Production build-profile assertions verify that key entry and Gemini/Gemma model choice controls are absent from the shipped HTML. No claim is made about Google's unpaid Gemini terms, project quota, Cloudflare limits, data retention, or live service availability.
 
 ## Next review steps
 
-1. Resolve the selection-card E2E and the unit failures above; ensure fallback behavior matches Gemini Lite-only UX.
+1. Resolve the unit failures above; ensure fallback behavior matches Gemini Lite-only UX.
 2. Install or provision a supported Python launcher and rerun dictionary builder tests.
 3. Run the three blind personas from a clean install, capture sanitized screenshots, repeat after fixes, and record steps/time/confusion in EN, VI, and Traditional Chinese.
 4. Complete isolated Worker fault-injection and privacy tests; perform only authorized, bounded production observations.

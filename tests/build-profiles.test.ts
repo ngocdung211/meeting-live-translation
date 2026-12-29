@@ -33,6 +33,12 @@ describe('Build profiles: production vs development', () => {
     expect(prodManifest.host_permissions).toContain('https://meet.google.com/*');
     expect(prodManifest.host_permissions).toContain('https://translate.googleapis.com/*');
 
+    const prodSidePanelHtml = fs.readFileSync(path.join(rootDir, 'dist', 'sidepanel.html'), 'utf8');
+    expect(prodSidePanelHtml).not.toContain('id="ai-settings"');
+    expect(prodSidePanelHtml).not.toContain('id="inp-api-key"');
+    expect(prodSidePanelHtml).not.toContain('id="sel-live-model"');
+    expect(prodSidePanelHtml).not.toContain('gemma-4-31b-it');
+
     const jsFiles = collectJsFiles(path.join(rootDir, 'dist'));
     expect(jsFiles.length).toBeGreaterThan(0);
     for (const file of jsFiles) {
@@ -53,6 +59,9 @@ describe('Build profiles: production vs development', () => {
 
     expect(devManifest.host_permissions).toContain('https://generativelanguage.googleapis.com/*');
     expect(devManifest.host_permissions).toContain('https://*.workers.dev/*');
+    const devSidePanelHtml = fs.readFileSync(path.join(rootDir, 'dist-dev', 'sidepanel.html'), 'utf8');
+    expect(devSidePanelHtml).toContain('id="ai-settings"');
+    expect(devSidePanelHtml).toContain('id="inp-api-key"');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
       version: string;

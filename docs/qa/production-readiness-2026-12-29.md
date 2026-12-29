@@ -11,6 +11,27 @@
 - GitHub read-back via `git ls-remote --heads origin feat/serverless-ai-translation production-readiness-2026-12-29` confirmed the feature tip above and [review branch](https://github.com/ngocdung211/meeting-live-translation/tree/production-readiness-2026-12-29) at `f643d25` before this follow-up. Normal pushes preserved concurrent work.
 - Playwright tests use temporary Chromium user-data profiles. No personal browser profile, private text, credentials, API key, or real meeting was used.
 
+## Latest P0 verification on A400
+
+Tested source `07cbbff` includes Worker commit `00c6467`. The final `npm.cmd run check:full` passed all phases with 494 unit tests and 39 Playwright cases (1.9 minutes for Chromium). The ZIP row below reflects this build.
+
+**P0 incomplete output and duplicate quota use.** Run `node scripts/qa-worker-local.mjs .qa-miniflare --faults`. Local workerd used the production handler and SQLite counters with an intercepted upstream. Before the fix, a partial candidate marked MAX_TOKENS came back as HTTP 200, and malformed JSON could consume two attempts. Afterward the six synthetic cases below all returned HTTP 502 with no-store, a generic error body and a fixed [failure category](../worker-deployment.md#classifying-http-502). No upstream body, key, prompt or identifier is needed to distinguish them.
+
+| Injected upstream behavior | Category | Attempts |
+| --- | --- | --- |
+| Repeated HTTP 503 | http | 2 |
+| Empty candidate | empty | 1 |
+| Malformed candidate JSON | invalid | 1 |
+| Output token limit | truncated | 1 |
+| Malformed provider envelope | invalid | 1 |
+| Missing translation field | invalid | 1 |
+
+The earlier production incident remains unassigned. No live request, service change or deployment took place.
+
+**P0 consent and recovery.** Run `npm.cmd run test:e2e -- -g "Translate recovers"`. The configured test build used an intercepted Worker. With only Duno allowed, a 502 kept the text and made zero Google Translate attempts. After the separate Google checkbox was selected in Settings, a 502 and then a 429 each produced exactly one authorized Google result. The five observed requests were hosted 502, hosted 502, Google, hosted 429, Google.
+
+**P0 packaging.** The old production HTML had no key inputs, but compiled scripts retained developer instructions and the manifest still requested the Groq host. Production now omits the instructions and that required host permission. The development profile retains the permission. Build-profile regressions check every emitted JS file for legacy key prompts.
+
 ## A400 Windows verification
 
 A400 Windows, Node 24.19.0, Playwright 1.66.0, Chromium 160.0.8195.19. Set `$env:PLAYWRIGHT_BROWSERS_PATH='C:\Users\user\AppData\Local\ms-playwright'` for sandbox runs. The first Windows run used stale installed tools. After `npm.cmd ci --no-fund --no-audit`, `npm.cmd ls --depth=0` confirmed esbuild 0.28.2, Vite 8.4.6 and Vitest 5.1.2. The tests now invoke Python 3.13.12 via python on Windows to avoid the Store alias.
@@ -19,17 +40,17 @@ A400 Windows, Node 24.19.0, Playwright 1.66.0, Chromium 160.0.8195.19. Set `$env
 | --- | --- | --- |
 | `npm.cmd run typecheck` | Pass | TypeScript completed. |
 | `npm.cmd run check:guardrails` | Pass | Guardrails completed. |
-| `npm.cmd run check:full` unit phase | Pass | 489/489 in 56 files with the locked dependencies. Browser phase reported separately below. |
+| `npm.cmd run check:full` unit phase | Pass | 494/494 in 56 files with the locked dependencies. Browser phase reported separately below. |
 | `npm.cmd run build` | Pass | Production `dist/` and release ZIP generated. |
-| `npm.cmd run test:e2e -- --reporter=line --workers=1` | Pass, 38/38 | Fresh Chromium profiles, synthetic/local fixtures; no live providers. Includes Meet, YouTube, Teams and Zoom fixture flows, narrow layout, Local Only, privacy/revocation, migration/locale, 5 s and 12 s timeout UI. This is not validation on signed-in platform sites. |
+| `npm.cmd run check:full` browser phase | Pass, 39/39 | Fresh Chromium profiles and simulated providers. Includes Meet, YouTube, Teams and Zoom fixtures, narrow layout, Local Only, revocation, migration, localization and 5 s and 12 s timeout UI. Signed-in platforms remain unverified. |
 | `node scripts/qa-personas.mjs` | Pass for scripted after-change walkthroughs | Three additional fresh Chromium profiles, 340 × 720, HTTP routes blocked. EN lookup: 1 action/347 ms; VI sample captions: 1/71 ms; Traditional Chinese translation: 3/96 ms to show the language-pack prompt. All opened Settings. These are automation timings, not human usability or blind-baseline evidence. Screenshots: [EN start](personas/after-en-US-start.png), [VI task](personas/after-vi-VN-task.png), [zh-TW task](personas/after-zh-TW-task.png). |
 | `npm.cmd run build:mobile:check`; `npm.cmd run build:userscript:check` | Pass | Both profile checks completed. |
-| `node scripts/verify-release.mjs` | Pass | ZIP 10,461,419 bytes. Python zipfile checked CRCs and exact file and byte parity with all 26 dist files. No matches for common Gemini, Groq, GitHub and private key patterns, direct Gemini API URL, Gemma ID or HTML key/model controls. Pattern coverage is limited. SHA-256 `fb4def6651dd68405622a0d8a01814e39f077801d359cc83b1a67aadb2372737`. |
+| `node scripts/verify-release.mjs` | Pass | ZIP 10,456,581 bytes. Python zipfile checked CRCs and exact file and byte parity with all 26 dist files. No matches for common Gemini, Groq, GitHub and private key patterns, direct Gemini API URL, Gemma ID or HTML key/model controls. Pattern coverage is limited. SHA-256 `3a6a5e5696aa4ea2d19af9f6de4c3943465ffd4367016026ad4476ea2a286c9f`. |
 | `npm.cmd audit --audit-level=moderate` and `npm.cmd audit --omit=dev` | Pass | Both registry queries returned zero vulnerabilities. |
-| `node scripts/qa-worker-local.mjs .qa-miniflare` | Pass, simulated | Installed via `npm.cmd install --prefix .qa-miniflare --ignore-scripts --no-save --no-audit --no-fund miniflare@4.20260730.0`. Local SQLite Durable Object, 24/24 HTTP 200, p50 4.61 ms, p95 29.86 ms. Twelve concurrent clients then received three 200s and nine 429s. All 27 upstream calls intercepted. Fixed output cannot demonstrate meaning or quality. |
+| `node scripts/qa-worker-local.mjs .qa-miniflare` | Pass, simulated | Installed via `npm.cmd install --prefix .qa-miniflare --ignore-scripts --no-save --no-audit --no-fund miniflare@4.20260730.0`. Local SQLite Durable Object, 24/24 HTTP 200, p50 5.47 ms, p95 30.73 ms. Twelve concurrent clients then received three 200s and nine 429s. All 27 upstream calls intercepted. Fixed output cannot demonstrate meaning or quality. |
 | `node scripts/qa-caption-soak.mjs` | Pass, 30 minutes | Synthetic Meet DOM, mocked Google translation and fixture consent. 600 cues; 0 misses, duplicates or order errors in 31 snapshots; 300 retained and restored in order after PiP closed. Request-to-visible lag p50 35.31 ms, p95 51.90 ms, max 825.44 ms (includes Playwright overhead). CDP process CPU rose from 2.59 to 69.09 s over 1,800 s. RSS is unavailable on Windows because the sampler reads Linux `/proc`; inherited Linux run separately measured RSS. No live caption or provider latency. |
 
-Two new E2E defects found on the merged branch were fixed and retested: an English build exposed Vietnamese HTML fallback text, and the Traditional Chinese vocabulary tab initially rendered no empty state while storage loaded. The hosted-AI fixture was also changed to use workspace-local isolated copies and `NODE_PATH`, because this Windows runner denies temp junction creation. Final full E2E result is 38/38.
+Two new E2E defects found on the merged branch were fixed and retested: an English build exposed Vietnamese HTML fallback text, and the Traditional Chinese vocabulary tab initially rendered no empty state while storage loaded. The hosted-AI fixture was also changed to use workspace-local isolated copies and `NODE_PATH`, because this Windows runner denies temp junction creation. Final full E2E result is 39/39.
 
 ### A400 follow-up
 
@@ -45,7 +66,7 @@ With browser component downloads enabled, `node scripts/qa-language-pack.mjs` re
 
 ### Offline reading after a pack failure
 
-Latest tested source `930d678`. On A400, `npm.cmd run check:full` passed typecheck, guardrails, 489 unit tests, production build, mobile and userscript checks and all 38 Chromium cases (1.9 minutes for Playwright). The ZIP row above reflects this build.
+Earlier source `930d678`. On A400, `npm.cmd run check:full` passed typecheck, guardrails, 489 unit tests, production build, mobile and userscript checks and all 38 Chromium cases (1.9 minutes for Playwright).
 
 **P1 recovery passed. Full sentence translation still failed.** From the installed toolbar, Translate → enter 今天的天氣很好。 → Translate now offers Pinyin and word buttons while the pack is unavailable. [Before](personas/a400-pack.png), the only actions after failure were retry and settings. [After](personas/a400-reading.png), selecting 天氣 once displayed “weather” from the bundled dictionary. The original sentence stayed intact. The preview covers up to 120 characters of Chinese input, marks truncation and uses offline-only lookups. It never counts as a successful sentence translation.
 

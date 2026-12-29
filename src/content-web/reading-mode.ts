@@ -9,7 +9,7 @@ export type { AnnotateReadingFn };
 
 export const READING_MODE_STYLE_ID = 'mbt-reading-mode-styles';
 export const READING_RUBY_ATTR = 'data-mbt-reading';
-const READING_WRAP_ATTR = 'data-mbt-reading-wrap';
+export const READING_WRAP_ATTR = 'data-mbt-reading-wrap';
 
 const HAN_CHAR_RE = /\p{Script=Han}/u;
 const MAX_TEXT_NODE_LENGTH = 20000;
@@ -207,6 +207,121 @@ function mapReplacementPointToOriginalOffset(
   return null;
 }
 
+const COPY_BLOCK_TAG_RE =
+  /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H1|H2|H3|H4|H5|H6|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
+
+function closestElementMatching(node: Node | null, selector: string): Element | null {
+  if (!node) return null;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest(selector) ?? null;
+}
+
+function isAnnotatedRuby(node: Node | null, rubyAttr: string): boolean {
+  return Boolean(
+    node &&
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as Element).tagName === 'RUBY' &&
+    (node as Element).getAttribute(rubyAttr) === '1'
+  );
+}
+
+function findAdjacentSibling(node: Node, dir: 'previousSibling' | 'nextSibling'): Node | null {
+  let cur = node[dir];
+  while (cur && cur.nodeType === Node.TEXT_NODE && !cur.nodeValue) {
+    cur = cur[dir];
+  }
+  return cur;
+}
+
+function isEditableCopyNode(node: Node | null): boolean {
+  if (!node) return false;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  if (!el) return false;
+  if (el.closest('input, textarea, select, [role="textbox"], [role="searchbox"]')) return true;
+  const editableHost = el.closest('[contenteditable]');
+  if (editableHost && editableHost.getAttribute('contenteditable')?.toLowerCase() !== 'false') {
+    return true;
+  }
+  return 'isContentEditable' in el && (el as HTMLElement).isContentEditable === true;
+}
+
+/**
+ * Serializes a cloned selection fragment without `<rt>`/`<rp>` annotations, collapsing
+ * spurious newlines solely between adjacent annotated `<ruby>` elements while preserving
+ * real `<br>`, `<p>`, `<div>`, and other block breaks.
+ */
+export function serializeCleanCopyFragment(fragment: DocumentFragment, rubyAttr: string): string {
+  for (const annotation of Array.from(fragment.querySelectorAll('rt, rp'))) {
+    annotation.remove();
+  }
+
+  let out = '';
+  let pendingBreak = false;
+
+  const flushBreak = () => {
+    if (pendingBreak && out.length > 0 && !out.endsWith('\n')) {
+      out += '\n';
+    }
+    pendingBreak = false;
+  };
+
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const val = node.nodeValue ?? '';
+      if (!val) return;
+      if (/^[ \t\r\n]*[\r\n][ \t\r\n]*$/.test(val)) {
+        const prev = findAdjacentSibling(node, 'previousSibling');
+        const next = findAdjacentSibling(node, 'nextSibling');
+        if (isAnnotatedRuby(prev, rubyAttr) && isAnnotatedRuby(next, rubyAttr)) {
+          return;
+        }
+        if (pendingBreak || out.endsWith('\n')) {
+          return;
+        }
+      }
+      if (pendingBreak && /^[ \t]+$/.test(val)) {
+        return;
+      }
+      flushBreak();
+      out += val;
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+      return;
+    }
+
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      const tag = el.tagName;
+      if (tag === 'RT' || tag === 'RP') return;
+      if (tag === 'BR') {
+        pendingBreak = false;
+        out += '\n';
+        return;
+      }
+      const isBlock = COPY_BLOCK_TAG_RE.test(tag);
+      if (isBlock && out.length > 0 && !out.endsWith('\n')) {
+        pendingBreak = true;
+      }
+      for (let i = 0; i < el.childNodes.length; i += 1) {
+        visit(el.childNodes[i]);
+      }
+      if (isBlock && out.length > 0 && !out.endsWith('\n')) {
+        pendingBreak = true;
+      }
+      return;
+    }
+
+    for (let i = 0; i < node.childNodes.length; i += 1) {
+      visit(node.childNodes[i]);
+    }
+  };
+
+  visit(fragment);
+  return out;
+}
+
 /**
  * Manages reversible, idempotent per-page `<ruby>` annotations (`Off` / `Pinyin` / `Hán Việt`)
  * with chunked async scheduling, incremental MutationObserver updates, and exact DOM restoration.
@@ -243,6 +358,7 @@ export class ReadingModeAnnotator {
   private rootObserver: MutationObserver | null = null;
   private observedBody: HTMLElement | null = null;
   private navAbort: AbortController | null = null;
+  private copyAbort: AbortController | null = null;
 
   private readonly cache = new Map<string, ReadingAnnotationToken[]>();
 
@@ -380,6 +496,56 @@ export class ReadingModeAnnotator {
       this.win.addEventListener('popstate', onSpaNav, { signal: this.navAbort.signal });
       this.win.addEventListener('hashchange', onSpaNav, { signal: this.navAbort.signal });
     }
+
+    this.attachCopySanitizer();
+  }
+
+  private readonly onCopy = (event: Event): void => {
+    if (this.mode === 'off' || this.destroyed) return;
+    const clipboardEvent = event as ClipboardEvent;
+    if (!clipboardEvent.clipboardData) return;
+    if (
+      isEditableCopyNode(this.doc.activeElement) ||
+      isEditableCopyNode(event.target as Node | null)
+    ) {
+      return;
+    }
+    const sel = this.doc.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+    const range = sel.getRangeAt(0);
+    if (
+      isEditableCopyNode(range.startContainer) ||
+      isEditableCopyNode(range.endContainer)
+    ) {
+      return;
+    }
+    const readingRubySelector = `ruby[${READING_RUBY_ATTR}="1"]`;
+    const commonAnnotation = closestElementMatching(range.commonAncestorContainer, 'rt, rp');
+    if (commonAnnotation && commonAnnotation.closest(readingRubySelector)) {
+      clipboardEvent.clipboardData.setData('text/plain', '');
+      event.preventDefault();
+      return;
+    }
+    const fragment = range.cloneContents();
+    const touchesReadingRuby =
+      fragment.querySelector(readingRubySelector) !== null ||
+      closestElementMatching(range.startContainer, readingRubySelector) !== null ||
+      closestElementMatching(range.endContainer, readingRubySelector) !== null;
+    if (!touchesReadingRuby) return;
+    const cleanText = serializeCleanCopyFragment(fragment, READING_RUBY_ATTR);
+    clipboardEvent.clipboardData.setData('text/plain', cleanText);
+    event.preventDefault();
+  };
+
+  private attachCopySanitizer(): void {
+    if (this.copyAbort) return;
+    this.copyAbort = new AbortController();
+    this.doc.addEventListener('copy', this.onCopy, { signal: this.copyAbort.signal });
+  }
+
+  private detachCopySanitizer(): void {
+    this.copyAbort?.abort();
+    this.copyAbort = null;
   }
 
   private attachBodyObserver(): void {
@@ -427,6 +593,7 @@ export class ReadingModeAnnotator {
     this.rootObserver = null;
     this.navAbort?.abort();
     this.navAbort = null;
+    this.detachCopySanitizer();
   }
 
   private scheduleMutationFlush(): void {
@@ -841,6 +1008,7 @@ export class ReadingModeAnnotator {
       this.annotatedSet = new WeakSet<Node>();
     });
 
+    this.detachCopySanitizer();
     this.removeStyles();
   }
 

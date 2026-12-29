@@ -1,10 +1,14 @@
 import { snapshotRect, type RectSnapshot } from '../shared/dictionary-popup';
 import { isAbbreviationAt } from '../shared/segmenter';
 import { isExcludedWebTarget } from './exclusions';
+import { READING_WRAP_ATTR } from './reading-mode';
 
 export const HAN_CHAR_RE = /\p{Script=Han}/u;
 const NON_WHITESPACE_RE = /\S/;
 const CLOSING_PUNCT_RE = /["'”’)\]]/;
+
+export const INTERACTIVE_CONTROL_SELECTOR =
+  'button, [role="button"], [role="menuitem"], [role="tab"], [role="toolbar"], [role="navigation"], nav, footer, header';
 
 const BLOCK_TAG_RE =
   /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|CAPTION|DD|DETAILS|DIALOG|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H1|H2|H3|H4|H5|H6|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL|YT-FORMATTED-STRING)$/;
@@ -180,20 +184,37 @@ function findHitTextFromElement(
   return null;
 }
 
-function isBlockContainer(el: Element, win: Window | null): boolean {
+function isRubyOrReadingWrap(el: Element): boolean {
+  return (
+    el.tagName === 'RUBY' ||
+    (el.tagName === 'SPAN' && el.getAttribute(READING_WRAP_ATTR) === '1')
+  );
+}
+
+function isBlockContainer(
+  el: Element,
+  win: Window | null,
+  blockCache?: WeakMap<Element, boolean>
+): boolean {
+  if (isRubyOrReadingWrap(el)) return false;
   if (BLOCK_TAG_RE.test(el.tagName)) return true;
+  const cached = blockCache?.get(el);
+  if (cached !== undefined) return cached;
   if (win && typeof win.getComputedStyle === 'function') {
     try {
       const display = win.getComputedStyle(el).display;
-      if (
+      const result = (
         display === 'block' ||
         display === 'list-item' ||
         display === 'table-cell' ||
         display === 'flex' ||
-        display === 'grid'
-      ) {
-        return true;
-      }
+        display === 'grid' ||
+        display === 'inline-flex' ||
+        display === 'inline-block' ||
+        display === 'inline-grid'
+      );
+      blockCache?.set(el, result);
+      return result;
     } catch {
       return false;
     }
@@ -201,17 +222,21 @@ function isBlockContainer(el: Element, win: Window | null): boolean {
   return false;
 }
 
-function findNearestBlockRoot(node: Node, doc: Document): Element {
+function findNearestBlockRoot(
+  node: Node,
+  doc: Document,
+  blockCache?: WeakMap<Element, boolean>
+): Element {
   const win = doc.defaultView;
   let cur: Element | null = node.parentElement;
   while (cur && cur !== doc.body && cur !== doc.documentElement) {
-    if (isBlockContainer(cur, win)) return cur;
+    if (isBlockContainer(cur, win, blockCache)) return cur;
     cur = cur.parentElement;
   }
   return doc.body || doc.documentElement;
 }
 
-function collectInlineRunAround(
+export function collectInlineRunAround(
   doc: Document,
   hitNode: Text,
   hitCharOffset: number,
@@ -223,26 +248,37 @@ function collectInlineRunAround(
   segments: TextSegment[];
 } {
   const win = doc.defaultView;
-  const blockRoot = findNearestBlockRoot(hitNode, doc);
+  const blockCache = new WeakMap<Element, boolean>();
+  const hiddenStyleCache = new WeakMap<Element, boolean>();
+  const blockRoot = findNearestBlockRoot(hitNode, doc, blockCache);
   const runs: Text[][] = [[]];
 
   const visit = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      if (!isExcludedWebTarget(node, win ?? undefined)) {
+      if (!isExcludedWebTarget(node, win ?? undefined, hiddenStyleCache)) {
         runs[runs.length - 1].push(node as Text);
       }
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as Element;
-    if (isExcludedWebTarget(el, win ?? undefined)) return;
+    if (isExcludedWebTarget(el, win ?? undefined, hiddenStyleCache)) return;
+
+    if (
+      el !== blockRoot &&
+      el.matches(INTERACTIVE_CONTROL_SELECTOR) &&
+      !el.contains(hitNode)
+    ) {
+      if (runs[runs.length - 1].length > 0) runs.push([]);
+      return;
+    }
 
     if (el.tagName === 'BR') {
       if (runs[runs.length - 1].length > 0) runs.push([]);
       return;
     }
 
-    const isNestedBlock = el !== blockRoot && isBlockContainer(el, win);
+    const isNestedBlock = el !== blockRoot && isBlockContainer(el, win, blockCache);
     if (isNestedBlock && runs[runs.length - 1].length > 0) {
       runs.push([]);
     }

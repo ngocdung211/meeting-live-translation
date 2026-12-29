@@ -14,7 +14,8 @@ import { exampleSourceLabel, synsetPosLabel } from '../shared/dictionary-popup';
 import { defaultLearningRuntimeClient } from '../shared/learning-runtime-client';
 import { speakWithNotice } from '../shared/speech';
 import { setPendingDictionaryDetails } from '../shared/storage';
-import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
+import { TARGET_LANGUAGES, type ExtensionSettings, type RuntimeMessage } from '../shared/types';
+import { languageLabel, usesTraditionalChinese } from './i18n';
 import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
 export interface DictionaryDetailsViewData {
@@ -32,10 +33,15 @@ export interface DictionaryViewCallbacks {
   noticeEl: HTMLElement | null;
 }
 
+function dictionaryLabel(en: boolean, english: string, vietnamese: string, traditional: string): string {
+  if (!en) return vietnamese;
+  return usesTraditionalChinese('en') ? traditional : english;
+}
+
 function unknownSpan(doc: Document, en: boolean): HTMLElement {
   const el = doc.createElement('span');
   el.className = 'dict-unknown';
-  el.textContent = en ? 'Not available' : 'Chưa có dữ liệu';
+  el.textContent = dictionaryLabel(en, 'Not available', 'Chưa có dữ liệu', '暫無資料');
   return el;
 }
 
@@ -92,6 +98,9 @@ function renderReadingBlock(
     uiLocale
   );
 
+  const zh = usesTraditionalChinese(uiLocale);
+  const target = TARGET_LANGUAGES.find(item => item.code === targetLang);
+  const targetName = target ? languageLabel(target, uiLocale) : targetLabel;
   const block = doc.createElement('div');
   block.className = 'dict-reading-block';
 
@@ -108,10 +117,8 @@ function renderReadingBlock(
     tag.className = 'dict-tag';
     tag.textContent =
       reading.source === 'machine'
-        ? formatMachineReadingBadge(targetLang, uiLocale)
-        : en
-          ? 'English definitions'
-          : 'Nghĩa tiếng Anh';
+        ? zh ? `${targetName}（機器翻譯）` : formatMachineReadingBadge(targetLang, uiLocale)
+        : dictionaryLabel(en, 'English definitions', 'Nghĩa tiếng Anh', '英文釋義');
     head.append(tag);
   }
   block.append(head);
@@ -141,17 +148,16 @@ function renderReadingBlock(
     const translateBtn = doc.createElement('button');
     translateBtn.type = 'button';
     translateBtn.className = 'btn btn-sm';
-    translateBtn.textContent = translateButtonLabel;
+    translateBtn.textContent = zh ? `翻譯成${targetName}` : translateButtonLabel;
     translateBtn.addEventListener('click', async () => {
       translateBtn.disabled = true;
-      translateBtn.textContent = en ? 'Translating…' : 'Đang dịch…';
+      translateBtn.textContent = dictionaryLabel(en, 'Translating…', 'Đang dịch…', '翻譯中…');
       try {
         const translated = await callbacks.onTranslateSenses(word, reading.pinyin);
         const label = doc.createElement('div');
         label.className = 'dict-section-title';
-        label.textContent = en
-          ? `${targetLabel} (machine translation)`
-          : `Nghĩa ${targetLabelVi} (dịch máy)`;
+        label.textContent = dictionaryLabel(en, `${targetLabel} (machine translation)`,
+          `Nghĩa ${targetLabelVi} (dịch máy)`, `${targetName}（機器翻譯）`);
         const translatedList = doc.createElement('ol');
         translatedList.className = 'dict-sense-list';
         for (const item of translated) {
@@ -162,7 +168,7 @@ function renderReadingBlock(
         translateBtn.replaceWith(label, translatedList);
       } catch {
         translateBtn.disabled = false;
-        translateBtn.textContent = en ? `Retry ${targetLabel} translation` : 'Thử dịch lại';
+        translateBtn.textContent = dictionaryLabel(en, `Retry ${targetLabel} translation`, 'Thử dịch lại', '重新翻譯');
       }
     });
     block.appendChild(translateBtn);
@@ -172,7 +178,7 @@ function renderReadingBlock(
     const enDetails = doc.createElement('details');
     enDetails.className = 'dict-sub-details';
     const summary = doc.createElement('summary');
-    summary.textContent = en ? 'English reference' : 'Đối chiếu nghĩa tiếng Anh';
+    summary.textContent = dictionaryLabel(en, 'English reference', 'Đối chiếu nghĩa tiếng Anh', '英文原文');
     const enList = doc.createElement('ol');
     enList.className = 'dict-sense-list';
     for (const def of reading.english) {
@@ -198,13 +204,13 @@ function renderExamplesSection(
 
   const title = doc.createElement('div');
   title.className = 'dict-section-title';
-  title.textContent = en ? 'Attested examples' : 'Ví dụ kiểm chứng';
+  title.textContent = dictionaryLabel(en, 'Attested examples', 'Ví dụ kiểm chứng', '例句');
   section.appendChild(title);
 
   if (!examples?.length) {
     const empty = doc.createElement('div');
     empty.className = 'dict-unavailable';
-    empty.textContent = en ? 'No attested example sentences available.' : 'Chưa có câu ví dụ kiểm chứng.';
+    empty.textContent = dictionaryLabel(en, 'No attested example sentences available.', 'Chưa có câu ví dụ kiểm chứng.', '暫無例句。');
     section.appendChild(empty);
     parent.appendChild(section);
     return;
@@ -245,6 +251,10 @@ function renderExamplesSection(
   parent.appendChild(section);
 }
 
+const traditionalPartsOfSpeech: Record<string, string> = {
+  n: '名詞', v: '動詞', a: '形容詞', s: '形容詞', r: '副詞', x: '其他', u: '其他'
+};
+
 function renderSynonymsSection(
   parent: HTMLElement,
   synonyms: DictionarySynonymGroup[] | undefined,
@@ -259,7 +269,7 @@ function renderSynonymsSection(
   header.className = 'dict-section-head';
   const title = doc.createElement('div');
   title.className = 'dict-section-title';
-  title.textContent = en ? 'Sense-linked synonyms' : 'Từ đồng nghĩa theo nghĩa';
+  title.textContent = dictionaryLabel(en, 'Sense-linked synonyms', 'Từ đồng nghĩa theo nghĩa', '依詞義分類的同義詞');
   header.appendChild(title);
 
   if (synonyms?.length) {
@@ -273,7 +283,7 @@ function renderSynonymsSection(
   if (!synonyms?.length) {
     const empty = doc.createElement('div');
     empty.className = 'dict-unavailable';
-    empty.textContent = en ? 'No sense-linked synonyms available.' : 'Chưa có từ đồng nghĩa theo nghĩa.';
+    empty.textContent = dictionaryLabel(en, 'No sense-linked synonyms available.', 'Chưa có từ đồng nghĩa theo nghĩa.', '暫無同義詞。');
     section.appendChild(empty);
     parent.appendChild(section);
     return;
@@ -283,7 +293,9 @@ function renderSynonymsSection(
     const groupEl = doc.createElement('div');
     groupEl.className = 'dict-syn-group';
 
-    const posText = synsetPosLabel(group.pos, en);
+    const posText = en && usesTraditionalChinese('en')
+      ? traditionalPartsOfSpeech[group.pos ?? ''] ?? group.pos
+      : synsetPosLabel(group.pos, en);
     if (posText || group.definition) {
       const meta = doc.createElement('div');
       meta.className = 'dict-syn-head';
@@ -349,7 +361,7 @@ function renderCharacterCard(
 
   const preview = doc.createElement('span');
   preview.className = 'dict-char-preview';
-  const pyPart = char.knownFields.readings ? char.readings.join(', ') : (en ? 'no pinyin' : 'chưa có pinyin');
+  const pyPart = char.knownFields.readings ? char.readings.join(', ') : (dictionaryLabel(en, 'no pinyin', 'chưa có pinyin', '暫無拼音'));
   preview.textContent = pyPart;
 
   main.append(glyph, preview);
@@ -358,7 +370,7 @@ function renderCharacterCard(
   speakCharBtn.type = 'button';
   speakCharBtn.className = 'mini-btn dict-speak-btn';
   speakCharBtn.textContent = '🔊';
-  speakCharBtn.setAttribute('aria-label', en ? `Speak ${char.character}` : `Phát âm ${char.character}`);
+  speakCharBtn.setAttribute('aria-label', dictionaryLabel(en, `Speak ${char.character}`, `Phát âm ${char.character}`, `朗讀「${char.character}」`));
   speakCharBtn.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -373,7 +385,7 @@ function renderCharacterCard(
 
   appendCharRow(
     body,
-    en ? 'Readings (Pinyin)' : 'Phiên âm (Pinyin)',
+    dictionaryLabel(en, 'Readings (Pinyin)', 'Phiên âm (Pinyin)', '漢語拼音'),
     char.knownFields.readings ? char.readings.join(', ') : null,
     en
   );
@@ -381,33 +393,31 @@ function renderCharacterCard(
   const hvValue = char.knownFields.hanViet
     ? char.hanViet.join(', ') +
       (char.hanVietSource === 'unihan-variant'
-        ? en
-          ? ' (from traditional variant)'
-          : ' (kế thừa từ phồn thể)'
+        ? dictionaryLabel(en, ' (from traditional variant)', ' (kế thừa từ phồn thể)', '（取自繁體字）')
         : '')
     : null;
   if (hvValue) {
     const reading = doc.createElement('details');
     reading.open = callbacks.getSettings().cardHanViet === true;
     const label = doc.createElement('summary');
-    label.textContent = 'Hán Việt';
+    label.textContent = dictionaryLabel(en, 'Hán Việt', 'Hán Việt', '漢越音');
     reading.append(label, hvValue);
     body.appendChild(reading);
   }
 
   const radicalValue =
     char.knownFields.radical && char.radical
-      ? `${char.radical.glyph} (${en ? 'Radical' : 'Bộ'} ${char.radical.number}${
-          char.radical.simplified ? (en ? ' · simplified' : ' · giản thể') : ''
-        }, +${char.radical.residualStrokes} ${en ? 'strokes' : 'nét'})`
+      ? `${char.radical.glyph} (${dictionaryLabel(en, 'Radical', 'Bộ', '部首')} ${char.radical.number}${
+          char.radical.simplified ? (dictionaryLabel(en, ' · simplified', ' · giản thể', ' · 簡體')) : ''
+        }, +${char.radical.residualStrokes} ${dictionaryLabel(en, 'strokes', 'nét', '畫')})`
       : null;
-  appendCharRow(body, en ? 'Radical' : 'Bộ thủ', radicalValue, en);
+  appendCharRow(body, dictionaryLabel(en, 'Radical', 'Bộ thủ', '部首'), radicalValue, en);
 
   const strokeValue =
     char.knownFields.strokeCount && char.strokeCount !== null
-      ? `${char.strokeCount} ${en ? 'strokes' : 'nét'}`
+      ? `${char.strokeCount} ${dictionaryLabel(en, 'strokes', 'nét', '畫')}`
       : null;
-  appendCharRow(body, en ? 'Stroke count' : 'Tổng số nét', strokeValue, en);
+  appendCharRow(body, dictionaryLabel(en, 'Stroke count', 'Tổng số nét', '筆畫數'), strokeValue, en);
 
   const meaningParts: string[] = [];
   if (targetLang.startsWith('en')) {
@@ -419,16 +429,16 @@ function renderCharacterCard(
       meaningParts.push(char.meanings.join('; '));
     }
     if (char.knownFields.english && char.english.length > 0) {
-      meaningParts.push(`${en ? 'EN' : 'Anh'}: ${char.english.join('; ')}`);
+      meaningParts.push(`${dictionaryLabel(en, 'EN', 'Anh', '英文')}: ${char.english.join('; ')}`);
     }
   } else {
     if (char.knownFields.english && char.english.length > 0) {
-      meaningParts.push(`${en ? 'EN' : 'Anh'}: ${char.english.join('; ')}`);
+      meaningParts.push(`${dictionaryLabel(en, 'EN', 'Anh', '英文')}: ${char.english.join('; ')}`);
     }
   }
   appendCharRow(
     body,
-    en ? 'Character meanings' : 'Nghĩa chữ',
+    dictionaryLabel(en, 'Character meanings', 'Nghĩa chữ', '字義'),
     meaningParts.length > 0 ? meaningParts.join(' · ') : null,
     en
   );
@@ -436,7 +446,7 @@ function renderCharacterCard(
   if (char.traditionalVariants?.length) {
     appendCharRow(
       body,
-      en ? 'Traditional variant' : 'Biến thể phồn thể',
+      dictionaryLabel(en, 'Traditional variant', 'Biến thể phồn thể', '繁體字'),
       char.traditionalVariants.join(', '),
       en
     );
@@ -444,7 +454,7 @@ function renderCharacterCard(
   if (char.simplifiedVariants?.length) {
     appendCharRow(
       body,
-      en ? 'Simplified variant' : 'Biến thể giản thể',
+      dictionaryLabel(en, 'Simplified variant', 'Biến thể giản thể', '簡體字'),
       char.simplifiedVariants.join(', '),
       en
     );
@@ -480,12 +490,14 @@ export function renderDictionaryDetailsView(
     empty.className = 'empty-state';
     const p = doc.createElement('p');
     p.textContent = query
-      ? en
-        ? `No offline dictionary or character entry found for "${query}".`
-        : `Không tìm thấy mục từ hoặc chữ Hán phù hợp cho "${query}" trong từ điển ngoại tuyến.`
-      : en
-      ? 'Enter a Chinese word or character above to view definitions, Hán Việt readings, and character details.'
-      : 'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) để xem nghĩa, âm Hán Việt và phân tích từng chữ.';
+      ? dictionaryLabel(en,
+          `No offline dictionary or character entry found for "${query}".`,
+          `Không tìm thấy mục từ hoặc chữ Hán phù hợp cho "${query}" trong từ điển ngoại tuyến.`,
+          `離線字典中找不到「${query}」。`)
+      : dictionaryLabel(en,
+          'Enter a Chinese word or character above to view definitions, Hán Việt readings, and character details.',
+          'Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) để xem nghĩa, âm Hán Việt và phân tích từng chữ.',
+          '輸入中文字詞，即可查看釋義、漢越音和單字解析。');
     empty.appendChild(p);
     container.appendChild(empty);
     return;
@@ -507,9 +519,9 @@ export function renderDictionaryDetailsView(
     variants.className = 'dict-variants';
     variants.textContent =
       entry.traditional === entry.simplified
-        ? `${en ? 'Traditional / Simplified' : 'Phồn / Giản thể'}: ${entry.traditional}`
-        : `${en ? 'Traditional' : 'Phồn thể'}: ${entry.traditional} · ${
-            en ? 'Simplified' : 'Giản thể'
+        ? `${dictionaryLabel(en, 'Traditional / Simplified', 'Phồn / Giản thể', '繁簡同形')}: ${entry.traditional}`
+        : `${dictionaryLabel(en, 'Traditional', 'Phồn thể', '繁體')}: ${entry.traditional} · ${
+            dictionaryLabel(en, 'Simplified', 'Giản thể', '簡體')
           }: ${entry.simplified}`;
 
     headLeft.append(headword);
@@ -518,7 +530,7 @@ export function renderDictionaryDetailsView(
     speakBtn.id = 'btn-dict-speak';
     speakBtn.type = 'button';
     speakBtn.className = 'btn btn-sm dict-speak-btn';
-    speakBtn.textContent = en ? '🔊 Speak' : '🔊 Phát âm';
+    speakBtn.textContent = dictionaryLabel(en, '🔊 Speak', '🔊 Phát âm', '🔊 朗讀');
     speakBtn.addEventListener('click', () => {
       speakChineseWord(entry.word, callbacks.getSettings(), callbacks.noticeEl);
     });
@@ -544,7 +556,9 @@ export function renderDictionaryDetailsView(
 
       const hvTag = doc.createElement('span');
       hvTag.className = 'dict-tag';
-      hvTag.textContent = formatHanVietLabel(entry.hanViet.source, uiLocale);
+      hvTag.textContent = usesTraditionalChinese(uiLocale)
+        ? entry.hanViet.source === 'character-derived' ? '漢越音（逐字推算）' : '漢越音'
+        : formatHanVietLabel(entry.hanViet.source, uiLocale);
 
       const hvReading = doc.createElement('span');
       hvReading.className = 'dict-hanviet-reading';
@@ -570,7 +584,7 @@ export function renderDictionaryDetailsView(
     sugWrap.className = 'dict-chars-section';
     const sugTitle = doc.createElement('div');
     sugTitle.className = 'dict-section-title';
-    sugTitle.textContent = en ? 'Related words' : 'Từ gợi ý liên quan';
+    sugTitle.textContent = dictionaryLabel(en, 'Related words', 'Từ gợi ý liên quan', '相關詞語');
     const chips = doc.createElement('div');
     chips.className = 'dict-chips';
     for (const word of suggestions) {
@@ -591,7 +605,7 @@ export function renderDictionaryDetailsView(
     charsWrap.className = 'dict-chars-section';
     const charsTitle = doc.createElement('div');
     charsTitle.className = 'dict-section-title';
-    charsTitle.textContent = en ? 'Character breakdown' : 'Phân tích từng chữ';
+    charsTitle.textContent = dictionaryLabel(en, 'Character breakdown', 'Phân tích từng chữ', '單字解析');
     charsWrap.appendChild(charsTitle);
 
     const openByDefault = !entry || charList.length === 1;

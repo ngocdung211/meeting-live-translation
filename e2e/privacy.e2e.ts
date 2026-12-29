@@ -320,6 +320,17 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     const panel = await context.newPage();
     await panel.goto(new URL('sidepanel.html', worker.url()).href);
     await expect(panel.locator('#lbl-lang-pair')).toHaveText('繁體中文 → 英文');
+    await panel.locator('#quick-word').click();
+    const result = panel.locator('#dict-details-container');
+    await expect(result).toContainText('qián lì');
+    await expect(result).toContainText('英文釋義');
+    await expect(result).toContainText('potential');
+    await expect(result).toContainText('同義詞');
+    await expect(result).toContainText('漢越音');
+    await result.locator('.dict-char-summary').first().click();
+    await expect(result).toContainText('筆畫數');
+    await expect(result).not.toContainText(/Speak|Traditional|Simplified|Character breakdown|Noun/);
+    expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
     await panel.locator('#top-tab-vocabulary').click();
     await expect(panel.locator('#vocab-empty-state')).toContainText('尚未儲存');
     await expect(panel.locator('#known-settings summary')).toHaveText('已學會的字詞');

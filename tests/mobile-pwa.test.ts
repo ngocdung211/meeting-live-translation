@@ -58,10 +58,10 @@ describe('Mobile Classroom PWA & Universal Storage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('automatically falls back to clients5.google.com when primary Google Translate returns 429', async () => {
+  it('automatically falls back to clients5.google.com when primary Google Translate returns 503', async () => {
     const fetchMock = vi.fn(async (input: string) => {
       if (input.includes('translate.googleapis.com')) {
-        return new Response('Rate limited', { status: 429 });
+        return new Response('Service unavailable', { status: 503 });
       }
       if (input.includes('clients5.google.com')) {
         return Response.json(['Xin chào bạn']);

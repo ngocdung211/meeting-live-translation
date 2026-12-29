@@ -568,3 +568,48 @@ test('Duno toolbar action opens the installed side panel', async () => {
     await context.close();
   }
 });
+
+test('Google-only translation respects a rate limit across a manual retry', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      const observations: unknown[] = [];
+      Object.assign(globalThis, { observations });
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        const url = new URL(String(input));
+        observations.push({
+          host: url.hostname, credentials: init?.credentials, redirect: init?.redirect,
+          onlySample: url.searchParams.get('q') === '晴天。'
+        });
+        return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+      };
+    });
+    const calls = () => worker.evaluate(() => (globalThis as any).observations);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    const mode = page.locator('#sel-page-translation-mode');
+    await mode.selectOption('google_first');
+    const consent = page.locator('#page-online-consent');
+    await consent.check();
+    await expect(mode).toBeEnabled();
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '晴天。');
+    expect(await calls()).toEqual([]);
+    await page.locator('#btn-translate-local').click();
+    const message = page.locator('#translate-error-text');
+    await expect(message).toContainText('service is busy');
+    await page.locator('#btn-translate-error-retry').click();
+    await expect(page.locator('#translate-error-box')).toBeVisible();
+    await expect(message).toContainText('service is busy');
+    await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
+    expect(await calls()).toEqual([{
+      host: 'translate.googleapis.com', credentials: 'omit', redirect: 'error', onlySample: true
+    }]);
+  } finally {
+    await ext.close();
+  }
+});

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { lookupChineseWordMeaning } from '../src/background/gemini';
+import { lookupChineseWordMeaning, translateViaGoogleFast } from '../src/background/gemini';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -29,16 +29,23 @@ it('rejects missing definitions without caching them as successes', async () => 
 });
 
 
-it('uses the existing Google mirror on 429 and lets the primary lookup cool down', async () => {
-  const hosts: string[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-    const url = new URL(input);
-    hosts.push(url.hostname);
-    return url.hostname === 'translate.googleapis.com'
-      ? new Response(null, { status: 429, headers: { 'Retry-After': '60' } })
-      : Response.json([url.searchParams.get('q') === '學中文' ? 'học tiếng Trung' : 'đọc sách']);
-  }));
-  await expect(lookupChineseWordMeaning('學中文')).resolves.toEqual({ meaning: 'học tiếng Trung', details: [] });
-  await expect(lookupChineseWordMeaning('讀書')).resolves.toEqual({ meaning: 'đọc sách', details: [] });
-  expect(hosts).toEqual(['translate.googleapis.com', 'clients5.google.com', 'clients5.google.com']);
+it('respects Retry-After across lookups and captions before resuming the primary service', async () => {
+  vi.useFakeTimers();
+  try {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '60' } }))
+      .mockResolvedValueOnce(Response.json([[['đọc sách']]]));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(lookupChineseWordMeaning('學中文')).rejects.toMatchObject({ status: 429 });
+    vi.advanceTimersByTime(59999);
+    await expect(translateViaGoogleFast('晴天', 'vi')).rejects.toMatchObject({ status: 429 });
+    await expect(lookupChineseWordMeaning('讀書')).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    await expect(lookupChineseWordMeaning('讀書')).resolves.toMatchObject({ meaning: 'đọc sách' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ credentials: 'omit', redirect: 'error' });
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -223,7 +223,7 @@ describe('Threads iOS Safari Userscript', () => {
     const xmlHttpRequest = vi.fn(async (details: { url: string }) => {
       requestedUrls.push(details.url);
       if (details.url.includes('translate.googleapis.com')) {
-        return { status: 429, responseText: 'Too Many Requests' };
+        return { status: 503, responseText: 'Service Unavailable' };
       }
       if (details.url.includes('clients5.google.com')) {
         return { status: 200, responseText: JSON.stringify([['Xin chào từ mirror', 'zh-TW']]) };

@@ -207,24 +207,47 @@ export interface GoogleMirrorOptions {
   transport?: HttpTransport;
 }
 
+// The two Google hosts share a budget. Never resend a rejected request to the other host.
+const retryAt = new WeakMap<HttpTransport, number>();
+
+export function canRetryGoogleRequest(error: unknown): boolean {
+  return error instanceof GoogleHttpError
+    ? error.status >= 500 && !error.retryAfter
+    : !(error instanceof DOMException && error.name === 'AbortError');
+}
+
 async function fetchGoogleJson(
   url: string,
   options: GoogleMirrorOptions,
   errorPrefix: string
 ): Promise<unknown> {
   const transport = options.transport ?? defaultFetchTransport;
+  const remaining = (retryAt.get(transport) ?? 0) - Date.now();
+  if (remaining > 0) throw new GoogleHttpError(429, String(Math.ceil(remaining / 1000)));
   const res = await transport({
     method: 'GET',
     url,
     timeoutMs: options.timeoutMs ?? DEFAULT_GOOGLE_TIMEOUT_MS,
     signal: options.signal,
-    credentials: options.credentials,
-    redirect: options.redirect
+    credentials: options.credentials ?? 'omit',
+    redirect: options.redirect ?? 'error'
   });
+  // An HTML interstitial can require consent or a human check. Do not try another host.
+  if (res.status === 200 && res.text.trimStart().startsWith('<')) {
+    throw new GoogleHttpError(200, null, 'Unexpected Google Translate response');
+  }
   if (res.status < 200 || res.status >= 300) {
+    const retryAfter = res.headers?.get('Retry-After') ?? null;
+    if (res.status === 429 || retryAfter) {
+      const now = Date.now();
+      const until = retryAfter && /^\d+$/.test(retryAfter)
+        ? now + Number(retryAfter) * 1000
+        : Date.parse(retryAfter ?? '');
+      retryAt.set(transport, Math.max(retryAt.get(transport) ?? 0, now + 30000, until || 0));
+    }
     throw new GoogleHttpError(
       res.status,
-      res.headers?.get('Retry-After') ?? null,
+      retryAfter,
       errorPrefix ? `${errorPrefix} HTTP ${res.status}` : undefined
     );
   }
@@ -302,7 +325,7 @@ export async function translateWithGoogle(
     primaryError = err instanceof Error ? err : new Error(String(err));
   }
 
-  if (options.signal?.aborted || options.fallbackToMirror === false) {
+  if (options.signal?.aborted || options.fallbackToMirror === false || !canRetryGoogleRequest(primaryError)) {
     throw primaryError;
   }
 
@@ -318,6 +341,7 @@ export async function translateWithGoogle(
     });
     return { translatedText, usedMirror: true };
   } catch (mirrorError) {
+    if (!canRetryGoogleRequest(mirrorError)) throw mirrorError;
     throw primaryError || mirrorError;
   }
 }

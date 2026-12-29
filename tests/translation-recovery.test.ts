@@ -105,6 +105,7 @@ describe('Live translation recovery', () => {
     expect(worker.latest('a')).toMatchObject({ status: 'error', translatedText: '' });
     expect(worker.calls.filter(call => call === 'google')).toHaveLength(1);
     googleAvailable = true;
+    await vi.advanceTimersByTimeAsync(120_000);
     worker.calls.length = 0;
     await worker.changeMode('google_free');
     expect(worker.latest('a')).toMatchObject({ status: 'done', engine: 'google_fast' });
@@ -177,7 +178,13 @@ describe('Live translation recovery', () => {
     await worker.submit('retry', '網絡恢復之後再試。');
     expect(worker.latest('retry')?.status).toBe('error');
     available = true;
+    await vi.advanceTimersByTimeAsync(119_999);
     await worker.send({ type: 'RETRY_TRANSLATION' });
+    expect(worker.calls).toEqual(['google']);
+    expect(worker.latest('retry')?.status).toBe('error');
+    await vi.advanceTimersByTimeAsync(1);
+    await worker.send({ type: 'RETRY_TRANSLATION' });
+    expect(worker.calls).toEqual(['google', 'google']);
     expect(worker.latest('retry')).toMatchObject({ status: 'done', engine: 'google_fast' });
   });
 

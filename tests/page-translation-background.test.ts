@@ -505,7 +505,7 @@ it('falls back to clients5.google.com mirror for Google stage in Page Translatio
       const url = new URL(String(input));
       hosts.push(url.hostname);
       if (url.hostname === 'translate.googleapis.com') {
-        return new Response('', { status: 429 });
+        return new Response('', { status: 503 });
       }
       return Response.json(['Xin chào qua mirror']);
     }

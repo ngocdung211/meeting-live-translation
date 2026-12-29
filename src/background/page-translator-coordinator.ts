@@ -1,4 +1,4 @@
-import { detectGoogleSourceLang, translateWithGoogle } from '../shared/google-translate';
+import { detectGoogleSourceLang, GoogleHttpError, translateWithGoogle } from '../shared/google-translate';
 import { recordTranslation } from '../shared/translation-history';
 import {
   formatPageTranslationError,
@@ -299,7 +299,7 @@ export async function coordinatePageTranslation(
   const mode = settings.pageTranslationMode ?? 'auto_local';
   const localOnly = mode === 'local_only' || message.mode === 'local_only' ||
     isHostnameBlacklisted(hostname, settings.localOnlySites);
-  const failure = (code: 'CANCELLED' | 'CONSENT_REQUIRED' | 'OFFLINE' | 'REMOTE_ERROR'): PageTranslationResult =>
+  const failure = (code: 'CANCELLED' | 'CONSENT_REQUIRED' | 'OFFLINE' | 'REMOTE_ERROR' | 'RATE_LIMITED'): PageTranslationResult =>
     ({ ok: false, requestId, code, error: formatPageTranslationError(code, locale) });
   if (isHostnameBlacklisted(hostname, settings.siteBlacklist)) {
     return { ok: false, requestId, code: 'LOCAL_UNAVAILABLE',
@@ -429,8 +429,9 @@ export async function coordinatePageTranslation(
               targetLanguage,
               providerLabel: formatPageTranslationProviderLabel(provider, locale)
             };
-          } catch {
-            last = failure('REMOTE_ERROR');
+          } catch (error) {
+            last = failure(error instanceof GoogleHttpError && error.status === 429
+              ? 'RATE_LIMITED' : 'REMOTE_ERROR');
           }
         }
       }

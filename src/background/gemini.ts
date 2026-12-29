@@ -6,7 +6,7 @@ import {
   extractGeminiCandidateText,
   fetchGoogleMirrorText,
   fetchGoogleWordMeaningPrimary,
-  GoogleHttpError,
+  canRetryGoogleRequest,
   translateWithGoogle
 } from '../shared/google-translate';
 import {
@@ -147,28 +147,22 @@ interface WordMeaning {
 }
 
 const wordLookupCache = new Map<string, WordMeaning>();
-let wordLookupPrimaryCooldownUntil = 0;
+
 
 export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'): Promise<WordMeaning> {
   const cacheKey = `${targetLang}|${word}`;
   const cached = wordLookupCache.get(cacheKey);
   if (cached) return cached;
 
-  let result: WordMeaning | undefined;
-  if (Date.now() >= wordLookupPrimaryCooldownUntil) {
+  let result: WordMeaning;
+  try {
     result = await fetchGoogleWordMeaningPrimary(word, {
       targetLang,
       sourceLang: 'zh-TW',
       timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
-    }).catch((err) => {
-      if (err instanceof GoogleHttpError && err.status === 429) {
-        const delay = getRetryAfterMs(err.retryAfter, '');
-        wordLookupPrimaryCooldownUntil = Date.now() + Math.max(30_000, delay);
-      }
-      return undefined;
     });
-  }
-  if (!result) {
+  } catch (error) {
+    if (!canRetryGoogleRequest(error)) throw error;
     const meaning = await fetchGoogleMirrorText(word, {
       targetLang,
       sourceLang: 'zh-TW',

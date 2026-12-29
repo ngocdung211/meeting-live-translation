@@ -62,7 +62,7 @@ import {
 } from './gemini';
 import { LiveSessionEngine } from './live-session-engine';
 import { generateSummaryViaHostedAi, translateCaptionViaHostedAi } from './hosted-ai';
-import { createBackgroundMessageHandler } from './message-router';
+import { cancelOnlineLookups, createBackgroundMessageHandler } from './message-router';
 import {
   cancelActiveTranslations,
   cancelPageTranslationRequest,
@@ -228,6 +228,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     if (langChanged || pagePolicyChanged) {
       cancelActiveTranslations();
+      cancelOnlineLookups();
     }
     const captionPolicyChanged = ['captionOnlineConsent', 'localOnlySites', 'siteBlacklist'].some(
       (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])

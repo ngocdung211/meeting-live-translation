@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { lookupChineseWordMeaning, translateViaGoogleFast } from '../src/background/gemini';
+import { lookupChineseWordMeaning } from '../src/background/gemini';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -30,6 +30,9 @@ it('rejects missing definitions without caching them as successes', async () => 
 
 
 it('respects Retry-After across lookups and captions before resuming the primary service', async () => {
+  // Isolate the simulated deadline from tests running on the real clock.
+  vi.resetModules();
+  const { lookupChineseWordMeaning, translateViaGoogleFast } = await import('../src/background/gemini');
   vi.useFakeTimers();
   try {
     const fetchMock = vi.fn()
@@ -48,4 +51,22 @@ it('respects Retry-After across lookups and captions before resuming the primary
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('does not send a stale lookup or cache a late response after revocation', async () => {
+  const controller = new AbortController();
+  const fetchMock = vi.fn()
+    .mockImplementationOnce(async () => {
+      controller.abort();
+      return Response.json([[['late result']]]);
+    })
+    .mockResolvedValueOnce(Response.json([[['fresh result']]]));
+  vi.stubGlobal('fetch', fetchMock);
+  await expect(lookupChineseWordMeaning('測試詞', 'en', controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' });
+  await expect(lookupChineseWordMeaning('測試詞', 'en', controller.signal))
+    .rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  await expect(lookupChineseWordMeaning('測試詞', 'en')).resolves.toMatchObject({ meaning: 'fresh result' });
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });

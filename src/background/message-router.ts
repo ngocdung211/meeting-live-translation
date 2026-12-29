@@ -190,13 +190,14 @@ function localizeOfflineEntry(
 function localizeOnlineEntry(
   dictionary: BackgroundMessageRouterDeps['dictionary'],
   entry: Parameters<typeof localizeDictionaryEntry>[0],
-  targetLang: string
+  targetLang: string,
+  signal: AbortSignal
 ) {
   return dictionary.localizeDictionaryEntry(
     entry,
     targetLang,
     async (text, sourceLang) =>
-      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang)).translatedText
+      (await dictionary.translateGoogleFast(text, targetLang, false, sourceLang, signal)).translatedText
   );
 }
 
@@ -391,6 +392,13 @@ function createLiveSessionDispatcher(deps: BackgroundMessageRouterDeps): DomainD
   };
 }
 
+let lookupController = new AbortController();
+
+export function cancelOnlineLookups(): void {
+  lookupController.abort();
+  lookupController = new AbortController();
+}
+
 function canTranslateLookup(settings: ExtensionSettings, sender: chrome.runtime.MessageSender): boolean {
   if (settings.pageOnlineConsent !== true || settings.pageTranslationMode === 'local_only') return false;
   const host = normalizeSiteHostname(sender.url || sender.tab?.url || '');
@@ -401,6 +409,9 @@ function canTranslateLookup(settings: ExtensionSettings, sender: chrome.runtime.
 
 function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): DomainDispatcher {
   return (message, sender) => {
+    // Capture before awaiting storage or dictionary assets so an old permission
+    // cannot start a new request after the user revokes it.
+    const signal = lookupController.signal;
     switch (message.type) {
       case 'OPEN_DICTIONARY_DETAILS':
         return (async () => {
@@ -438,7 +449,8 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
             const localized = await localizeOnlineEntry(
               deps.dictionary,
               dictionaryEntry,
-              targetLang
+              targetLang,
+              signal
             );
             return { ok: true, ...localized };
           }
@@ -448,7 +460,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
               .catch(() => undefined);
             return character ? { ok: true, character } : { ok: false, error: 'Not found' };
           }
-          const res = await deps.dictionary.lookupChineseWordMeaning(message.word, targetLang);
+          const res = await deps.dictionary.lookupChineseWordMeaning(message.word, targetLang, signal);
           return { ok: true, ...res };
         })();
 
@@ -480,7 +492,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
             message.word,
             message.pinyin,
             async (text) =>
-              (await deps.dictionary.translateGoogleFast(text, targetLang, false, 'en'))
+              (await deps.dictionary.translateGoogleFast(text, targetLang, false, 'en', signal))
                 .translatedText
           );
           return { ok: true, senses };
@@ -504,7 +516,8 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
                 batchWords.join('\n'),
                 lang,
                 false,
-                'zh-TW'
+                'zh-TW',
+                signal
               );
               return res.translatedText
                 .split(/\r?\n/)
@@ -527,7 +540,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
               ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
               : targetLang.startsWith('vi')
                 ? result.entry
-                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang);
+                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang, signal);
           return { ok: true, ...result, ...(entry ? { entry } : {}) };
         })();
 

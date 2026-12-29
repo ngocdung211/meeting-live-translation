@@ -639,3 +639,42 @@ test('Google-only translation respects a rate limit across a manual retry', asyn
     await ext.close();
   }
 });
+
+test('revoking Google permission cancels an unknown word lookup without a mirror request', async () => {
+  const ext = await launchExtensionContext();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      const events: string[] = [];
+      Object.assign(globalThis, { events });
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        events.push(new URL(String(input)).hostname);
+        return new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            events.push('aborted');
+            reject(init.signal?.reason);
+          });
+        });
+      };
+    });
+    const events = () => worker.evaluate(() => (globalThis as any).events);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    const consent = page.locator('#page-online-consent');
+    await consent.check();
+    await expect(consent).toBeEnabled();
+    const lookup = page.evaluate(() => chrome.runtime.sendMessage({
+      type: 'LOOKUP_WORD', word: '測試生詞甲乙丙'
+    })).catch(() => null);
+    await expect.poll(events).toEqual(['translate.googleapis.com']);
+    await consent.uncheck();
+    await expect.poll(events, { timeout: 3000 }).toEqual(['translate.googleapis.com', 'aborted']);
+    expect((await lookup).ok).toBe(false);
+    expect(await events()).toHaveLength(2);
+  } finally {
+    await ext.close();
+  }
+});

@@ -149,7 +149,7 @@ interface WordMeaning {
 const wordLookupCache = new Map<string, WordMeaning>();
 
 
-export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'): Promise<WordMeaning> {
+export async function lookupChineseWordMeaning(word: string, targetLang = 'vi', signal?: AbortSignal): Promise<WordMeaning> {
   const cacheKey = `${targetLang}|${word}`;
   const cached = wordLookupCache.get(cacheKey);
   if (cached) return cached;
@@ -159,19 +159,22 @@ export async function lookupChineseWordMeaning(word: string, targetLang = 'vi'):
     result = await fetchGoogleWordMeaningPrimary(word, {
       targetLang,
       sourceLang: 'zh-TW',
+      signal,
       timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
     });
   } catch (error) {
-    if (!canRetryGoogleRequest(error)) throw error;
+    if (signal?.aborted || !canRetryGoogleRequest(error)) throw error;
     const meaning = await fetchGoogleMirrorText(word, {
       targetLang,
       sourceLang: 'zh-TW',
+      signal,
       timeoutMs: DEFAULT_GOOGLE_TIMEOUT_MS
     });
     if (meaning === word) throw new Error('Word meaning unavailable');
     result = { meaning, details: [] };
   }
 
+  signal?.throwIfAborted();
   wordLookupCache.set(cacheKey, result);
   if (wordLookupCache.size > 1500) {
     const first = wordLookupCache.keys().next().value;

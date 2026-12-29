@@ -238,8 +238,8 @@ async function fetchGoogleJson(
       if (Number.isFinite(deadline) && deadline > Date.now()) retryAt.set(transport, deadline);
     }).catch(() => {});
     await restoreDeadline;
-    options.signal?.throwIfAborted();
   }
+  options.signal?.throwIfAborted();
   const remaining = (retryAt.get(transport) ?? 0) - Date.now();
   if (remaining > 0) throw new GoogleHttpError(429, String(Math.ceil(remaining / 1000)));
   const res = await transport({
@@ -250,6 +250,7 @@ async function fetchGoogleJson(
     credentials: options.credentials ?? 'omit',
     redirect: options.redirect ?? 'error'
   });
+  options.signal?.throwIfAborted();
   // An HTML interstitial can require consent or a human check. Do not try another host.
   if (res.status === 200 && res.text.trimStart().startsWith('<')) {
     throw new GoogleHttpError(200, null, 'Unexpected Google Translate response');

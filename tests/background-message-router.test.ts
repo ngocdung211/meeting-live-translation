@@ -450,7 +450,8 @@ describe('createBackgroundMessageHandler', () => {
       'telephone',
       'ja',
       false,
-      'en'
+      'en',
+      expect.any(AbortSignal)
     );
 
     vi.mocked(h.deps.dictionary.translateGoogleFast).mockClear();
@@ -467,7 +468,8 @@ describe('createBackgroundMessageHandler', () => {
       'bank',
       'fr',
       false,
-      'en'
+      'en',
+      expect.any(AbortSignal)
     );
 
     // LOOKUP_DICTIONARY_DETAILS promotes offline English when targetLang starts with en without network calls
@@ -549,7 +551,7 @@ describe('createBackgroundMessageHandler', () => {
       })
     );
     const jaDetails = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
-    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith('bank', 'ja', false, 'en');
+    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith('bank', 'ja', false, 'en', expect.any(AbortSignal));
     expect(jaDetails.response).toMatchObject({
       ok: true,
       entry: { readings: [{ source: 'machine', senses: [{ meaning: 'vi:bank' }] }] }

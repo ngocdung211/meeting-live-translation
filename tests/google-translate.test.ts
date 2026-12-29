@@ -76,7 +76,7 @@ describe('Google Translate shared protocol & transport', () => {
     const transport: HttpTransport = vi.fn(async (opts) => {
       calls.push(new URL(opts.url).hostname);
       if (opts.url.includes('translate.googleapis.com')) {
-        return { status: 429, text: 'Too many requests' };
+        return { status: 503, text: 'Unavailable' };
       }
       return { status: 200, text: JSON.stringify(['Xin chào Đài Loan']) };
     });
@@ -92,6 +92,36 @@ describe('Google Translate shared protocol & transport', () => {
       usedMirror: true
     });
     expect(calls).toEqual(['translate.googleapis.com', 'clients5.google.com']);
+  });
+
+  it.each([401, 403, 429])('does not repeat rejected text after HTTP %i', async status => {
+    const transport = vi.fn(async () => ({ status, text: '' }));
+    await expect(translateWithGoogle('晴天', { transport })).rejects.toMatchObject({ status });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops on an HTML interstitial even when its HTTP status is successful', async () => {
+    const transport = vi.fn(async () => ({ status: 200, text: '<html>Consent required</html>' }));
+    await expect(translateWithGoogle('晴天', { transport })).rejects.toThrow('Unexpected');
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects a dated Retry-After from the secondary host across both hosts', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-29T00:00:00Z'));
+      const transport = vi.fn()
+        .mockResolvedValueOnce({ status: 503, text: '' })
+        .mockResolvedValueOnce({ status: 429, text: '', headers: new Headers({
+          'Retry-After': 'Tue, 29 Dec 2026 00:01:00 GMT'
+        }) });
+      await expect(translateWithGoogle('晴天', { transport })).rejects.toMatchObject({ status: 429 });
+      vi.advanceTimersByTime(59000);
+      await expect(translateWithGoogle('晴天', { transport })).rejects.toMatchObject({ status: 429 });
+      expect(transport).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not hit mirror fallback when externally aborted or fallbackToMirror is false', async () => {
@@ -113,7 +143,7 @@ describe('Google Translate shared protocol & transport', () => {
     expect(noMirrorTransport).toHaveBeenCalledTimes(1);
   });
 
-  it('throws GoogleHttpError with Retry-After header from fetchGoogleWordMeaningPrimary and reads mirror text', async () => {
+  it('throws GoogleHttpError with Retry-After header from fetchGoogleWordMeaningPrimary and blocks the mirror during cooldown', async () => {
     const transport: HttpTransport = vi.fn(async (opts) => {
       if (opts.url.includes('translate.googleapis.com')) {
         return {
@@ -134,7 +164,8 @@ describe('Google Translate shared protocol & transport', () => {
 
     await expect(
       fetchGoogleMirrorText('讀書', { targetLang: 'vi', sourceLang: 'zh-TW', transport })
-    ).resolves.toBe('đọc sách');
+    ).rejects.toMatchObject({ status: 429 });
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it('default fetch transport supplies AbortSignal and enforces timeoutMs', async () => {

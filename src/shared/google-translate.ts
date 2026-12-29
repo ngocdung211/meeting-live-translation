@@ -207,24 +207,69 @@ export interface GoogleMirrorOptions {
   transport?: HttpTransport;
 }
 
+// The two Google hosts share a budget. Never resend a rejected request to the other host.
+const retryAt = new WeakMap<HttpTransport, number>();
+
+const GOOGLE_RETRY_KEY = 'mbt_google_retry_at';
+let restoreDeadline: Promise<void> | undefined;
+
+function sessionStorageFor(transport: HttpTransport) {
+  return transport === defaultFetchTransport && typeof chrome !== 'undefined'
+    ? chrome.storage?.session : undefined;
+}
+
+export function canRetryGoogleRequest(error: unknown): boolean {
+  return error instanceof GoogleHttpError
+    ? error.status >= 500 && !error.retryAfter
+    : !(error instanceof DOMException && error.name === 'AbortError');
+}
+
 async function fetchGoogleJson(
   url: string,
   options: GoogleMirrorOptions,
   errorPrefix: string
 ): Promise<unknown> {
   const transport = options.transport ?? defaultFetchTransport;
+  // Chrome suspends idle extension workers. Restore only the deadline, once per worker.
+  const session = sessionStorageFor(transport);
+  if (session) {
+    restoreDeadline ??= session.get(GOOGLE_RETRY_KEY).then(values => {
+      const deadline = values[GOOGLE_RETRY_KEY];
+      if (Number.isFinite(deadline) && deadline > Date.now()) retryAt.set(transport, deadline);
+    }).catch(() => {});
+    await restoreDeadline;
+  }
+  options.signal?.throwIfAborted();
+  const remaining = (retryAt.get(transport) ?? 0) - Date.now();
+  if (remaining > 0) throw new GoogleHttpError(429, String(Math.ceil(remaining / 1000)));
   const res = await transport({
     method: 'GET',
     url,
     timeoutMs: options.timeoutMs ?? DEFAULT_GOOGLE_TIMEOUT_MS,
     signal: options.signal,
-    credentials: options.credentials,
-    redirect: options.redirect
+    credentials: options.credentials ?? 'omit',
+    redirect: options.redirect ?? 'error'
   });
+  options.signal?.throwIfAborted();
+  // An HTML interstitial can require consent or a human check. Do not try another host.
+  if (res.status === 200 && res.text.trimStart().startsWith('<')) {
+    throw new GoogleHttpError(200, null, 'Unexpected Google Translate response');
+  }
   if (res.status < 200 || res.status >= 300) {
+    const retryAfter = res.headers?.get('Retry-After') ?? null;
+    if (res.status === 429 || retryAfter) {
+      const now = Date.now();
+      const until = retryAfter && /^\d+$/.test(retryAfter)
+        ? now + Number(retryAfter) * 1000
+        : Date.parse(retryAfter ?? '');
+      const deadline = Math.max(retryAt.get(transport) ?? 0, now + 30_000, until || 0);
+      retryAt.set(transport, deadline);
+      // Retain in-memory backoff even when browser session storage is unavailable.
+      if (session) await session.set({ [GOOGLE_RETRY_KEY]: deadline }).catch(() => {});
+    }
     throw new GoogleHttpError(
       res.status,
-      res.headers?.get('Retry-After') ?? null,
+      retryAfter,
       errorPrefix ? `${errorPrefix} HTTP ${res.status}` : undefined
     );
   }
@@ -302,7 +347,7 @@ export async function translateWithGoogle(
     primaryError = err instanceof Error ? err : new Error(String(err));
   }
 
-  if (options.signal?.aborted || options.fallbackToMirror === false) {
+  if (options.signal?.aborted || options.fallbackToMirror === false || !canRetryGoogleRequest(primaryError)) {
     throw primaryError;
   }
 
@@ -318,6 +363,7 @@ export async function translateWithGoogle(
     });
     return { translatedText, usedMirror: true };
   } catch (mirrorError) {
+    if (!canRetryGoogleRequest(mirrorError)) throw mirrorError;
     throw primaryError || mirrorError;
   }
 }

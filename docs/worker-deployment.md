@@ -1,0 +1,23 @@
+# Duno hosted translation release checks
+
+**No deployment has been verified.** A maintainer must confirm service eligibility, available project quota, platform limits and cost before authorizing a deployment. The [Gemini API terms](https://ai.google.dev/gemini-api/terms) restrict intended use, age and availability. Review consumer and student distribution, under-18 access and the paid-service requirement for the EEA, UK and Switzerland. Unpaid submissions may be reviewed by people or used to improve products. Do not submit personal, sensitive or confidential content.
+
+## Local checks
+
+Run `npm run check:full` and `node scripts/verify-release.mjs`. For the isolated Worker integration check, install Miniflare outside the checkout and pass its package directory.
+
+```sh
+qa_dir=$(mktemp -d)
+npm install --prefix "$qa_dir" miniflare@4.20260730.0
+node scripts/qa-worker-local.mjs "$qa_dir"
+```
+
+The script intercepts every upstream call. It exercises local workerd and the SQLite Durable Object with synthetic requests and reduced caps. Never run failure injection, concurrency or quota exhaustion against a live service.
+
+## Configuration for review
+
+- [Worker configuration](../wrangler.toml) binds SHARED_QUOTA to [SharedQuota](../src/worker/quota.ts). The production handler fails closed with HTTP 503 if this binding is missing or unavailable. Check SQLite migration support, storage, alarms and billing eligibility before deployment.
+- Set server secrets through the authorized platform secret store only. The Worker accepts GEMINI_API_KEY or a comma-separated GEMINI_API_KEYS pool. Keys on one project share quota. Rotation cannot increase the project allowance.
+- The configured caps of 10 requests per IP and installation per minute, 15 upstream attempts per minute and 1,500 per Pacific calendar day are local policy. Confirm actual Gemini project limits separately. The installation marker is client-supplied and resettable. IP and global caps still apply. These controls do not authenticate users.
+- Build with `DUNO_WORKER_ORIGIN=https://YOUR-SERVICE.YOUR-SUBDOMAIN.workers.dev npm run build` after replacing the placeholder with the verified lowercase public origin. The configured build restricts Worker host permission to that origin. Unconfigured production builds request no Worker host permission and ignore any URL left in local settings by an earlier version. Never insert a key in the client build.
+- A bounded authorized smoke check uses public text via the extension, which posts to `/v1/ai/translate`. Check status and timing only. Confirm consent, revoke, Local Only and provider fallback before considering release. Do not retain payloads, headers or identifiers.

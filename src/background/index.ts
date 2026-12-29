@@ -18,6 +18,7 @@ import {
   renameStoredSession,
   saveSettings,
   saveStoredSession,
+  saveArchivedSummary,
   setKnownWord,
   setPendingDictionaryDetails,
   setPendingNotebookLMPayload,
@@ -60,7 +61,8 @@ import {
   translateViaGoogleFast
 } from './gemini';
 import { LiveSessionEngine } from './live-session-engine';
-import { createBackgroundMessageHandler } from './message-router';
+import { generateSummaryViaHostedAi, translateCaptionViaHostedAi } from './hosted-ai';
+import { cancelOnlineLookups, createBackgroundMessageHandler } from './message-router';
 import {
   cancelActiveTranslations,
   cancelPageTranslationRequest,
@@ -178,6 +180,7 @@ const liveSession = new LiveSessionEngine({
   storage: {
     getStoredSession,
     saveStoredSession,
+    saveArchivedSummary,
     getSessionArchive,
     removeArchivedSession,
     renameStoredSession,
@@ -186,8 +189,18 @@ const liveSession = new LiveSessionEngine({
   },
   translator: {
     translateGoogle: translateViaGoogleFast,
-    translateGemini: translateViaGemini,
-    generateSummary: generateMeetingSummaryWithGemini
+    translateGemini: (text, speaker, context, settings, signal) => {
+      const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
+      return settings.hostedAiBaseUrl?.trim() || !isDevBuild
+        ? translateCaptionViaHostedAi(text, settings, signal)
+        : translateViaGemini(text, speaker, context, settings, signal);
+    },
+    generateSummary: (segments, meetingCode, settings, signal) => {
+      const isDevBuild = typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true;
+      return settings.hostedAiBaseUrl?.trim() || !isDevBuild
+        ? generateSummaryViaHostedAi(segments, settings, signal)
+        : generateMeetingSummaryWithGemini(segments, meetingCode, settings);
+    }
   },
   broadcast: broadcastMessage
 });
@@ -206,6 +219,8 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     const pagePolicyChanged = [
       'pageOnlineConsent',
+      'pageHostedConsent',
+      'pageConsentOrigin',
       'localOnlySites',
       'siteBlacklist',
       'pageTranslationMode'
@@ -214,8 +229,15 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     );
     if (langChanged || pagePolicyChanged) {
       cancelActiveTranslations();
+      cancelOnlineLookups();
     }
-    if (langChanged) {
+    const captionPolicyChanged = ['captionOnlineConsent', 'captionConsentOrigin', 'localOnlySites', 'siteBlacklist'].some(
+      (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
+    ) || (change.oldValue?.pageTranslationMode === 'local_only') !==
+      (change.newValue?.pageTranslationMode === 'local_only');
+    if (captionPolicyChanged) {
+      liveSession.handlePrivacyChanged();
+    } else if (langChanged) {
       liveSession.handleLanguageChanged();
     }
   }
@@ -273,8 +295,13 @@ chrome.runtime.onMessage.addListener(
       translateGoogleFast: translateViaGoogleFast
     },
     ai: {
-      explainSegment: explainSegmentWithGemini,
-      testGeminiApiKey
+      explainSegment:
+        (typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)
+          ? explainSegmentWithGemini
+          : async () => {
+              throw new Error('Direct Gemini explain is disabled in production builds.');
+            },
+      ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? { testGeminiApiKey } : {})
     },
     storage: {
       getSettings,

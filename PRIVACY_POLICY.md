@@ -7,7 +7,9 @@
 1. Live bilingual subtitles on **Google Meet**, **Microsoft Teams Web**, **Zoom Web Client**, and **YouTube** with plain-text (`.txt`) and **Google NotebookLM** export.
 2. An offline-first **Chinese–Vietnamese Web Reading & Learning Suite** (**Hover Lookup**, **Selection Lookup**, reversible **Reading Mode**, Web Speech pronunciation, personal **Vocabulary** management, and local-first **Page Translation**) on websites you explicitly allow via **optional host permissions**.
 
-We operate **zero proprietary backend servers, telemetry, analytics, ads, or tracking**. We **do not** store, rent, or sell your personal, browsing, or meeting data. Data leaves your browser **only** when you explicitly invoke a feature that calls a third-party translation, AI, speech-to-text, or NotebookLM endpoint directly over HTTPS (see Section 3).
+The production extension needs no personal Gemini key. If configured, Duno's Cloudflare Worker forwards authorized text to Google Gemini. The Worker code does not persist submitted text or responses. Third-party processing and infrastructure logs require separate review. Under [Google's terms](https://ai.google.dev/gemini-api/terms), unpaid submissions can be used to improve products and reviewed by people. Only use public material. Never submit personal, sensitive or confidential content.
+
+The first authorized Duno request creates a random installation identifier in local storage. The Worker receives this identifier and the connection IP, and uses dated hashes for rate counters. The identifier is not forwarded to Gemini. Counters expire after one minute for short limits and 26 hours for the shared daily bucket. Expired rows are removed by an alarm. Revoking access stops pending work where possible and cannot recall data already sent.
 
 ## 2. Offline-First & Local-Only Workflows
 The following features run **100% locally on your device** with **zero remote network requests**:
@@ -16,20 +18,20 @@ The following features run **100% locally on your device** with **zero remote ne
 - **Personal Vocabulary (`IndexedDB` + JSON/CSV import & export):** Saved **Vocabulary Items** (headwords, variants, Pinyin, **Hán Việt**, meanings, optional context sentence) remain in extension-origin `IndexedDB` and never leave your browser unless you manually export a file. Optional **source URL capture** (`vocabCaptureSourceUrl`) is **disabled by default**.
 - **On-Device Page Translation (`Local Translator`):** Uses Chrome's built-in on-device `Translator` API (`zh-Hant`/`zh` → `vi`) locally. A language pack download may occur through Chrome when you click the download button inside the Side Panel.
 
-## 3. Third-Party Data Transfers (Direct From Browser)
-When you enable or trigger a remote feature, data is transmitted **directly from your browser over HTTPS** to the corresponding provider—never through any server operated by us:
+## 3. Third-Party & Intermediary Data Transfers
+When you enable or trigger a remote feature, data is transmitted **over HTTPS** to the corresponding provider (or via the Duno Worker intermediary for production AI features):
 
 | Feature | Data Sent | Destination & Trigger |
 | --- | --- | --- |
-| **Live Captions** (Meet, Teams Web, Zoom Web Client, YouTube) | Captured subtitle utterance text (no video/audio, no page URL) | `translate.googleapis.com` / `clients5.google.com` (Google Translate); optionally `generativelanguage.googleapis.com` (Gemini / Gemma) **only** if you add an API key and select AI `hybrid` mode |
-| **Page Translation** (Side Panel & **Translation Card**) | Selected passage or caption sentence (≤ 5,000 chars), plus optional **Page Translation Context** (and meeting context on **Caption Surfaces**). Page URL is excluded. | **Off until opted in.** Depending on your **Page Translation Mode** (`AI First`, `Local First`, `Google First`, `Local Only`), sends text to `generativelanguage.googleapis.com` (using your API key) and/or `translate.googleapis.com` / `clients5.google.com` |
-| **Sentence Explanation & Key Tests** | Requested sentence (on explicit **Explain** click) or test prompt (on **Test** / **Test All**) | `generativelanguage.googleapis.com` (blocked by `Local Only` for study explanations) |
-| **On-Demand CC-CEDICT Definition Translation & Gloss Fallback** | Dictionary gloss or single word text | `translate.googleapis.com` / `clients5.google.com` when you click **Translate definitions to Vietnamese** or enable caption short-gloss fallback |
-| **Microphone Speech-to-Text** *(optional)* | Microphone audio clips | `api.groq.com` (Groq Whisper) **only** if you enter a Groq API key and explicitly click Start Listening |
+| **Live Captions** (Meet, Teams Web, Zoom Web Client, YouTube) | Captured subtitle utterance text (no video/audio, no page URL) | `translate.googleapis.com` / `clients5.google.com` (Google Translate); optionally **Duno Worker** (`*.workers.dev`) → Google Gemini API **only** after affirmative online consent |
+| **Page Translation** (Side Panel & **Translation Card**) | Selected passage or caption sentence (≤ 5,000 chars), plus optional **Page Translation Context** (and meeting context on **Caption Surfaces**). Page URL is excluded. | **Off until opted in.** Depending on your **Page Translation Mode** (`AI First`, `Local First`, `Google First`, `Local Only`), sends text to **Duno Worker** (`*.workers.dev`) → Google Gemini API and/or `translate.googleapis.com` / `clients5.google.com` |
+| **Sentence Explanation** | Requested sentence (on explicit **Explain** click) | **Duno Worker** (`*.workers.dev`) → Google Gemini API (blocked by `Local Only` and requires online consent) |
+| **Dictionary and short gloss fallback** | Words and definitions | Google Translate only with page Google consent, subject to Local Only and site restrictions |
+| **Meeting summary** | Caption text, sampled for long transcripts | Duno Worker and Gemini after a separate confirmation, subject to Local Only |
 | **Google NotebookLM Export** *(optional)* | Selected meeting transcript text | `notebook.google.com` / `notebooklm.google.com` **only** when you click **Send to Google NotebookLM** |
 
 ## 4. Local Storage, Retention & User Controls
-- **`chrome.storage.local` (trusted extension contexts only):** Stores preferences, **Site Blacklist**, per-site **Reading Mode** defaults, **Local Only** host list, NotebookLM notebook links, recent **Live Sessions**, and optional user-provided API keys (Gemini / Groq).
+- **`chrome.storage.local` (trusted extension contexts only):** Stores preferences, **Site Blacklist**, per-site **Reading Mode** defaults, **Local Only** host list, NotebookLM notebook links, recent **Live Sessions**, and the random installation identifier and any legacy developer credentials retained on upgrade.
   - **Security Limitation:** `chrome.storage.local` is not a hardware-backed secret vault. Keys stay on your device, are accessed only by the background worker (and Settings / Mic UI), and are never injected into webpages.
 - **`IndexedDB`:** Stores personal **Vocabulary Items**, optional **Translation History** (off by default, capped at the latest 500 entries, omits page URLs), and optional **Page Translation Cache** (off by default).
 - **Your Controls:** You can revoke any website permission in the Side Panel (**Settings → Website Access Permissions**), add any host to **Site Blacklist** or **Local Only**, turn off online consent, delete keys/cache/history/vocabulary, or uninstall the extension to erase all local data.
@@ -44,7 +46,7 @@ When you enable or trigger a remote feature, data is transmitted **directly from
 - **Required `host_permissions`:**
   - `https://meet.google.com/*`, `https://teams.microsoft.com/*`, `https://teams.live.com/*`, `https://*.zoom.us/wc/*`, `https://app.zoom.us/wc/*`, `https://www.youtube.com/*`: Capture native captions and render the bilingual overlay on supported Meeting Platforms and YouTube.
   - `https://notebook.google.com/*`, `https://notebooklm.google.com/*`: Support optional one-click transcript export to NotebookLM.
-  - `https://generativelanguage.googleapis.com/*`, `https://translate.googleapis.com/*`, `https://clients5.google.com/*`, `https://api.groq.com/*`: Call user-authorized translation, AI, and optional microphone STT endpoints directly.
+  - Google Translate endpoints support authorized translation. The Duno origin handles hosted requests. Direct Gemini access and manual key controls are reserved for development builds.
 - **`optional_host_permissions` (`http://*/*`, `https://*/*`):** Not granted at install time. Requested **only** after you click **+ This site** or **All websites** in the Side Panel so you can use **Hover Lookup**, **Selection Lookup**, and reversible **Reading Mode** on the sites you choose.
 
 ## 6. Chrome Web Store Limited Use Compliance & Contact

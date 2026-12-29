@@ -1307,16 +1307,12 @@ input.box-height-field {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 7px 9px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 
-.dict-hanviet-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+.dict-hanviet-header,
+.dict-char-body details > summary {
+  display: list-item;
+  cursor: pointer;
 }
 
 .dict-hanviet-reading {
@@ -1608,6 +1604,7 @@ input.box-height-field {
 }
 
 .translate-char-count {
+  white-space: nowrap;
   font-size: 11.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -2327,3 +2324,47 @@ input.box-height-field {
 #quick-settings [data-settings-view] { min-width: 0; }
 #advanced-settings .advanced-body { padding: 8px; }
 #advanced-settings [data-yt][type=range] { width: 45%; }
+
+/* Keep saved sessions and active searches accessible even if there are no matches. */
+#tab-transcript:has(#btn-clear:disabled):not(:has(#sel-session-history option:nth-child(2))) .session-bar,
+#tab-transcript:has(#btn-clear:disabled) .toolbar,
+#tab-transcript:has(#search-input:not(:placeholder-shown)) :is(#quick-start, .empty-actions) {
+  display: none;
+}
+
+#transcript-empty-state {
+  width: 100%;
+  max-width: 360px;
+  padding: 6px 0;
+  color: var(--subtext);
+}
+
+#quick-start {
+  margin-bottom: 16px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+#quick-start summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+#quick-start p {
+  margin: 10px 0;
+}
+
+.quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-actions .btn {
+  min-height: 34px;
+}

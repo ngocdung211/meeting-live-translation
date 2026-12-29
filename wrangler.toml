@@ -1,0 +1,18 @@
+name = "duno-ai-worker"
+main = "src/worker/index.ts"
+compatibility_date = "2026-01-01"
+
+# Local policy caps. Validate against the actual project before any deployment.
+[vars]
+DAILY_QUOTA_LIMIT = "1500"
+MINUTE_QUOTA_LIMIT = "15"
+IP_MINUTE_LIMIT = "10"
+INSTALL_MINUTE_LIMIT = "10"
+
+[[durable_objects.bindings]]
+name = "SHARED_QUOTA"
+class_name = "SharedQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SharedQuota"]

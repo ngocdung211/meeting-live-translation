@@ -21,7 +21,7 @@ describe('Manifest & Web Store locales (T1 #46)', () => {
         extName?: { message: string };
         extDesc?: { message: string };
       }>(relPath);
-      expect(messages.extName?.message?.trim().length).toBeGreaterThan(0);
+      expect(messages.extName?.message).toMatch(/^Duno — Meeting Live Translation/);
       const desc = messages.extDesc?.message?.trim() ?? '';
       expect(desc.length).toBeGreaterThan(0);
       expect(desc.length).toBeLessThanOrEqual(132);
@@ -156,6 +156,28 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     vi.resetModules();
   });
 
+  it('keeps legacy developer fields dormant without duplicating them on production upgrades', async () => {
+    vi.stubGlobal('__DEV_BUILD__', false);
+    const legacy = { geminiApiKey: 'synthetic-a', groqApiKey: 'synthetic-b', hidePinyinThreshold: 150, hideLookupThreshold: 300 };
+    const store = stubChromeStorage({ mbt_settings_v1: legacy }, 'en-US');
+    const storage = await import('../src/shared/storage');
+    for (const settings of [
+      await storage.getSettings(),
+      await storage.saveSettings({ targetLang: 'ja', geminiApiKey: '', groqApiKey: '' }),
+      await storage.setSiteReadingMode('example.org', 'off'),
+      await storage.setSiteBlacklist('example.net', true),
+      await storage.resetSiteReadingMode('example.org')
+    ]) {
+      expect(settings.geminiApiKey).toBe('');
+      expect(settings.groqApiKey).toBeFalsy();
+      expect(settings.geminiKeys).toBeUndefined();
+      expect(settings.hidePinyinThreshold).toBe(150);
+      expect(settings.hideLookupThreshold).toBe(300);
+    }
+    expect(store.mbt_settings_v1).toMatchObject({ ...legacy, targetLang: 'ja' });
+    expect(store.mbt_settings_v1).not.toHaveProperty('geminiKeys');
+  });
+
   it('derives English defaults with Hán Việt off on non-Vietnamese fresh installs and persists across later locale changes', async () => {
     const store = stubChromeStorage({}, 'en-US');
     const storage = await import('../src/shared/storage');
@@ -192,10 +214,10 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
       expect(settings.uiLocale).toBe('vi');
       expect(settings.sourceLang).toBe('zh-TW');
       expect(settings.targetLang).toBe('vi');
-      expect(settings.cardHanViet).toBe(true);
-      expect(settings.readingAppearance?.translateHanViet).toBe(true);
-      expect(settings.readingAppearance?.captionHanViet).toBe(true);
-      expect(settings.youtube?.hanViet).toBe(true);
+      expect(settings.cardHanViet).toBe(false);
+      expect(settings.readingAppearance?.translateHanViet).toBe(false);
+      expect(settings.readingAppearance?.captionHanViet).toBe(false);
+      expect(settings.youtube?.hanViet).toBe(false);
     }
   });
 
@@ -251,7 +273,7 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     const upgradedLegacy = await (await import('../src/shared/storage')).getSettings();
     expect(upgradedLegacy.uiLocale).toBe('vi');
     expect(upgradedLegacy.targetLang).toBe('vi');
-    expect(upgradedLegacy.cardHanViet).toBe(true);
+    expect(upgradedLegacy.cardHanViet).toBe(false);
     expect(upgradedLegacy.geminiApiKey).toBe('legacy-key');
 
     // Existing English user upgrading on a Vietnamese browser keeps English settings intact.

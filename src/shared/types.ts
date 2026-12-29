@@ -2,6 +2,12 @@ import type { CharacterEntry, DictionaryEntry } from './dictionary-types';
 import type { PageTranslationVocabItem } from './page-translation';
 import { isHostBlacklisted, normalizeSiteHostname } from './site-blacklist';
 
+declare const __DEV_BUILD__: boolean | undefined;
+
+// Development and standalone targets have their own direct translation paths.
+export const HOSTED_AI_UNCONFIGURED = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__ &&
+  typeof __DUNO_WORKER_ORIGIN__ === 'string' && !__DUNO_WORKER_ORIGIN__;
+
 export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
@@ -188,7 +194,7 @@ export function getReadingModeForHost(
   const normalized = host ? normalizeSiteHostname(host) : null;
   if (!normalized || isHostBlacklisted(settings, normalized)) return 'off';
   const mode = settings.siteReadingModes?.[normalized];
-  return isActiveReadingMode(mode) ? mode : 'off';
+  return mode === 'off' || isActiveReadingMode(mode) ? mode : 'pinyin';
 }
 
 export interface SavedNotebookInfo {
@@ -284,7 +290,12 @@ export interface ExtensionSettings {
   exportIncludeTranslation: boolean;
   webLearningEnabled: boolean;
   pageTranslationMode?: PageTranslationMode;
+  captionOnlineConsent?: boolean;
+  captionConsentOrigin?: string;
+  pageConsentOrigin?: string;
   pageOnlineConsent?: boolean;
+  pageHostedConsent?: boolean;
+  hostedAiBaseUrl?: string;
   pageTranslationIncludeStudy?: boolean;
   pageTranslationContext?: string;
   localOnlySites?: string[];
@@ -317,6 +328,7 @@ export type WebLearningPublicSettings = Pick<
   | 'webSelectionLookupEnabled'
   | 'pageTranslationMode'
   | 'pageOnlineConsent'
+  | 'pageHostedConsent'
   | 'localOnlySites'
   | 'siteReadingModes'
   | 'siteBlacklist'
@@ -336,7 +348,7 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   cardWidth: 390,
   cardIconSize: 34,
   cardPinyin: true,
-  cardHanViet: true,
+  cardHanViet: false,
   cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
@@ -371,12 +383,13 @@ export function pickWebLearningPublicSettings(
     cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
     cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
     cardPinyin: s.cardPinyin !== false,
-    cardHanViet: s.cardHanViet !== false,
+    cardHanViet: s.cardHanViet === true,
     cardCharacters: s.cardCharacters === true,
     cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),
     cardTheme: s.cardTheme === 'dark' || s.cardTheme === 'light' ? s.cardTheme : 'system',
     webSelectionLookupEnabled: s.webSelectionLookupEnabled !== false,
+    ...(typeof s.pageHostedConsent === 'boolean' && { pageHostedConsent: s.pageHostedConsent }),
     ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
     localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
     pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
@@ -393,14 +406,19 @@ export function pickWebLearningPublicSettings(
   };
 }
 
+// Legacy model IDs are accepted only by the Worker migration and developer tooling.
+export const GEMINI_MODELS = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+  ? ['gemini-3.1-flash-lite']
+  : ['gemini-3.1-flash-lite', 'gemma-4-31b-it'];
+
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   uiLocale: 'vi',
   geminiApiKey: '',
   groqApiKey: '',
   translationMode: 'google_free',
-  liveModel: 'gemma-4-31b-it',
+  liveModel: 'gemini-3.1-flash-lite',
   fallbackLiveModel: 'gemini-3.1-flash-lite',
-  availableModels: ['gemma-4-31b-it', 'gemini-3.1-flash-lite'],
+  availableModels: [...GEMINI_MODELS],
   sourceLang: 'zh-TW',
   targetLang: 'vi',
   meetingContext: '',
@@ -411,7 +429,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   cardWidth: 390,
   cardIconSize: 34,
   cardPinyin: true,
-  cardHanViet: true,
+  cardHanViet: false,
   cardCharacters: false,
   cardChineseSize: 18,
   cardVietnameseSize: 14,
@@ -430,8 +448,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   clauseGapPx: 22,
   sentencesPerBlock: 2,
   minBlockUnits: 12,
-  hidePinyinThreshold: 150,
-  hideLookupThreshold: 150,
+  hidePinyinThreshold: 0,
+  hideLookupThreshold: 0,
   enableLevelColor: true,
   highLevelThreshold: 600,
   showSpeakerInOverlay: false,
@@ -527,6 +545,7 @@ export interface PendingPageTranslation {
 }
 
 export interface TranscriptSegment {
+  sourceHost?: string;
   id: string;
   meetingCode: string;
   speaker: string;
@@ -535,7 +554,7 @@ export interface TranscriptSegment {
   translatedText: string;
   pinyin?: string;
   isFinal: boolean;
-  status: 'pending' | 'draft' | 'translating' | 'done' | 'error';
+  status: 'local' | 'pending' | 'draft' | 'translating' | 'done' | 'error';
   engine?: 'gemini' | 'google_fast';
   timestamp: number;
 }
@@ -610,11 +629,13 @@ export type RuntimeMessage =
     }
   | {
       type: 'GENERATE_SUMMARY';
+      confirmed?: boolean;
       sessionId?: string;
       meetingCode?: string;
     }
   | {
       type: 'EXPLAIN_SEGMENT';
+      sourceHosts?: Array<string | undefined>;
       segmentId: string;
       sourceText: string;
       contextText: string;
@@ -879,7 +900,6 @@ export type RuntimeMessage =
       type: 'VOCABULARY_UPDATED';
     };
 
-export const GEMINI_MODELS = ['gemma-4-31b-it', 'gemini-3.1-flash-lite'];
 
 export interface GeminiKey {
   id: string;

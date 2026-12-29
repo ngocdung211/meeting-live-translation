@@ -62,8 +62,8 @@ function makeItem(
 
 function makeMockAdapter(): CaptionSentenceTranslatorAdapter & {
   translatePageText: ReturnType<typeof vi.fn<CaptionSentenceTranslatorAdapter['translatePageText']>>;
-  cancelPageTranslation: ReturnType<typeof vi.fn>;
-  openTranslateInSidePanel: ReturnType<typeof vi.fn>;
+  cancelPageTranslation: ReturnType<typeof vi.fn<NonNullable<CaptionSentenceTranslatorAdapter['cancelPageTranslation']>>>;
+  openTranslateInSidePanel: ReturnType<typeof vi.fn<NonNullable<CaptionSentenceTranslatorAdapter['openTranslateInSidePanel']>>>;
   annotateReading: ReturnType<typeof vi.fn>;
   lookupWordOffline: ReturnType<typeof vi.fn>;
 } {
@@ -78,8 +78,8 @@ function makeMockAdapter(): CaptionSentenceTranslatorAdapter & {
       sourceLanguage: 'zh',
       targetLanguage: 'vi'
     } satisfies PageTranslationResult)),
-    cancelPageTranslation: vi.fn(),
-    openTranslateInSidePanel: vi.fn(),
+    cancelPageTranslation: vi.fn<NonNullable<CaptionSentenceTranslatorAdapter['cancelPageTranslation']>>(),
+    openTranslateInSidePanel: vi.fn<NonNullable<CaptionSentenceTranslatorAdapter['openTranslateInSidePanel']>>(),
     annotateReading: vi.fn(async (texts: string[]) => texts.map((text) => [{ text }])),
     lookupWordOffline: vi.fn(async () => null)
   };

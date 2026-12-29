@@ -1,3 +1,4 @@
+import { languageLabel, usesTraditionalChinese } from './i18n';
 import { CaptionLookup } from '../shared/caption-lookup';
 import { CaptionTokenRenderer } from '../shared/caption-token-renderer';
 import {
@@ -13,6 +14,7 @@ import {
 } from '../shared/storage';
 import {
   getHtmlLangTag,
+  HOSTED_AI_UNCONFIGURED,
   isValidNotebookLMUrl,
   type MeetingSession,
   normalizeNotebookLMUrl,
@@ -163,6 +165,7 @@ export function createLiveCaptionsTab(
   const explanations = new Map<string, string>();
 
   let activeLiveSession: MeetingSession | null = null;
+  let summaryPending = false;
   let archivedSessions: MeetingSession[] = [];
   let selectedTranscriptSessionId = 'live';
   let searchQuery = '';
@@ -234,8 +237,8 @@ export function createLiveCaptionsTab(
     const isEn = settings.uiLocale === 'en';
     const srcObj = SOURCE_LANGUAGES.find((l) => l.code === settings.sourceLang);
     const tgtObj = TARGET_LANGUAGES.find((l) => l.code === settings.targetLang);
-    const srcLabel = srcObj ? (isEn ? srcObj.labelEn : srcObj.labelVi) : settings.sourceLang;
-    const tgtLabel = tgtObj ? (isEn ? tgtObj.labelEn : tgtObj.labelVi) : settings.targetLang;
+    const srcLabel = srcObj ? languageLabel(srcObj, settings.uiLocale) : settings.sourceLang;
+    const tgtLabel = tgtObj ? languageLabel(tgtObj, settings.uiLocale) : settings.targetLang;
     if (pairEl) {
       pairEl.textContent = `${srcLabel} → ${tgtLabel}`;
     }
@@ -330,7 +333,10 @@ export function createLiveCaptionsTab(
     if (sendBtn) sendBtn.disabled = !hasSegments;
     if (dlBtn) dlBtn.disabled = !hasSegments;
     if (copyBtn) copyBtn.disabled = !hasSegments;
-    if (sumBtn) sumBtn.disabled = !hasSegments;
+    if (sumBtn) {
+      sumBtn.disabled = summaryPending || !hasSegments || HOSTED_AI_UNCONFIGURED;
+      if (HOSTED_AI_UNCONFIGURED) sumBtn.textContent = store.t('summaryUnavailable');
+    }
 
     const viewedTranscript = getViewedSession(selectedTranscriptSessionId);
     if (clearBtn) {
@@ -398,7 +404,11 @@ export function createLiveCaptionsTab(
     }
     translationEl.classList.toggle('hidden', settings.showSentenceTranslation === false);
     translationEl.textContent =
-      block.translatedText || (hasError ? store.t('translationUnavailable') : '...');
+      block.translatedText || (hasError ? store.t('translationUnavailable') :
+        block.segments.every(segment => segment.status === 'local')
+          ? usesTraditionalChinese(store.getLocale()) ? '僅顯示原文字幕 · 設定'
+            : (store.getLocale() === 'en' ? 'Original captions only · Settings' : 'Chỉ hiện phụ đề gốc · Cài đặt')
+          : '...');
   };
 
   const renderBlockBodyContent = (bodyEl: HTMLElement, block: ReadingBlock): void => {
@@ -496,6 +506,7 @@ export function createLiveCaptionsTab(
     const explainBtn = document.createElement('button');
     explainBtn.type = 'button';
     explainBtn.className = 'mini-btn';
+    explainBtn.hidden = HOSTED_AI_UNCONFIGURED;
     explainBtn.textContent = store.t('btnExplain');
     explainBtn.addEventListener('click', async () => {
       explainBtn.disabled = true;
@@ -507,6 +518,7 @@ export function createLiveCaptionsTab(
       try {
         const res = await chrome.runtime.sendMessage({
           type: 'EXPLAIN_SEGMENT',
+          sourceHosts: block.segments.map(segment => segment.sourceHost),
           segmentId: block.groupId,
           sourceText: card.dataset.copySource || block.sourceText,
           contextText: ctx
@@ -619,7 +631,12 @@ export function createLiveCaptionsTab(
     updateLiveStatusBar();
     updateExportButtonsState();
     renderTranscript(true);
-    const viewed = getViewedSession();
+    renderExportSummary();
+  };
+
+  const renderExportSummary = (): void => {
+    const selector = document.querySelector<HTMLSelectElement>('#sel-export-session');
+    const viewed = getViewedSession(selector?.value || 'live');
     if (viewed?.aiSummary) {
       summaryBoxEl.classList.remove('hidden');
       summaryBoxEl.textContent = viewed.aiSummary;
@@ -848,7 +865,10 @@ export function createLiveCaptionsTab(
       locale: store.getLocale()
     });
 
-    expSessionSel.addEventListener('change', () => updateExportButtonsState());
+    expSessionSel.addEventListener('change', () => {
+      updateExportButtonsState();
+      renderExportSummary();
+    });
 
     document.getElementById('btn-export-try-sample')?.addEventListener('click', async () => {
       await chrome.runtime.sendMessage({ type: 'INJECT_DEMO_CAPTIONS' }).catch(() => {});
@@ -1086,16 +1106,24 @@ export function createLiveCaptionsTab(
     summaryBtn.addEventListener('click', async () => {
       const isEn = store.getLocale() === 'en';
       const targetSession = getViewedSession(expSessionSel.value);
-      if (!targetSession || targetSession.segments.length === 0) return;
+      if (!targetSession?.id || targetSession.segments.length === 0) return;
+      const zh = usesTraditionalChinese(store.getLocale());
+      if (store.getSettings().pageTranslationMode === 'local_only') {
+        summaryBoxEl.classList.remove('hidden');
+        summaryBoxEl.textContent = store.t('summaryLocalOnly');
+        return;
+      }
+      if (!window.confirm(store.t('summaryPrompt'))) return;
+      summaryPending = true;
       summaryBtn.disabled = true;
       const origLabel = summaryBtn.textContent;
-      summaryBtn.textContent = isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
+      summaryBtn.textContent = zh ? store.t('summaryWorking') : isEn ? 'Analyzing meeting...' : 'Đang phân tích cuộc họp...';
       summaryBoxEl.classList.remove('hidden');
-      summaryBoxEl.textContent = isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
+      summaryBoxEl.textContent = zh ? store.t('summaryWorking') : isEn ? 'Generating summary...' : 'Đang tổng hợp biên bản...';
 
       try {
         const res = await chrome.runtime.sendMessage({
-          type: 'GENERATE_SUMMARY',
+          type: 'GENERATE_SUMMARY', confirmed: true,
           sessionId: targetSession.id,
           meetingCode: targetSession.meetingCode
         });
@@ -1104,10 +1132,17 @@ export function createLiveCaptionsTab(
             res?.error || (isEn ? 'Could not generate summary' : 'Không thể tạo tóm tắt')
           );
         }
-        summaryBoxEl.textContent = res.summary;
+        const saved = getViewedSession(targetSession.id);
+        if (saved && saved.id === targetSession.id) saved.aiSummary = res.summary;
+        renderExportSummary();
       } catch (err) {
-        summaryBoxEl.textContent = `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
+        if (getViewedSession(expSessionSel.value)?.id !== targetSession.id) return;
+        summaryBoxEl.classList.remove('hidden');
+        summaryBoxEl.textContent = err instanceof Error && err.message === 'Local Only'
+          ? store.t('summaryLocalOnly')
+          : zh ? store.t('summaryUnavailable') : `${isEn ? 'Error' : 'Lỗi'}: ${err instanceof Error ? err.message : String(err)}`;
       } finally {
+        summaryPending = false;
         summaryBtn.textContent = origLabel;
         updateExportButtonsState();
       }
@@ -1117,41 +1152,43 @@ export function createLiveCaptionsTab(
   return {
     id: 'live',
     setup(): void {
-      micController = new MicGroqController({
-        getSettings: () => store.getSettings(),
-        onStateChange: (state, detail) => {
-          micCaptureState = state;
-          micCaptureError = state === 'error' ? detail || '' : '';
-          updateLiveStatusBar();
-        },
-        onLevel: (level) => {
-          const fill = document.getElementById('mic-level-fill');
-          if (fill) fill.style.width = `${Math.round(level * 100)}%`;
-        },
-        onTranscript: (text) => {
-          const isEn = store.getLocale() === 'en';
-          micSeq += 1;
-          chrome.runtime
-            .sendMessage({
-              type: 'CAPTION_SEGMENT_UPSERT',
-              segment: {
-                id: `mic-${Date.now()}-${micSeq}`,
-                meetingCode: 'mic-session',
-                speaker: isEn ? 'Speaker' : 'Giảng viên',
-                sourceText: text,
-                isFinal: true,
-                timestamp: Date.now()
-              }
-            })
-            .catch(() => {});
-        },
-        onPermissionNeeded: () => {
-          chrome.tabs
-            .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
-            .catch(() => {});
-        }
-      });
-      window.addEventListener('pagehide', () => micController?.stop());
+      if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
+        micController = new MicGroqController({
+          getSettings: () => store.getSettings(),
+          onStateChange: (state, detail) => {
+            micCaptureState = state;
+            micCaptureError = state === 'error' ? detail || '' : '';
+            updateLiveStatusBar();
+          },
+          onLevel: (level) => {
+            const fill = document.getElementById('mic-level-fill');
+            if (fill) fill.style.width = `${Math.round(level * 100)}%`;
+          },
+          onTranscript: (text) => {
+            const isEn = store.getLocale() === 'en';
+            micSeq += 1;
+            chrome.runtime
+              .sendMessage({
+                type: 'CAPTION_SEGMENT_UPSERT',
+                segment: {
+                  id: `mic-${Date.now()}-${micSeq}`,
+                  meetingCode: 'mic-session',
+                  speaker: isEn ? 'Speaker' : 'Giảng viên',
+                  sourceText: text,
+                  isFinal: true,
+                  timestamp: Date.now()
+                }
+              })
+              .catch(() => {});
+          },
+          onPermissionNeeded: () => {
+            chrome.tabs
+              .create({ url: chrome.runtime.getURL('mic-permission.html'), active: true })
+              .catch(() => {});
+          }
+        });
+        window.addEventListener('pagehide', () => micController?.stop());
+      }
       setupTranscriptActions();
       setupExportActions();
       meetStatusTimer = setInterval(() => void refreshMeetStatus(), 5000);

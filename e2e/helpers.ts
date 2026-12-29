@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { chromium, type BrowserContext } from '@playwright/test';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -156,4 +157,33 @@ export function buildZoomCaptionFixtureHtml(speaker: string, text: string): stri
       <span class="live-transcription-subtitle__text">${text}</span>
     </div>
   </body></html>`;
+}
+
+// Exercise the same production packaging path without replacing the release under test.
+export async function launchHostedFixture(preGrantOrigins: string[] = []): Promise<ExtensionTestContext> {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'duno-hosted-'));
+  const distDir = path.join(root, 'dist');
+  try {
+    for (const dir of ['src', 'public']) {
+      fs.symlinkSync(path.resolve(dir), path.join(root, dir), 'junction');
+    }
+    execFileSync(process.execPath, [path.resolve('scripts/build.mjs'), '--profile=production'], {
+      cwd: root,
+      env: { ...process.env, DUNO_WORKER_ORIGIN: 'https://fixture.workers.dev' }
+    });
+    const ext = await launchExtensionContext({ distDir, preGrantOrigins });
+    return {
+      ...ext,
+      async close() {
+        try {
+          await ext.close();
+        } finally {
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      }
+    };
+  } catch (error) {
+    fs.rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
 }

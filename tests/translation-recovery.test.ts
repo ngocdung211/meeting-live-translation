@@ -19,7 +19,7 @@ async function startWorker(provider: (route: string) => Response | Promise<Respo
   const updates: TranscriptSegment[] = [];
   const storageListeners: Array<(changes: Record<string, chrome.storage.StorageChange>, area: string) => void> = [];
   const storage: Record<string, unknown> = {
-    [SETTINGS_KEY]: { translationMode: 'hybrid', geminiApiKey: 'test-key' },
+    [SETTINGS_KEY]: { captionOnlineConsent: true, translationMode: 'hybrid', geminiApiKey: 'test-key' },
     mbt_gemma4_clean_v10: true
   };
   let listener: (message: RuntimeMessage, sender: object, reply: (result: unknown) => void) => void;
@@ -82,11 +82,11 @@ afterEach(() => {
 });
 
 describe('Live translation recovery', () => {
-  it('keeps the Google result and respects both models’ Retry-After even when all models are cooling down', async () => {
+  it('keeps the Google result and respects the default model’s Retry-After when it is cooling down', async () => {
     const worker = await startWorker(route => route === 'google' ? googleResult() : quota());
     await worker.submit('first', '第一句字幕。');
     expect(worker.latest('first')).toMatchObject({ status: 'done', engine: 'google_fast' });
-    expect(worker.calls).toEqual(['google', 'gemma-4-31b-it', 'gemini-3.1-flash-lite']);
+    expect(worker.calls).toEqual(['google', 'gemini-3.1-flash-lite']);
     worker.calls.length = 0;
     await vi.advanceTimersByTimeAsync(46_000);
     await worker.submit('second', '第二句字幕。');
@@ -95,7 +95,7 @@ describe('Live translation recovery', () => {
     worker.calls.length = 0;
     await vi.advanceTimersByTimeAsync(75_000);
     await worker.submit('third', '第三句字幕。');
-    expect(worker.calls).toEqual(['google', 'gemma-4-31b-it', 'gemini-3.1-flash-lite']);
+    expect(worker.calls).toEqual(['google', 'gemini-3.1-flash-lite']);
   });
 
   it('recovers earlier failed captions after changing the engine and never retries Google immediately in the same job', async () => {
@@ -105,6 +105,7 @@ describe('Live translation recovery', () => {
     expect(worker.latest('a')).toMatchObject({ status: 'error', translatedText: '' });
     expect(worker.calls.filter(call => call === 'google')).toHaveLength(1);
     googleAvailable = true;
+    await vi.advanceTimersByTimeAsync(120_000);
     worker.calls.length = 0;
     await worker.changeMode('google_free');
     expect(worker.latest('a')).toMatchObject({ status: 'done', engine: 'google_fast' });
@@ -177,18 +178,24 @@ describe('Live translation recovery', () => {
     await worker.submit('retry', '網絡恢復之後再試。');
     expect(worker.latest('retry')?.status).toBe('error');
     available = true;
+    await vi.advanceTimersByTimeAsync(119_999);
     await worker.send({ type: 'RETRY_TRANSLATION' });
+    expect(worker.calls).toEqual(['google']);
+    expect(worker.latest('retry')?.status).toBe('error');
+    await vi.advanceTimersByTimeAsync(1);
+    await worker.send({ type: 'RETRY_TRANSLATION' });
+    expect(worker.calls).toEqual(['google', 'google']);
     expect(worker.latest('retry')).toMatchObject({ status: 'done', engine: 'google_fast' });
   });
 
-  it('keeps translating over 200 unique captions while both AI models are quota-limited', async () => {
+  it('keeps translating over 200 unique captions while the default AI model is quota-limited', async () => {
     const worker = await startWorker(route => route === 'google' ? googleResult() : quota());
     for (let index = 0; index < 215; index += 1) {
       await worker.submit(String(index), `字幕編號 ${index}。`);
       expect(worker.latest(String(index))).toMatchObject({ status: 'done', engine: 'google_fast' });
     }
     expect(worker.calls.filter(route => route === 'google')).toHaveLength(215);
-    expect(worker.calls.filter(route => route !== 'google')).toHaveLength(2);
+    expect(worker.calls.filter(route => route !== 'google')).toHaveLength(1);
   });
 
   it('uses new AI context for an identical caption spoken in a different passage', async () => {
@@ -198,7 +205,7 @@ describe('Live translation recovery', () => {
     await worker.submit('context-2', 'We were talking about musical instruments.');
     worker.calls.length = 0;
     await worker.submit('second-bass', 'It was a bass.');
-    expect(worker.calls).toContain('gemma-4-31b-it');
+    expect(worker.calls).toContain('gemini-3.1-flash-lite');
   });
 
   it('triggers live language switch on sourceLang/targetLang storage updates and aborts stale requests', async () => {
@@ -212,6 +219,7 @@ describe('Live translation recovery', () => {
     > = [];
     const storage: Record<string, unknown> = {
       [SETTINGS_KEY_LOCAL]: {
+        captionOnlineConsent: true,
         translationMode: 'google_free',
         sourceLang: 'en',
         targetLang: 'vi',

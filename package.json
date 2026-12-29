@@ -9,6 +9,7 @@
     "check:full": "npm run check && npm run test:e2e",
     "check:guardrails": "node scripts/check-guardrails.mjs",
     "build": "node scripts/build.mjs",
+    "build:dev": "node scripts/build.mjs --profile=development",
     "build:mobile": "node scripts/build-mobile.mjs",
     "build:mobile:check": "node scripts/build-mobile.mjs --check",
     "build:userscript": "node scripts/build-userscript.mjs",
@@ -21,11 +22,12 @@
     "@playwright/test": "^1.66.0",
     "@types/chrome": "^0.0.287",
     "@types/node": "^22.10.2",
-    "esbuild": "^0.24.2",
+    "esbuild": "^0.28.2",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "opencc-js": "^1.4.2",

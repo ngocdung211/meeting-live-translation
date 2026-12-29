@@ -381,7 +381,6 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     const resetAllBtn = document.getElementById('btn-reset-all-reading-modes') as HTMLButtonElement;
     const wikiModeBtnPinyin = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="pinyin"]')!;
     const wikiModeBtnHanViet = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="han_viet"]')!;
-    const wikiModeBtnOff = document.querySelector<HTMLButtonElement>('.site-mode-btn[data-reading-mode="off"]')!;
 
     // Initial saved entries render in Settings list
     expect(listEl.textContent).toContain('zh.wikipedia.org');
@@ -416,7 +415,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
       'news.pts.org.tw': 'han_viet'
     });
     expect(listEl.textContent).not.toContain('zh.wikipedia.org');
-    expect(wikiModeBtnOff.getAttribute('aria-pressed')).toBe('true');
+    expect(wikiModeBtnPinyin.getAttribute('aria-pressed')).toBe('true');
 
     // Changing Reading Mode in Current Site bar syncs into Settings list
     wikiModeBtnPinyin.click();
@@ -429,7 +428,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
     expect((env.store.mbt_settings_v1 as { siteReadingModes?: Record<string, string> }).siteReadingModes).toEqual({});
     expect(listEl.querySelectorAll('.site-reading-item')).toHaveLength(0);
     expect(resetAllBtn.classList.contains('hidden')).toBe(true);
-    expect(wikiModeBtnOff.getAttribute('aria-pressed')).toBe('true');
+    expect(wikiModeBtnPinyin.getAttribute('aria-pressed')).toBe('true');
   });
 });
 
@@ -585,8 +584,8 @@ it('resets card dimensions without resetting reading filters, credentials or pri
 });
 
 const upgradeCases = [
-  { name: 'missing fields', stored: {}, rank: 150, py: true, hv: false },
-  { name: 'defaults', stored: DEFAULT_SETTINGS, rank: 150, py: true, hv: false },
+  { name: 'missing fields', stored: {}, rank: 0, py: true, hv: false },
+  { name: 'defaults', stored: DEFAULT_SETTINGS, rank: 0, py: true, hv: false },
   ...[false, true].flatMap(py => [false, true].map(hv => ({
     name: `Pinyin ${py}, Hán Việt ${hv}`,
     stored: { showPinyin: py, hidePinyinThreshold: 0, zhFontSize: 24, pinyinFontSize: 12,

@@ -4,6 +4,7 @@ import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
 import { createDictionaryTab } from '../src/sidepanel/dictionary-view';
 import { createVocabularyTab } from '../src/sidepanel/vocabulary-view';
 import { createWorkspaceStore } from '../src/sidepanel/workspace-store';
+import { getReadingModeForHost } from '../src/shared/types';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -11,6 +12,14 @@ afterEach(() => {
 });
 
 describe('WorkspaceStore', () => {
+  it('defaults to showing every Chinese word and Pinyin reading mode', () => {
+    expect(DEFAULT_SETTINGS.hidePinyinThreshold).toBe(0);
+    expect(DEFAULT_SETTINGS.cardHanViet).toBe(false);
+    expect(DEFAULT_SETTINGS.liveModel).toBe('gemini-3.1-flash-lite');
+    expect(getReadingModeForHost(DEFAULT_SETTINGS, 'example.com')).toBe('pinyin');
+    expect(getReadingModeForHost({ ...DEFAULT_SETTINGS, siteReadingModes: { 'example.com': 'both' } }, 'example.com')).toBe('both');
+  });
+
   it('initializes with default settings, unsupported site state, and live tab', () => {
     const store = createWorkspaceStore();
 

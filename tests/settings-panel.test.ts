@@ -256,7 +256,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
 
     expect(geminiGroup.classList.contains('hidden')).toBe(false);
     expect(advancedAiGroup.classList.contains('hidden')).toBe(false);
-    expect(pageModeSel.value).toBe('auto_local');
+    expect(pageModeSel.value).toBe('ai_first');
     expect(cacheStatusEl.textContent).toContain('3');
 
     apiKeyInp.value = 'AIzaTestKey123';

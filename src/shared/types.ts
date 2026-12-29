@@ -354,7 +354,7 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   cardVietnameseSize: 14,
   cardTheme: 'system',
   webSelectionLookupEnabled: true,
-  pageTranslationMode: 'auto_local',
+  pageTranslationMode: 'ai_first',
   siteReadingModes: {},
   siteBlacklist: [],
   speechLang: 'zh-TW',
@@ -392,7 +392,7 @@ export function pickWebLearningPublicSettings(
     ...(typeof s.pageHostedConsent === 'boolean' && { pageHostedConsent: s.pageHostedConsent }),
     ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
     localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
-    pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
+    pageTranslationMode: s.pageTranslationMode ?? 'ai_first',
     siteReadingModes:
       s.siteReadingModes && typeof s.siteReadingModes === 'object'
         ? { ...s.siteReadingModes }
@@ -470,10 +470,10 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   exportIncludePinyin: false,
   exportIncludeTranslation: true,
   webLearningEnabled: true,
-  pageTranslationMode: 'auto_local',
+  pageTranslationMode: 'ai_first',
   pageTranslationIncludeStudy: true,
   pageTranslationContext: '',
-  pageTranslationCacheEnabled: false,
+  pageTranslationCacheEnabled: true,
   siteReadingModes: {},
   siteBlacklist: [],
   vocabCaptureSourceUrl: false

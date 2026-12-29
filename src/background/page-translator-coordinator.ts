@@ -297,7 +297,7 @@ export async function coordinatePageTranslation(
   const sourceLanguage = (message.sourceLanguage || settings.sourceLang || '').trim() || 'auto';
   const sourceCandidates = resolveLocalSourceCandidates(text, sourceLanguage);
   const googleSourceLang = detectGoogleSourceLang(text, sourceLanguage);
-  const mode = settings.pageTranslationMode ?? 'auto_local';
+  const mode = settings.pageTranslationMode ?? 'ai_first';
   const localOnly = mode === 'local_only' || message.mode === 'local_only' ||
     isHostnameBlacklisted(hostname, settings.localOnlySites);
   const failure = (code: 'CANCELLED' | 'CONSENT_REQUIRED' | 'OFFLINE' | 'REMOTE_ERROR' | 'RATE_LIMITED'): PageTranslationResult =>
@@ -333,6 +333,16 @@ export async function coordinatePageTranslation(
     message.fromCaptionSurface === true
   );
   const effectiveMode = message.mode === 'ai_first' ? 'ai_first' : mode;
+  if (
+    !explicit &&
+    !explain &&
+    !localOnly &&
+    !hasAiConsent &&
+    settings.pageOnlineConsent !== true &&
+    (effectiveMode === 'ai_first' || effectiveMode === 'google_first')
+  ) {
+    return failure('CONSENT_REQUIRED');
+  }
   const providers: readonly PageTranslationProvider[] = explicit || explain ? ['gemini']
     : localOnly || (!hasAiConsent && settings.pageOnlineConsent !== true)
       ? orders.local_only

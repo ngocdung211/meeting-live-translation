@@ -19,6 +19,7 @@ async function createBackgroundHarness(opts: BackgroundHarnessOptions = {}) {
   const store: Record<string, unknown> = {
     mbt_settings_v1: { ...DEFAULT_SETTINGS, ...(opts.initialSettings ?? {}) },
     mbt_gemma4_clean_v10: true,
+    mbt_gemini_default_v23: true,
     mbt_overlay_size_v2: true
   };
 
@@ -192,6 +193,7 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     };
 
     const harness = await createBackgroundHarness({
+      initialSettings: { pageTranslationMode: 'auto_local' },
       sidePanelOpen: false,
       offscreenTranslator,
       fetchImpl: fetchSpy
@@ -237,6 +239,7 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     }));
 
     const harness = await createBackgroundHarness({
+      initialSettings: { pageTranslationMode: 'auto_local' },
       sidePanelOpen: true,
       sidePanelLocalHandler
     });
@@ -268,13 +271,13 @@ describe('Background Page Translation routing, Offscreen & Live Caption isolatio
     };
 
     const harness = await createBackgroundHarness({
-      initialSettings: { geminiApiKey: 'AIzaSecretKeyShouldNotRun' },
+      initialSettings: { pageTranslationMode: 'auto_local', geminiApiKey: 'AIzaSecretKeyShouldNotRun' },
       sidePanelOpen: false,
       offscreenTranslator,
       fetchImpl: fetchSpy
     });
 
-    // 1. Default auto_local returns LOCAL_DOWNLOADABLE without calling Gemini
+    // 1. Explicit auto_local returns LOCAL_DOWNLOADABLE without calling Gemini
     const resLocal = await harness.sendToBg<{
       ok: boolean;
       code?: string;
@@ -472,13 +475,14 @@ it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent i
   expect(calls).toEqual(['AI', 'Google', 'Local']);
 
   for (const restriction of [
-    { pageOnlineConsent: false },
-    { pageTranslationMode: 'local_only' },
-    { localOnlySites: ['wikipedia.org'] }
+    { pageOnlineConsent: false, expected: [] },
+    { pageTranslationMode: 'local_only', expected: ['Local'] },
+    { localOnlySites: ['wikipedia.org'], expected: ['Local'] }
   ]) {
     calls.length = 0;
+    const { expected, ...patch } = restriction;
     const restricted = await createBackgroundHarness({
-      initialSettings: { pageTranslationMode: 'auto_local', pageOnlineConsent: true, geminiApiKey: 'fake', ...restriction },
+      initialSettings: { pageTranslationMode: 'auto_local', pageOnlineConsent: true, geminiApiKey: 'fake', ...patch },
       sidePanelOpen: true,
       sidePanelLocalHandler: () => {
         calls.push('Local');
@@ -489,11 +493,14 @@ it('lets Option+Shift ai_first prioritize AI -> Google -> Local unless consent i
         return new Response('', { status: 400 });
       }
     });
-    await restricted.sendToBg(
+    const res = await restricted.sendToBg<{ ok: boolean; code?: string }>(
       { type: 'TRANSLATE_PAGE_TEXT', requestId: 'alt-shift-blocked', text: '台灣', mode: 'ai_first' },
       { url: 'https://zh.wikipedia.org/wiki/台灣' }
     );
-    expect(calls).toEqual(['Local']);
+    expect(calls).toEqual(expected);
+    if (expected.length === 0) {
+      expect(res).toMatchObject({ ok: false, code: 'CONSENT_REQUIRED' });
+    }
   }
 });
 
@@ -527,6 +534,7 @@ it('falls back to clients5.google.com mirror for Google stage in Page Translatio
 it('commits local download translations through coordinator with matching includeStudy + contextHash cache keys and rejects non-SidePanel origins', async () => {
   const harness = await createBackgroundHarness({
     initialSettings: {
+      pageTranslationMode: 'auto_local',
       pageTranslationCacheEnabled: true,
       pageTranslationIncludeStudy: true,
       pageTranslationContext: 'Giọng văn tự nhiên',
@@ -614,7 +622,12 @@ it.each(['cancel', 'deadline'])('ends the entire AI stage on %s even with an unr
     return new Promise<Response>(() => {});
   });
   const harness = await createBackgroundHarness({
-    initialSettings: { pageTranslationMode: 'ai_first', pageOnlineConsent: true, geminiApiKey: 'fake' },
+    initialSettings: {
+      pageTranslationMode: 'ai_first',
+      pageOnlineConsent: true,
+      pageTranslationCacheEnabled: false,
+      geminiApiKey: 'fake'
+    },
     fetchImpl
   });
   vi.useFakeTimers();
@@ -956,4 +969,67 @@ it('does not commit a completed local download to cache or history on a blocked 
   expect(result).toEqual({ ok: false });
   expect(await getTranslationCacheCount()).toBe(0);
   expect(await readHistory()).toEqual(before);
+});
+
+it.each(['ai_first', 'google_first'] as const)(
+  'returns CONSENT_REQUIRED instead of falling back to local_translator when %s is unconsented',
+  async (mode) => {
+    const sidePanelLocalHandler = vi.fn(() => ({
+      ok: true,
+      provider: 'local_translator',
+      translatedText: 'Should not run'
+    }));
+    const fetchImpl = vi.fn();
+    const harness = await createBackgroundHarness({
+      initialSettings: {
+        pageTranslationMode: mode,
+        pageOnlineConsent: undefined,
+        pageHostedConsent: undefined
+      },
+      sidePanelOpen: true,
+      sidePanelLocalHandler,
+      fetchImpl
+    });
+
+    const res = await harness.sendToBg<{ ok: boolean; code?: string; canDownloadLocal?: boolean }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: `consent-req-${mode}`,
+      text: '你好世界'
+    });
+    expect(res).toMatchObject({ ok: false, code: 'CONSENT_REQUIRED' });
+    expect(res.canDownloadLocal).toBeFalsy();
+    expect(sidePanelLocalHandler).not.toHaveBeenCalled();
+    expect(harness.createDocument).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  }
+);
+
+it('still uses local_translator when unconsented in explicit auto_local or local_only mode', async () => {
+  for (const mode of ['auto_local', 'local_only'] as const) {
+    const sidePanelLocalHandler = vi.fn(() => ({
+      ok: false,
+      requestId: `local-${mode}`,
+      code: 'LOCAL_DOWNLOADABLE',
+      availability: 'downloadable',
+      canDownloadLocal: true,
+      error: 'Download pack'
+    }));
+    const harness = await createBackgroundHarness({
+      initialSettings: {
+        pageTranslationMode: mode,
+        pageOnlineConsent: undefined,
+        pageHostedConsent: undefined
+      },
+      sidePanelOpen: true,
+      sidePanelLocalHandler
+    });
+
+    const res = await harness.sendToBg<{ ok: boolean; code?: string; canDownloadLocal?: boolean }>({
+      type: 'TRANSLATE_PAGE_TEXT',
+      requestId: `local-${mode}`,
+      text: '你好世界'
+    });
+    expect(res).toMatchObject({ ok: false, code: 'LOCAL_DOWNLOADABLE', canDownloadLocal: true });
+    expect(sidePanelLocalHandler).toHaveBeenCalledTimes(1);
+  }
 });

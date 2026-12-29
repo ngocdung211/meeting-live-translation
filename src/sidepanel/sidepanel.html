@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Duno — Meeting Live Translation</title>
+    <title>Chinese Learning & Meeting Translator – Duno</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
@@ -81,6 +81,27 @@
         </div>
       </details>
     </header>
+
+    <section
+      id="gemini-consent-top-banner"
+      class="gemini-consent-banner"
+      role="region"
+      aria-label="Gemini Translate"
+      hidden
+    >
+      <p id="gemini-consent-top-text" class="gemini-consent-text" data-i18n="onlinePrivacy"></p>
+      <div class="gemini-consent-actions">
+        <button
+          id="btn-allow-gemini-translate"
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-i18n="btnAllowGeminiTranslate"
+        >
+          Cho phép Gemini Translate
+        </button>
+        <p id="consent-banner-error" class="inline-status warn hidden" role="alert"></p>
+      </div>
+    </section>
 
     <nav class="top-tabs" role="tablist" aria-label="Workspace" data-i18n-aria="workspaceAria">
       <button
@@ -376,16 +397,11 @@
             </label>
             <select id="sel-translation-mode" class="row-select">
               <option value="google_free">Google Translate</option>
-              <option value="hybrid">Google Translate + Duno</option>
+              <option value="hybrid" data-i18n="captionHybridEngine">Google Translate + Gemini Translate</option>
             </select>
           </div>
 
           <p id="hosted-unavailable" class="inline-status hidden" role="status" data-i18n="hostedUnavailable"></p>
-          <p class="model-hint" data-i18n="onlinePrivacy"></p>
-          <label class="checkbox-row" for="caption-online-consent">
-            <input id="caption-online-consent" type="checkbox" />
-            <span data-i18n="captionOnlineConsent"></span>
-          </label>
           <p id="consent-save-error" class="inline-status warn hidden" role="alert"></p>
           <p id="engine-save-status" class="inline-status hidden" role="status"></p>
           <div class="row-item" id="page-translation-settings-group">
@@ -393,27 +409,15 @@
               Chế độ dịch trang
             </label>
             <select id="sel-page-translation-mode" class="row-select">
-              <option value="ai_first" data-i18n="pageModeHosted">Duno</option>
+              <option value="ai_first" data-i18n="pageModeHosted">Gemini Translate</option>
               <option value="google_first" data-i18n="pageModeGoogle">Google Translate</option>
               <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị</option>
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
-            <label class="checkbox-row page-online-consent-row" for="page-online-consent">
-              <input type="checkbox" id="page-online-consent" />
-              <span data-i18n="pageOnlineConsent"></span>
-            </label>
-            <label class="checkbox-row page-online-consent-row" for="page-hosted-consent">
-              <input type="checkbox" id="page-hosted-consent" />
-              <span data-i18n="pageHostedConsent"></span>
-            </label>
             <p id="page-online-consent-warning" class="inline-status page-consent-warning hidden" role="status" data-i18n="pageOnlineConsentWarning">
-              Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.
+              Chế độ này cần bật quyền Gemini Translate ở trên để dịch trực tuyến.
             </p>
           </div>
-          <label class="row-item clickable" for="chk-page-translation-include-study">
-            <span class="row-label" data-i18n="lblPageTranslationIncludeStudy">Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI</span>
-            <input type="checkbox" id="chk-page-translation-include-study" checked />
-          </label>
           <div class="sub-box page-translation-context-box">
             <div class="page-context-header">
               <label class="row-label" for="inp-page-translation-context" data-i18n="lblPageTranslationContext">Bối cảnh & Thuật ngữ dịch trang</label>
@@ -426,6 +430,13 @@
               maxlength="1500"
               placeholder="Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền"
             ></textarea>
+          </div>
+          <div id="gemini-consent-settings-row" class="gemini-consent-settings-row" hidden>
+            <label class="checkbox-row page-online-consent-row" for="unified-online-consent">
+              <input id="unified-online-consent" type="checkbox" />
+              <span data-i18n="unifiedOnlineConsent"></span>
+            </label>
+            <p class="model-hint" data-i18n="onlinePrivacy"></p>
           </div>
         </section>
       </details>
@@ -892,10 +903,6 @@
           <label class="row-item clickable">
             <span id="local-only-site-label"></span>
             <input type="checkbox" id="local-only-site" />
-          </label>
-          <label class="row-item clickable" for="chk-page-translation-cache">
-            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
-            <input type="checkbox" id="chk-page-translation-cache" />
           </label>
           <div class="row-item">
             <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>

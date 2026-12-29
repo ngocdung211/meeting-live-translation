@@ -2288,6 +2288,36 @@ input.box-height-field {
   flex-wrap: wrap;
   gap: 6px;
 }
+.gemini-consent-banner {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--primary-soft);
+  border-bottom: 1px solid var(--info-border);
+}
+.gemini-consent-banner[hidden] { display: none; }
+.gemini-consent-text {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.gemini-consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.gemini-consent-settings-row {
+  border-top: 1px solid var(--divider);
+  padding-top: 8px;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gemini-consent-settings-row[hidden] { display: none; }
 .granted-site-row {
   display: flex;
   align-items: center;

@@ -242,11 +242,13 @@ function createRouterHarness(overrides: Partial<ExtensionSettings> = {}) {
       setPendingDictionaryDetails: vi.fn(async () => {}),
       getPendingNotebookLMPayload: vi.fn(async () => null),
       setPendingNotebookLMPayload: vi.fn(async () => {}),
+      setNotebookExportStatus: vi.fn(async () => {}),
       setPendingSettingsFocus: vi.fn(async () => {})
     },
     siteEvents: {
       notifySiteStateUpdated: vi.fn(async () => {}),
-      notifyVocabularyUpdated: vi.fn(async () => {})
+      notifyVocabularyUpdated: vi.fn(async () => {}),
+      notifyNotebookExportStatus: vi.fn(async () => {})
     },
     pageTranslation: {
       coordinate: vi.fn(async () => ({ ok: true, translatedText: 'Xin chào' } as never)),
@@ -631,6 +633,69 @@ describe('createBackgroundMessageHandler', () => {
     expect(sampleVi.title).toContain('Cuộc họp kiểm thử');
     expect(sampleVi.content).toContain('Chào buổi sáng mọi người');
     expect(sampleVi.mdContent).toContain('BIÊN BẢN PHỤ ĐỀ CUỘC HỌP');
+  });
+
+  it('guards NOTEBOOK_EXPORT_STATUS by NotebookLM origin, validates shape, persists, and broadcasts', async () => {
+    const h = createRouterHarness();
+    const status = {
+      payloadId: 'nblm-123',
+      kind: 'captions' as const,
+      state: 'success' as const,
+      message: 'Caption source pasted and saved to Notebook automatically!',
+      timestamp: 1_700_000_000_000
+    };
+
+    // Non-NotebookLM senders are ignored.
+    for (const sender of [
+      { url: 'https://example.com/' },
+      { url: 'https://notebooklm.google.com.evil.example/notebook/1' },
+      { url: undefined }
+    ]) {
+      expect((await h.send({ type: 'NOTEBOOK_EXPORT_STATUS', status }, sender)).response).toEqual({
+        ok: false
+      });
+    }
+    expect(h.deps.storage.setNotebookExportStatus).not.toHaveBeenCalled();
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).not.toHaveBeenCalled();
+
+    // Malformed status from NotebookLM origin is rejected.
+    expect(
+      (
+        await h.send(
+          {
+            type: 'NOTEBOOK_EXPORT_STATUS',
+            status: { ...status, state: 'bogus' as never }
+          },
+          { url: 'https://notebooklm.google.com/notebook/abc' }
+        )
+      ).response
+    ).toMatchObject({ ok: false });
+    expect(h.deps.storage.setNotebookExportStatus).not.toHaveBeenCalled();
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).not.toHaveBeenCalled();
+
+    // Both notebooklm.google.com and notebook.google.com are accepted, persisted, and broadcast.
+    expect(
+      (
+        await h.send(
+          { type: 'NOTEBOOK_EXPORT_STATUS', status },
+          { url: 'https://notebook.google.com/notebook/abc' }
+        )
+      ).response
+    ).toEqual({ ok: true });
+    expect(h.deps.storage.setNotebookExportStatus).toHaveBeenCalledWith(status);
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).toHaveBeenCalledWith(status);
+
+    const vocabStatus = { ...status, payloadId: 'nblm-v-1', kind: 'vocabulary' as const };
+    expect(
+      (
+        await h.send(
+          { type: 'NOTEBOOK_EXPORT_STATUS', status: vocabStatus },
+          { url: 'https://notebooklm.google.com/u/0/notebook/xyz' }
+        )
+      ).response
+    ).toEqual({ ok: true });
+    expect(h.deps.storage.setNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
   });
 });
 

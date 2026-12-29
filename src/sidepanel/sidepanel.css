@@ -1042,6 +1042,18 @@ input.box-height-field {
   color: var(--warn-text);
 }
 
+.status-note.progress {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-text);
+}
+
+.status-note.error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
 .sample-link-btn {
   display: inline-block;
   margin-top: 6px;

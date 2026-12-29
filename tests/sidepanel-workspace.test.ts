@@ -371,3 +371,204 @@ it('lets a beginner skip and revisit quick-start without redirecting to a remove
   expect(document.getElementById('top-tab-live')?.getAttribute('aria-selected')).toBe('true');
   expect(env.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'INJECT_DEMO_CAPTIONS' }));
 });
+
+describe('Side Panel NotebookLM Export Status', () => {
+  it('renders live captions export status updates, ignores vocabulary kind, and shows inline Retry Copy / Download .txt on fallback and error', async () => {
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async (text: string) => {
+          copied.push(text);
+        })
+      }
+    });
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:test-export');
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      const env = setupSidePanelEnvironment({
+        initialSettings: { uiLocale: 'en', defaultNotebookUrl: 'https://notebooklm.google.com/notebook/test-1' },
+        onRuntimeMessage: (msg) => {
+          if (msg.type === 'GET_SESSION_STATE') {
+            return {
+              ok: true,
+              archive: [],
+              session: {
+                id: 's-exp',
+                meetingCode: 'abc-defg-hij',
+                title: 'Weekly Sync',
+                startedAt: Date.UTC(2026, 11, 29, 5, 0, 0),
+                updatedAt: Date.UTC(2026, 11, 29, 5, 5, 0),
+                segments: [
+                  {
+                    id: 'seg-1',
+                    meetingCode: 'abc-defg-hij',
+                    speaker: 'Host',
+                    sourceText: '你好世界',
+                    translatedText: 'Hello world',
+                    isFinal: true,
+                    status: 'done',
+                    timestamp: Date.UTC(2026, 11, 29, 5, 1, 0)
+                  }
+                ]
+              }
+            };
+          }
+          return undefined;
+        }
+      });
+
+      document.body.innerHTML = loadSidePanelHtml();
+      await import('../src/sidepanel/index');
+      await vi.waitFor(() => {
+        const sel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
+        expect(sel && sel.options.length > 0).toBe(true);
+      });
+      await new Promise((r) => setTimeout(r, 0));
+
+      const statusEl = document.getElementById('export-status')!;
+
+      // Progress update
+      env.deliverRuntimeMessage({
+        type: 'NOTEBOOK_EXPORT_STATUS',
+        status: {
+          payloadId: 'p1',
+          kind: 'captions',
+          state: 'progress',
+          message: 'Opening Add source dialog...',
+          timestamp: Date.now()
+        }
+      });
+      expect(statusEl.classList.contains('hidden')).toBe(false);
+      expect(statusEl.classList.contains('progress')).toBe(true);
+      expect(statusEl.textContent).toContain('Opening Add source dialog...');
+      expect(statusEl.querySelectorAll('button').length).toBe(0);
+
+      // Vocabulary status must be ignored by Live Captions export panel
+      env.deliverRuntimeMessage({
+        type: 'NOTEBOOK_EXPORT_STATUS',
+        status: {
+          payloadId: 'p-vocab',
+          kind: 'vocabulary',
+          state: 'success',
+          message: 'Vocabulary source pasted and saved to Notebook automatically!',
+          timestamp: Date.now()
+        }
+      });
+      expect(statusEl.textContent).toContain('Opening Add source dialog...');
+
+      // Success update
+      env.deliverRuntimeMessage({
+        type: 'NOTEBOOK_EXPORT_STATUS',
+        status: {
+          payloadId: 'p1',
+          kind: 'captions',
+          state: 'success',
+          message: 'Caption source pasted and saved to Notebook automatically!',
+          timestamp: Date.now()
+        }
+      });
+      expect(statusEl.classList.contains('warn')).toBe(false);
+      expect(statusEl.classList.contains('progress')).toBe(false);
+      expect(statusEl.textContent).toContain('Caption source pasted and saved to Notebook automatically!');
+      expect(statusEl.querySelectorAll('button').length).toBe(0);
+
+      // Fallback update shows inline Retry Copy and Download .txt actions
+      env.deliverRuntimeMessage({
+        type: 'NOTEBOOK_EXPORT_STATUS',
+        status: {
+          payloadId: 'p1',
+          kind: 'captions',
+          state: 'fallback',
+          message: 'Timed out. Press Cmd+V / Ctrl+V.',
+          timestamp: Date.now()
+        }
+      });
+      expect(statusEl.classList.contains('warn')).toBe(true);
+      const buttons = Array.from(statusEl.querySelectorAll('button'));
+      expect(buttons.map((b) => b.textContent)).toEqual(['Retry Copy', 'Download .txt']);
+
+      buttons[0].click();
+      await vi.waitFor(() => expect(copied.some((txt) => txt.includes('你好世界'))).toBe(true));
+
+      // Re-deliver error state (since Retry Copy updates status note) and verify Download .txt works
+      env.deliverRuntimeMessage({
+        type: 'NOTEBOOK_EXPORT_STATUS',
+        status: {
+          payloadId: 'p1',
+          kind: 'captions',
+          state: 'error',
+          message: 'DOM crash during export',
+          timestamp: Date.now()
+        }
+      });
+      expect(statusEl.classList.contains('error')).toBe(true);
+      expect(statusEl.classList.contains('warn')).toBe(true);
+      const errButtons = Array.from(statusEl.querySelectorAll('button'));
+      expect(errButtons.map((b) => b.textContent)).toEqual(['Retry Copy', 'Download .txt']);
+      errButtons[1].click();
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it('restores recent captions status (< 5 min) on setup and ignores stale or vocabulary statuses', async () => {
+    const env = setupSidePanelEnvironment({
+      initialSettings: { uiLocale: 'en' }
+    });
+    env.store.mbt_notebooklm_status_v1 = {
+      payloadId: 'recent-1',
+      kind: 'captions',
+      state: 'success',
+      message: 'Caption source pasted and saved to Notebook automatically!',
+      timestamp: Date.now() - 60_000
+    };
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.waitFor(() => {
+      expect(document.getElementById('export-status')?.textContent).toContain(
+        'Caption source pasted and saved to Notebook automatically!'
+      );
+    });
+    expect(document.getElementById('export-status')?.classList.contains('hidden')).toBe(false);
+
+    // Stale status (>= 5 min old) is ignored on fresh reopen
+    vi.resetModules();
+    document.body.replaceChildren();
+    const envStale = setupSidePanelEnvironment({ initialSettings: { uiLocale: 'en' } });
+    envStale.store.mbt_notebooklm_status_v1 = {
+      payloadId: 'stale-1',
+      kind: 'captions',
+      state: 'success',
+      message: 'Should not appear',
+      timestamp: Date.now() - 5 * 60_000 - 1000
+    };
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.getElementById('export-status')?.classList.contains('hidden')).toBe(true);
+
+    // Recent vocabulary status is ignored on fresh reopen
+    vi.resetModules();
+    document.body.replaceChildren();
+    const envVocab = setupSidePanelEnvironment({ initialSettings: { uiLocale: 'en' } });
+    envVocab.store.mbt_notebooklm_status_v1 = {
+      payloadId: 'vocab-1',
+      kind: 'vocabulary',
+      state: 'success',
+      message: 'Vocabulary exported',
+      timestamp: Date.now() - 10_000
+    };
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.getElementById('export-status')?.classList.contains('hidden')).toBe(true);
+  });
+});

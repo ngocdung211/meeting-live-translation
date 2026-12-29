@@ -13,6 +13,7 @@ import {
   pickWebLearningPublicSettings,
   type ExtensionSettings,
   type MeetingSession,
+  type NotebookExportStatus,
   type PendingDictionaryDetails,
   type PendingNotebookLMPayload,
   type ReadingMode,
@@ -140,6 +141,7 @@ export interface BackgroundMessageRouterDeps {
     setPendingDictionaryDetails(payload: PendingDictionaryDetails): Promise<void>;
     getPendingNotebookLMPayload(): Promise<PendingNotebookLMPayload | null>;
     setPendingNotebookLMPayload(payload: PendingNotebookLMPayload | null): Promise<void>;
+    setNotebookExportStatus(status: NotebookExportStatus | null): Promise<void>;
     setPendingSettingsFocus(section: 'page_translation' | 'ai'): Promise<void>;
   };
   siteEvents: {
@@ -149,6 +151,7 @@ export interface BackgroundMessageRouterDeps {
       blacklisted: boolean
     ): Promise<void>;
     notifyVocabularyUpdated(): Promise<void>;
+    notifyNotebookExportStatus(status: NotebookExportStatus): Promise<void>;
   };
   pageTranslation: {
     coordinate: typeof coordinatePageTranslation;
@@ -922,6 +925,38 @@ function createContentSettingsAndNotebookDispatcher(
         return (async () => {
           if (!isNotebookPage(sender.url)) return { ok: false };
           await deps.storage.setPendingNotebookLMPayload(null);
+          return { ok: true };
+        })();
+
+      case 'NOTEBOOK_EXPORT_STATUS':
+        return (async () => {
+          if (!isNotebookPage(sender.url)) return { ok: false };
+          const raw = message.status;
+          if (
+            !raw ||
+            typeof raw !== 'object' ||
+            typeof raw.payloadId !== 'string' ||
+            !raw.payloadId.trim() ||
+            (raw.kind !== 'captions' && raw.kind !== 'vocabulary') ||
+            (raw.state !== 'progress' &&
+              raw.state !== 'success' &&
+              raw.state !== 'fallback' &&
+              raw.state !== 'error') ||
+            typeof raw.message !== 'string' ||
+            typeof raw.timestamp !== 'number' ||
+            !Number.isFinite(raw.timestamp)
+          ) {
+            return { ok: false, error: 'Invalid status' };
+          }
+          const status: NotebookExportStatus = {
+            payloadId: raw.payloadId,
+            kind: raw.kind,
+            state: raw.state,
+            message: raw.message,
+            timestamp: raw.timestamp
+          };
+          await deps.storage.setNotebookExportStatus(status);
+          await deps.siteEvents.notifyNotebookExportStatus(status);
           return { ok: true };
         })();
 

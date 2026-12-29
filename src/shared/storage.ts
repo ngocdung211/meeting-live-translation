@@ -4,6 +4,7 @@ import {
   MeetingSession,
   normalizeSiteHostname,
   normalizeReadingAppearance,
+  NotebookExportStatus,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
   PendingPageTranslation,
@@ -21,6 +22,7 @@ const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const NOTEBOOKLM_STATUS_KEY = 'mbt_notebooklm_status_v1';
 const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const PAGE_TRANSLATION_PENDING_KEY = 'mbt_pending_page_translation_v1';
 const SETTINGS_FOCUS_PENDING_KEY = 'mbt_pending_settings_focus_v1';
@@ -592,6 +594,22 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
     return null;
   }
   return payload;
+}
+
+export async function setNotebookExportStatus(
+  status: NotebookExportStatus | null
+): Promise<void> {
+  if (!status) {
+    await kvRemove(NOTEBOOKLM_STATUS_KEY);
+    return;
+  }
+  await kvSet({ [NOTEBOOKLM_STATUS_KEY]: status });
+}
+
+export async function getNotebookExportStatus(): Promise<NotebookExportStatus | null> {
+  const data = await kvGet(NOTEBOOKLM_STATUS_KEY);
+  const status = data[NOTEBOOKLM_STATUS_KEY] as NotebookExportStatus | undefined;
+  return status || null;
 }
 
 export async function setPendingDictionaryDetails(

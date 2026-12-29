@@ -1,69 +1,55 @@
-# Duno production readiness - 2026-12-29 (Taipei)
-
-> **Historical baseline.** See the [Linux verification and current decision](linux-2026-12-29.md) for the pushed branch, fixes, screenshots and remaining blockers.
+# Duno production readiness · A400 Windows · 29 December 2026 (Taipei)
 
 ## Decision
 
-**NO-GO.** The production package builds and most Chromium fixture E2Es pass, but the release gates are not satisfied. Do not publish, merge, or deploy this branch. The branch is local only: GitHub authentication was unavailable, so no remote commit or review link can be verified.
+**NO-GO for public release.** The local production build and automated checks pass. Live Gemini/Cloudflare behavior, Google project quota and eligible production use are not verified. The original blind baseline was missed. No live Worker, Chrome Web Store, main branch, or signed-in meeting was touched.
 
-## Environment and source control
+## Source control and safety
 
-- A400, Windows, Node.js 24.19.0, npm dependencies already installed.
-- Started from `feat/serverless-ai-translation` at `fb083344794545dbe41142683d13006b272a76b0`.
-- Work branch: `production-readiness-2026-12-29`.
-- Remote: `https://github.com/ngocdung211/meeting-live-translation.git`.
-- `git ls-remote --heads origin production-readiness-2026-12-29` failed with `SEC_E_NO_CREDENTIALS`; no push was made.
-- Test Chrome contexts use fresh temporary Playwright user-data directories. No personal profile, account, key, private transcript, or meeting was used.
-- The requested blind three-persona baseline was **not performed** before repository inspection. No persona task times, screenshots, or language-specific visual review are available.
+- Work branch: `production-readiness-2026-12-29`; starting feature tip: `fb083344794545dbe41142683d13006b272a76b0` (`feat/serverless-ai-translation`).
+- The existing remote readiness branch had advanced to `0c7dbb808d35dd7d169ffc128656885e113a7b4e` during this work. It was fetched and integrated with a normal merge (base `4d1094ec5b03d209ab212835f7c26d1ef7dfd90e`) to protect concurrent work. Merge commit: `7db2131b51faa8bcc2a1e20c218a6d01df8b93c4`.
+- Remote: `https://github.com/ngocdung211/meeting-live-translation.git`. A normal push was rejected earlier because the branch had advanced; the fetched tip is included. A later `git ls-remote` could not resolve `github.com`. Push and remote verification remain pending; no force push was used.
+- Playwright tests use temporary Chromium user-data profiles. No personal browser profile, private text, credentials, API key, or real meeting was used.
 
-## Changes on the branch
+## A400 Windows verification
 
-- `scripts/build.mjs`: create the release ZIP with Node's built-in zlib instead of requiring an external `zip` command on Windows.
-- Fresh settings default to Gemini Lite, show Chinese words by default, use Pinyin for webpage reading mode when there is no saved site choice, and turn Hán Việt off. Explicit saved site mode is retained; resetting a site mode returns to the default.
-- Production hides the Gemini model/key disclosure and ignores AI-settings deep links. The development build retains those controls. This is a UI visibility change; old key/model settings remain in storage for migration compatibility.
-- Production packaging removes the Gemini/Groq key and model controls and their storage warning, while preserving optional meeting context. Production mic capture shows an unavailable message instead of asking for a key.
-- The wrapped-passage selection E2E now selects across Pinyin-generated child nodes and explicitly starts its DOM restoration check with Reading Mode Off.
+Environment: Windows, Node `v24.19.0`, npm dependencies already present. Chromium was run from `C:\Users\user\AppData\Local\ms-playwright`. Exact results after the latest code fixes:
 
-## Verification matrix
-
-| Check | Result | Evidence / limit |
+| Command / check | Result | Evidence and limit |
 | --- | --- | --- |
-| `npm.cmd run typecheck` | Pass | Completed on the current worktree. |
-| `npm.cmd run check:guardrails` | Pass | Guardrails passed. |
-| `npm.cmd audit --omit=dev --audit-level=moderate` | Blocked on latest run | Earlier run reported 0 production vulnerabilities. Latest retry could not reach `registry.npmjs.org` (`ENOTFOUND`); no fresh advisory data was available. |
-| `npm.cmd run build` | Pass | Required running outside the restricted filesystem sandbox because esbuild could not traverse dependencies inside it. |
-| Production ZIP structure and UI controls | Pass | 28 entries; `manifest.json` present. Latest `tests/build-profiles.test.ts` passed 2/2. Production HTML has no Gemini/Groq key inputs, Gemini model selectors, Gemma option, or key-storage warning; optional meeting context remains. |
-| `npm.cmd run test:e2e` | Pass | Latest full run: 22/22 passed in Playwright Chromium with fresh temporary profile. Provider behavior uses synthetic fixtures; no live service was contacted. |
-| `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Fail | 438 passed, 8 failed, 4 unhandled errors (446 tests). Sequential run avoids shared `dist/` build-profile collisions. |
-| Production AI disclosure UI | Pass, limited | Build-profile test verifies the key/model controls are absent from production HTML; E2Es verify settings navigation and deep links. No manual visual screenshot was captured. |
-| 3 blind first-time personas, narrow screenshots, EN/VI/Traditional Chinese visual audit | Not tested | No claim of first-use task success or screenshot evidence. |
-| Live Gemini/Cloudflare 502, project quota, key rotation/retry, latency sample, semantic evaluation | Not tested | No authorized AI Studio quota access or bounded production checks. Worker behavior was not exercised against production. |
-| Local Worker limits, concurrency, reset boundary, abuse, log redaction | Not tested | No isolated Worker fault-injection results captured in this run. |
-| Meet/Teams/Zoom/YouTube | Partial, simulated | Meet and YouTube fixture E2Es passed; Teams and Zoom fixture E2Es passed. These use synthetic public-like fixtures, not signed-in platforms or real captions. PiP, long summary, and 30-60 minute soak were not tested. |
-| Privacy revoke-mid-request, offline, site restriction, migration, asset license/size review | Not tested | Existing Local Only tests passed, but this is not full privacy or migration evidence. |
+| `npm.cmd run typecheck` | Pass | TypeScript completed. |
+| `npm.cmd run check:guardrails` | Pass | Guardrails completed. |
+| `npm.cmd test -- --reporter=dot --maxWorkers=1 --minWorkers=1` | Pass, 488/488 | Windows Store `python3.exe` alias returned EACCES. Re-run passed using a temporary local alias to the already installed Miniconda Python 3.13.12; no project dependency or source change. |
+| `npm.cmd run build` | Pass | Production `dist/` and release ZIP generated. |
+| `npm.cmd run test:e2e -- --reporter=line --workers=1` | Pass, 38/38 | Fresh Chromium profiles, synthetic/local fixtures; no live providers. Includes Meet, YouTube, Teams and Zoom fixture flows, narrow layout, Local Only, privacy/revocation, migration/locale, 5 s and 12 s timeout UI. This is not validation on signed-in platform sites. |
+| `npm.cmd run build:mobile:check`; `npm.cmd run build:userscript:check` | Pass | Both profile checks completed. |
+| `node scripts/verify-release.mjs` | Pass | Release artifact checks passed. ZIP SHA-256: `BB47F26224A369EB36284A9DD0DB3253114D290481473B5518C2A0E2FCF8D892`. |
+| `npm.cmd audit --omit=dev --audit-level=moderate` | Blocked | npm registry lookup failed with `ENOTFOUND registry.npmjs.org`; no fresh advisory result. Earlier Linux report has separate audit evidence for its tested dependency tree. |
+| `node scripts/qa-worker-local.mjs .` | Blocked | Miniflare was absent. A temp-prefix install was attempted; registry DNS also failed. No Worker was deployed or contacted. |
+| `node scripts/qa-caption-soak.mjs` | In progress at report preparation | Synthetic caption delivery only. The current run had ordered, duplicate-free cues and no misses at 60 s. Final 30-minute metrics will be appended after completion. CPU/RSS fields are runner measurements, not live call or translation latency. |
 
-## Unit-test failures
+Two new E2E defects found on the merged branch were fixed and retested: an English build exposed Vietnamese HTML fallback text, and the Traditional Chinese vocabulary tab initially rendered no empty state while storage loaded. The hosted-AI fixture was also changed to use workspace-local isolated copies and `NODE_PATH`, because this Windows runner denies temp junction creation. Final full E2E result is 38/38.
 
-The sequential full suite failures need follow-up before release:
+## Existing Linux evidence from the concurrent branch
 
-- 2 dictionary-builder tests cannot find `python3` on this Windows installation.
-- 2 reading-mode failures: one expects `off` without an explicit saved preference (new default is Pinyin); one exceeds its `getComputedStyle` call bound (8228 vs 4844).
-- 3 live-translation recovery tests expect Gemma to be included in fallback/cooling behavior. Reconcile these with the requested Gemini Lite-only user experience and safe fallback contract; do not silently restore a Gemma choice.
-- 1 web page translation test expects a translated output but receives `undefined`.
-- 4 unhandled “Extension runtime unavailable” rejections were reported from reading-mode test timers.
+The fetched branch includes [Linux review evidence](linux-2026-12-29.md) and sanitized [persona screenshots](personas/). That report explicitly says its persona walkthroughs happened after source inspection and the original blind baseline was missed. It records scripted EN/VI/Traditional Chinese tasks, narrow 340 px layouts, language-pack failures, local Worker fixture results, ZIP inspection, and a 30-minute synthetic PiP soak on its earlier Linux build. These are useful prior-branch results, not A400 Windows verification or real human usability testing. The Linux report also records the actual native language-pack errors and says Chrome component installation remains unresolved.
 
-The previous selection-card E2E failure came from test geometry: the passage wrapped into Pinyin-generated nodes, while the test selected only the first child and midpoint line. The test now covers the full paragraph and passes. The latest sequential full unit run still reports the same 8 failures and 4 unhandled errors; 438 tests pass. Full unit regression is not complete.
+## P0 and P1 status
 
-## Privacy and service notes
+| Area | Status | What remains |
+| --- | --- | --- |
+| Gemini 502, key rotation/retry, quota fallback and project limits | Blocked / not tested live | No sanitized production 502 response or authorized AI Studio quota view was available. Never infer project-level quota from local caps. Worker keys from one project share its allowance. |
+| Latency and semantic quality | Not tested live | No real Gemini request, 20–30 sentence live latency sample, or live slang/idiom/sarcasm assessment. Linux fixture timings are simulated and do not measure translation quality. |
+| Privacy and consent | Automated coverage passes; live service not tested | E2Es cover no request before consent, Local Only, site restrictions, revocation and service errors with intercepted fixtures. Do not send sensitive text. Google unpaid Gemini review, retention and audience eligibility remain owner/legal questions. |
+| First-use UX | Partial | Requested blind baseline cannot be reconstructed. Inherited scripted screenshots show task paths but not human discovery. Pinyin default, no HSK words hidden, Hán Việt off, simpler quick start and no production key/model controls are implemented. |
+| Chinese assets and language packs | Partial / blocked | Existing dictionary ships in the extension per inherited report. Native Chrome translation-pack installation failed in inherited Chrome probes; no workaround or success claim. |
+| Captions and PiP | Automated fixture pass; soak pending | Platform DOM fixtures pass. No signed-in platform compatibility, live AI Summary, real audio, or long live-meeting test. |
+| Dependency advisories | Blocked for current audit | Latest registry access failed; do not claim a fresh clean audit. |
 
-No production translation request, key, quota probe, live Worker mutation, or authenticated meeting was used. The E2E provider tests are synthetic fixtures. Production build-profile assertions verify that key entry and Gemini/Gemma model choice controls are absent from the shipped HTML. No claim is made about Google's unpaid Gemini terms, project quota, Cloudflare limits, data retention, or live service availability.
+## Privacy and release limits
 
-## Next review steps
+Production packaging removes Gemini/Groq key-entry controls and user-facing model choices. Production uses Gemini Lite as the hosted default when configured and consented; Local Only remains available. Old settings are retained for migration compatibility. The Worker configuration and project-level limits are documented in [worker-deployment.md](../worker-deployment.md). Google terms, unpaid-service content handling, age/region restrictions, public student/consumer eligibility and any paid-service requirement need review before a public release. No live project quota or data-retention claim is made.
 
-1. Resolve the unit failures above; ensure fallback behavior matches Gemini Lite-only UX.
-2. Install or provision a supported Python launcher and rerun dictionary builder tests.
-3. Run the three blind personas from a clean install, capture sanitized screenshots, repeat after fixes, and record steps/time/confusion in EN, VI, and Traditional Chinese.
-4. Complete isolated Worker fault-injection and privacy tests; perform only authorized, bounded production observations.
-5. Run captions/PiP/summary and long-soak checks with synthetic/public fixtures, then inspect CPU/RAM and package contents.
-6. Re-run typecheck, guardrails, full unit tests, full Playwright E2Es, production build and ZIP checks; inspect worktree and commit SHAs.
-7. Push the verified branch once GitHub credentials are available. Do not merge, publish, or deploy without human approval.
+## Review and release
+
+Jack can review this report, the [concurrent Linux evidence](linux-2026-12-29.md), sanitized screenshots, the branch diff, and commits `7db2131` plus the subsequent A400 fixes/evidence commit. After final soak results, verify `git status`, push the branch with a normal push, and verify the remote commit. Keep the release **NO-GO** until live service eligibility and quota are authorized and checked, the native language-pack gap is resolved or accepted, and the missing blind human baseline limitations are addressed. No merge, Store publication, or Worker deployment is authorized by this report.

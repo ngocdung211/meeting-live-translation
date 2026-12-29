@@ -161,15 +161,22 @@ export function buildZoomCaptionFixtureHtml(speaker: string, text: string): stri
 
 // Exercise the same production packaging path without replacing the release under test.
 export async function launchHostedFixture(preGrantOrigins: string[] = []): Promise<ExtensionTestContext> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'duno-hosted-'));
+  const root = fs.mkdtempSync(path.join(process.cwd(), '.duno-hosted-'));
   const distDir = path.join(root, 'dist');
   try {
+    // A temp directory can live outside the workspace in a restricted Windows
+    // runner where junction creation is denied. Copies keep this fixture fully
+    // isolated while exercising the same production build entry point.
     for (const dir of ['src', 'public']) {
-      fs.symlinkSync(path.resolve(dir), path.join(root, dir), 'junction');
+      fs.cpSync(path.resolve(dir), path.join(root, dir), { recursive: true });
     }
     execFileSync(process.execPath, [path.resolve('scripts/build.mjs'), '--profile=production'], {
       cwd: root,
-      env: { ...process.env, DUNO_WORKER_ORIGIN: 'https://fixture.workers.dev' }
+      env: {
+        ...process.env,
+        NODE_PATH: path.resolve('node_modules'),
+        DUNO_WORKER_ORIGIN: 'https://fixture.workers.dev'
+      }
     });
     const ext = await launchExtensionContext({ distDir, preGrantOrigins });
     return {

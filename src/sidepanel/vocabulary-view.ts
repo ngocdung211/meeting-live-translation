@@ -393,6 +393,13 @@ export function createVocabularyTab(
       } else {
         vocabNeedsRender = true;
       }
+    } else if (store.getActiveTab() === 'vocabulary') {
+      const message = isEn()
+        ? 'Your saved words could not be loaded. Try reopening this panel.'
+        : usesTraditionalChinese(store.getLocale())
+          ? '無法載入已儲存的字詞。請重新開啟側邊面板再試一次。'
+          : 'Không thể tải từ đã lưu. Hãy mở lại bảng bên để thử lại.';
+      showVocabularyNotice(document.getElementById('vocab-status-notice'), message, 'warn');
     }
   };
 
@@ -540,6 +547,9 @@ export function createVocabularyTab(
     render,
     onActivate(): void {
       if (!vocabLoaded || vocabDirty) {
+        // Show the empty/loading shell while storage responds. If it fails, the
+        // status notice above tells the user how to recover.
+        render();
         void refresh();
       } else if (vocabNeedsRender) {
         vocabNeedsRender = false;

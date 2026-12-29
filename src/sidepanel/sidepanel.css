@@ -1362,6 +1362,62 @@ input.box-height-field {
   flex-shrink: 0;
 }
 
+.vocab-study-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vocab-nb-helper {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+  margin: 0;
+}
+
+.vocab-nb-helper a {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.vocab-primary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vocab-primary-actions .btn {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.vocab-backup-details {
+  border-top: 1px solid var(--divider);
+  padding-top: 6px;
+}
+
+.vocab-backup-summary {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--subtext);
+  cursor: pointer;
+  user-select: none;
+}
+
+.vocab-backup-summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.vocab-backup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
 .vocab-actions-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1410,6 +1466,7 @@ input.box-height-field {
 
 .vocab-notice {
   font-size: 12px;
+  line-height: 1.45;
   padding: 7px 10px;
   border-radius: 8px;
   background: var(--success-bg);
@@ -1418,10 +1475,22 @@ input.box-height-field {
   flex-shrink: 0;
 }
 
+.vocab-notice.progress {
+  background: var(--info-bg);
+  border-color: var(--info-border);
+  color: var(--info-text);
+}
+
 .vocab-notice.warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
   color: var(--warn-text);
+}
+
+.vocab-notice.error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
 }
 
 .translate-prompt-text {

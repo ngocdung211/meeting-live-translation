@@ -1190,29 +1190,65 @@
       </div>
 
       <div class="vocab-controls-card card">
-        <div class="vocab-actions-bar">
-          <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
-            Xuất JSON
-          </button>
-          <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
-            Xuất CSV
-          </button>
-          <button id="btn-vocab-import-choose" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabImport">
-            Nhập JSON/CSV
-          </button>
+        <div class="vocab-study-section">
+          <label class="row-label" for="sel-vocab-notebooks" data-i18n="lblVocabNbDest">
+            Notebook Từ vựng
+          </label>
+          <select id="sel-vocab-notebooks">
+            <option value="">-- Chọn Notebook đã mở gần đây --</option>
+          </select>
+          <label class="sr-only" for="inp-vocab-notebook-url" data-i18n="lblVocabNbUrl">
+            Link Notebook Từ vựng
+          </label>
           <input
-            id="inp-vocab-import-file"
-            type="file"
-            accept=".json,.csv,application/json,text/csv"
-            class="sr-only"
+            id="inp-vocab-notebook-url"
+            type="text"
+            placeholder="Dán link https://notebook.google.com/notebook/..."
+            autocomplete="off"
           />
+          <p id="vocab-nb-helper" class="vocab-nb-helper" data-i18n="vocabNbHelper">
+            Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> rồi dán link Notebook Từ vựng.
+          </p>
+          <div class="vocab-primary-actions">
+            <button id="btn-vocab-send-notebooklm" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabSendNb">
+              Gửi sang NotebookLM
+            </button>
+            <button id="btn-vocab-copy-flashcards" type="button" class="btn btn-sm" data-i18n="btnVocabCopyFlashcards">
+              Copy cho Quizlet / Anki
+            </button>
+          </div>
         </div>
-        <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
-          <input type="checkbox" id="chk-vocab-capture-url" />
-          <span data-i18n="lblVocabCaptureUrl">
-            Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
-          </span>
-        </label>
+
+        <details id="vocab-backup-details" class="vocab-backup-details">
+          <summary class="vocab-backup-summary" data-i18n="vocabBackupSummary">
+            Sao lưu / Khôi phục (JSON/CSV)
+          </summary>
+          <div class="vocab-backup-body">
+            <div class="vocab-actions-bar">
+              <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
+                Xuất JSON
+              </button>
+              <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
+                Xuất CSV
+              </button>
+              <button id="btn-vocab-import-choose" type="button" class="btn btn-sm" data-i18n="btnVocabImport">
+                Nhập JSON/CSV
+              </button>
+              <input
+                id="inp-vocab-import-file"
+                type="file"
+                accept=".json,.csv,application/json,text/csv"
+                class="sr-only"
+              />
+            </div>
+            <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
+              <input type="checkbox" id="chk-vocab-capture-url" />
+              <span data-i18n="lblVocabCaptureUrl">
+                Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
+              </span>
+            </label>
+          </div>
+        </details>
       </div>
 
       <div id="vocab-status-notice" class="vocab-notice hidden" role="status"></div>

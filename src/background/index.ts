@@ -20,6 +20,7 @@ import {
   saveStoredSession,
   saveArchivedSummary,
   setKnownWord,
+  setNotebookExportStatus,
   setPendingDictionaryDetails,
   setPendingNotebookLMPayload,
   setPendingSettingsFocus,
@@ -313,12 +314,16 @@ chrome.runtime.onMessage.addListener(
       setPendingDictionaryDetails,
       getPendingNotebookLMPayload,
       setPendingNotebookLMPayload,
+      setNotebookExportStatus,
       setPendingSettingsFocus
     },
     siteEvents: {
       notifySiteStateUpdated,
       notifyVocabularyUpdated: async () => {
         chrome.runtime.sendMessage({ type: 'VOCABULARY_UPDATED' }).catch(() => {});
+      },
+      notifyNotebookExportStatus: async (status) => {
+        chrome.runtime.sendMessage({ type: 'NOTEBOOK_EXPORT_STATUS', status }).catch(() => {});
       }
     },
     pageTranslation: {

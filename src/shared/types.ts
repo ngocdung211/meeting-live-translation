@@ -577,6 +577,7 @@ export interface ExportFormatOptions {
 
 export interface PendingNotebookLMPayload {
   id: string;
+  kind?: 'captions' | 'vocabulary';
   title: string;
   meetingCode: string;
   content: string;
@@ -589,6 +590,14 @@ export interface PendingNotebookLMPayload {
   createdAt: number;
 }
 
+export interface NotebookExportStatus {
+  payloadId: string;
+  kind: 'captions' | 'vocabulary';
+  state: 'progress' | 'success' | 'fallback' | 'error';
+  message: string;
+  timestamp: number;
+}
+
 export type RuntimeMessage =
   | { type: 'AI_KEY_STATUS'; keyId: string; model: string; status: number; until?: number }
   | { type: 'UPDATE_CONTENT_SETTINGS'; patch: import('./content-settings').ContentPatch }
@@ -597,6 +606,7 @@ export type RuntimeMessage =
   | { type: 'CAPTION_SETTINGS_UPDATED'; settings: import('./content-settings').CaptionSettings }
   | { type: 'GET_NOTEBOOK_STATE' }
   | { type: 'NOTEBOOK_PAYLOAD_UPDATED' }
+  | { type: 'NOTEBOOK_EXPORT_STATUS'; status: NotebookExportStatus }
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
       segment: Omit<TranscriptSegment, 'translatedText' | 'pinyin' | 'status' | 'engine'>;

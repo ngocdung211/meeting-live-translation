@@ -355,8 +355,7 @@ describe('Hosted Side Panel page translation integration', () => {
     expect(result.ok).toBe(true);
     expect(streamUpdates.some((u) => u.text === 'Xin chào' && Boolean(u.providerLabel))).toBe(true);
 
-    const originalOnLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
-    Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true });
+    vi.stubGlobal('navigator', { onLine: false });
     try {
       const fetchSpy = vi.fn();
       globalThis.fetch = fetchSpy as unknown as typeof fetch;
@@ -374,9 +373,7 @@ describe('Hosted Side Panel page translation integration', () => {
       expect(offlineResult.ok).toBe(false);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
-      if (originalOnLine) {
-        Object.defineProperty(globalThis.navigator, 'onLine', originalOnLine);
-      }
+      vi.unstubAllGlobals();
     }
   });
 });

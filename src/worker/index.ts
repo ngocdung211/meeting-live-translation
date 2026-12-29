@@ -82,6 +82,7 @@ export interface HostedTranslateRequest {
   sourceLanguage?: string;
   targetLanguage: string;
   includeStudy?: boolean;
+  stream?: boolean;
   explain?: boolean;
   customContext?: string;
   maxOutputTokens?: number;
@@ -258,6 +259,7 @@ export async function handleWorkerRequest(
   const targetName = getLanguagePromptName(payload.targetLanguage);
   const sourceName = payload.sourceLanguage ? getLanguagePromptName(payload.sourceLanguage) : 'auto-detected';
   const isExplain = payload.operation === 'page_translate' && payload.explain === true;
+  const stream = payload.operation === 'page_translate' && payload.stream === true && !isExplain;
   const trimmedContext = typeof payload.customContext === 'string' ? payload.customContext.trim().slice(0, 500) : '';
   const prompt = isExplain
     ? [
@@ -269,8 +271,12 @@ export async function handleWorkerRequest(
         payload.operation === 'meeting_summary'
           ? `Summarize this meeting in ${targetName}, including decisions and action items supported by the transcript.`
           : `Translate the following ${sourceName} passage into ${targetName}.`,
-        'Return valid JSON with key "translation" (string).',
-        payload.includeStudy
+        stream
+          ? payload.includeStudy
+            ? 'Use exact markers on separate lines in order: [TRANSLATION] then natural translation, [VOCAB] then 2–3 lines formatted word (pinyin): meaning, [NUANCE] then implied meaning if present. No markdown. Use the target language for all notes.'
+            : 'Return only the translation, without formatting.'
+          : 'Return valid JSON with key "translation" (string).',
+        !stream && payload.includeStudy
           ? 'Optionally include "vocab" (array of {term, reading, meaning}) and "nuance" (string).'
           : '',
         trimmedContext ? `Context:\n${trimmedContext}` : '',
@@ -280,10 +286,11 @@ export async function handleWorkerRequest(
         .join('\n');
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const body = buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain });
+  const body = buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain && !stream });
   const requestBody = JSON.stringify({
     ...body,
-    generationConfig: { ...body.generationConfig as object, maxOutputTokens }
+    generationConfig: { ...body.generationConfig as object, maxOutputTokens,
+      ...(payload.model === 'gemini-3.1-flash-lite' ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}) }
   });
 
   let currentKey: string | null = firstKey;
@@ -306,8 +313,10 @@ export async function handleWorkerRequest(
     const cancel = () => controller.abort();
     request.signal?.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(cancel, Math.max(0, deadlineMs - nowFn()));
+    let handedOff = false;
+    const cleanup = () => { clearTimeout(timer); request.signal?.removeEventListener('abort', cancel); };
     try {
-      const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(payload.model), {
+      const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(payload.model, { stream }), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -341,6 +350,14 @@ export async function handleWorkerRequest(
         return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
       }
 
+      if (stream && upstreamRes.body && upstreamRes.headers.get('content-type')?.includes('text/event-stream')) {
+        const model = payload.model;
+        const response = forwardGeneratedText(upstreamRes.body, model, controller.signal, cleanup, (status) => {
+          options.onMetric?.({ event: 'ai_request', status, attemptCount, model });
+        });
+        handedOff = true;
+        return response;
+      }
       const raw = await upstreamRes.json();
       const rawText = extractGeminiCandidateText(raw);
       if (!rawText) {
@@ -394,8 +411,7 @@ export async function handleWorkerRequest(
       options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
       return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream request failed' }, 502);
     } finally {
-      clearTimeout(timer);
-      request.signal?.removeEventListener('abort', cancel);
+      if (!handedOff) cleanup();
     }
   }
 
@@ -414,3 +430,76 @@ export default {
     }
   }
 };
+
+// Convert upstream SSE to bounded NDJSON strings; never forward raw provider error payloads or thoughts.
+// The request deadline and parent abort listener remain alive until the body completes or is cancelled.
+function forwardGeneratedText(
+  body: ReadableStream<Uint8Array>, model: string, signal: AbortSignal,
+  cleanup: () => void, metric: (status: number) => void
+): Response {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = '', received = 0, outputBytes = 0, finished = false;
+  const abort = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', abort, { once: true });
+  const finish = (status: number) => {
+    if (finished) return;
+    finished = true;
+    signal.removeEventListener('abort', abort);
+    cleanup();
+    metric(status);
+  };
+  const emit = (line: string, sink: ReadableStreamDefaultController<Uint8Array>) => {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    const payload: unknown = JSON.parse(data);
+    if (payload && typeof payload === 'object' && 'error' in payload) throw new Error('Upstream stream error');
+    const delta = extractGeminiCandidateText(payload);
+    if (!delta) return;
+    const bytes = encoder.encode(JSON.stringify(delta) + '\n');
+    outputBytes += bytes.byteLength;
+    if (outputBytes > 262_144) throw new Error('Stream too large');
+    sink.enqueue(bytes);
+  };
+  const output = new ReadableStream<Uint8Array>({
+    async pull(sink) {
+      try {
+        const before = outputBytes;
+        // A chunk may contain only a fragment of an SSE line. Keep reading
+        // until at least one complete generated frame can satisfy this pull.
+        while (outputBytes === before) {
+          signal.throwIfAborted();
+          const {done, value} = await reader.read();
+          signal.throwIfAborted();
+          if (done) {
+            emit(pending + decoder.decode(), sink);
+            if (!outputBytes) throw new Error('Empty stream');
+            finish(200);
+            sink.close();
+            reader.releaseLock();
+            return;
+          }
+          received += value.byteLength;
+          if (received > 1_048_576) throw new Error('Upstream stream too large');
+          const lines = (pending + decoder.decode(value, {stream: true})).split('\n');
+          pending = lines.pop() ?? '';
+          for (const line of lines) emit(line, sink);
+        }
+      } catch {
+        finish(signal.aborted ? 499 : 502);
+        sink.error(new Error('Hosted stream interrupted'));
+        void reader.cancel().catch(() => {});
+      }
+    },
+    async cancel() {
+      finish(499);
+      await reader.cancel().catch(() => {});
+    }
+  });
+  return new Response(output, {headers: {
+    'Content-Type': 'application/x-ndjson',
+    'Cache-Control': 'no-store, no-transform', 'X-Duno-Model': model
+  }});
+}

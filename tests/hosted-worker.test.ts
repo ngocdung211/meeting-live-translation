@@ -130,13 +130,13 @@ describe('Duno hosted AI Worker boundary', () => {
     expect(usedKeys).toEqual(['key-a', 'key-c']);
   });
 
-  it('retries once with a different key on invalid key (401/403) or retryable server error (503), and returns bounded failure if second attempt fails', async () => {
+  it.each([400, 401, 403, 503])('retries with a different key after %i and bounds attempts', async (status) => {
     const usedKeys: string[] = [];
     const upstreamFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const key = new Headers(init?.headers).get('x-goog-api-key') || '';
       usedKeys.push(key);
       if (usedKeys.length === 1) {
-        return new Response(JSON.stringify({ error: { message: 'API key not valid' } }), { status: 403 });
+        return new Response(JSON.stringify({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }), { status });
       }
       return new Response(
         JSON.stringify({

@@ -9,3 +9,7 @@ release/
 *.log
 test-results/
 playwright-report/
+
+.wrangler/
+.dev.vars*
+dist-dev/

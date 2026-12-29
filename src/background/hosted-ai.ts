@@ -1,6 +1,7 @@
 import {
   PAGE_TRANSLATION_MAX_CHARS,
   formatPageTranslationError,
+  parseStructuredAiPageTranslation,
   formatPageTranslationProviderLabel,
   type PageTranslationResult,
   type PageTranslationStreamUpdate
@@ -83,7 +84,7 @@ export async function translatePageTextViaHostedAi(
       sourceLanguage: options.sourceLanguage,
       targetLanguage: options.targetLanguage,
       ...(options.includeStudy && !options.explain ? { includeStudy: true } : {}),
-      ...(options.explain ? { explain: true } : {}),
+      ...(options.explain ? { explain: true } : { stream: true }),
       ...(trimmedContext && !options.explain ? { customContext: trimmedContext } : {})
     };
 
@@ -98,7 +99,6 @@ export async function translatePageTextViaHostedAi(
       redirect: 'error'
     });
 
-    clearTimeout(responseTimer);
     if (!response.ok) {
       const code = response.status === 429 ? 'RATE_LIMITED' : response.status === 504 ? 'TIMEOUT' : 'REMOTE_ERROR';
       return {
@@ -109,7 +109,57 @@ export async function translatePageTextViaHostedAi(
       };
     }
 
-    const data = (await response.json()) as HostedTranslateResponse;
+    let data: HostedTranslateResponse;
+    if (response.body && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+      // Retain the first-text deadline even after headers; total timeout covers the entire stream.
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let raw = '', pending = '', received = 0;
+      const actualModel = response.headers.get('X-Duno-Model') || model;
+      data = { ok: false };
+      const stop = () => { void reader.cancel().catch(() => {}); };
+      controller.signal.addEventListener('abort', stop, { once: true });
+      const consume = (line: string) => {
+        controller.signal.throwIfAborted();
+        if (!line.trim()) return;
+        const delta: unknown = JSON.parse(line);
+        if (typeof delta !== 'string') throw new Error('Invalid hosted stream frame');
+        raw += delta;
+        const prefix = raw.trim().toUpperCase();
+        if (!prefix || '[TRANSLATION]'.startsWith(prefix)) return;
+        const parsed = parseStructuredAiPageTranslation(raw);
+        if (!parsed.translatedText.trim()) return;
+        clearTimeout(responseTimer);
+        data = { ok: true, model: actualModel, ...parsed };
+        options.onStream?.({
+          ...parsed,
+          providerLabel: formatPageTranslationProviderLabel('gemini', settings.uiLocale, actualModel)
+        });
+      };
+      try {
+        controller.signal.throwIfAborted();
+        while (true) {
+          const {done, value} = await reader.read();
+          controller.signal.throwIfAborted();
+          if (done) break;
+          received += value.byteLength;
+          if (received > 262_144) throw new Error('Hosted stream exceeded size limit');
+          const lines = (pending + decoder.decode(value, { stream: true })).split('\n');
+          pending = lines.pop() ?? '';
+          for (const line of lines) consume(line);
+        }
+        pending += decoder.decode();
+        if (pending.trim()) consume(pending);
+      } finally {
+        controller.signal.removeEventListener('abort', stop);
+        void reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+    } else {
+      // Older Workers may return one JSON response: retain their existing header/body deadlines.
+      clearTimeout(responseTimer);
+      data = await response.json() as HostedTranslateResponse;
+    }
     controller.signal.throwIfAborted();
     if (!data.ok || !data.translatedText?.trim()) {
       return {

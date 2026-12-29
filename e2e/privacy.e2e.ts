@@ -61,9 +61,13 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
     await page.locator('#top-tab-settings').click();
     await expect(page.locator('#hosted-unavailable')).toBeHidden();
     await expect(page.locator('#sel-page-translation-mode option[value="ai_first"]')).toBeEnabled();
-    const consent = page.locator('#page-hosted-consent');
+    const topBanner = page.locator('#gemini-consent-top-banner');
+    const allowBtn = page.locator('#btn-allow-gemini-translate');
+    const settingsRow = page.locator('#gemini-consent-settings-row');
+    const consent = page.locator('#unified-online-consent');
+    await expect(topBanner).toBeVisible();
+    await expect(settingsRow).toBeHidden();
     await expect(consent).not.toBeChecked();
-    await expect(page.locator('#caption-online-consent')).not.toBeChecked();
     const state = () =>
       worker.evaluate(async () => {
         const data = await chrome.storage.local.get(['mbt_settings_v1', 'mbt_known_words_v1']);
@@ -74,7 +78,9 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
           words: data.mbt_known_words_v1,
           mode: data.mbt_settings_v1.siteReadingModes['example.org'],
           threshold: data.mbt_settings_v1.hidePinyinThreshold,
-          hosted: data.mbt_settings_v1.pageHostedConsent
+          hosted: data.mbt_settings_v1.pageHostedConsent,
+          pageOnline: data.mbt_settings_v1.pageOnlineConsent,
+          captionOnline: data.mbt_settings_v1.captionOnlineConsent
         };
       });
     const counts = () =>
@@ -83,15 +89,20 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
       );
     await expect.poll(state).toMatchObject({ words: ['銀行'], mode: 'off', threshold: 150 });
     expect(await counts()).toEqual({ hosted: 0, other: 0, aborted: 0 });
-    await consent.check();
-    await expect.poll(state).toMatchObject({ hosted: true });
+    await allowBtn.click();
+    await expect(topBanner).toBeHidden();
+    await expect(settingsRow).toBeVisible();
+    await expect(consent).toBeChecked();
+    await expect.poll(state).toMatchObject({ hosted: true, pageOnline: true, captionOnline: true });
     await page.locator('#top-tab-translate').click();
     await page.fill('#inp-translate-source', '今天的天氣很好。');
     await page.locator('#btn-translate-local').click();
     await expect.poll(counts).toMatchObject({ hosted: 1 });
     await page.locator('#top-tab-settings').click();
     await consent.uncheck();
-    await expect.poll(state).toMatchObject({ hosted: false, dormant: true });
+    await expect(topBanner).toBeVisible();
+    await expect(settingsRow).toBeHidden();
+    await expect.poll(state).toMatchObject({ hosted: false, pageOnline: false, captionOnline: false, dormant: true });
     await expect.poll(counts, { timeout: 2500 }).toEqual({ hosted: 1, other: 0, aborted: 1 });
     await page.locator('#top-tab-translate').click();
     await expect(page.locator('#translate-loading-row')).toBeHidden();
@@ -163,40 +174,30 @@ for (const deadline of [5000, 12000]) {
   });
 }
 
-test('offline first use keeps built-in word lookup available without a key', async () => {
+test('offline first use keeps built-in quick preview available without a key', async () => {
   const ext = await launchExtensionContext();
   try {
     await ext.context.setOffline(true);
     const panel = await ext.context.newPage();
     await panel.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
     await panel.locator('#quick-skip').click();
-    await expect(panel.locator('#quick-word')).toBeHidden();
+    await expect(panel.locator('#quick-preview-toggle')).toBeHidden();
     await panel.locator('#quick-start summary').click();
-    await panel.locator('#quick-word').click();
-    await expect(panel.locator('#dict-details-container')).toContainText('qián lì');
-    const reading = panel.locator('.dict-hanviet-reading');
-    await expect(reading).toBeHidden();
-    await expect(panel.locator('.dict-char-preview').first()).not.toContainText('tiềm');
-    await panel.locator('.dict-hanviet-box summary').click();
-    await expect(reading).toBeVisible();
-    await expect(reading).toHaveText('tiềm lực');
-    await panel.locator('#top-tab-translate').click();
-    await panel.locator('#btn-translate-remote').click();
+    await panel.locator('#quick-preview-toggle').click();
+    await expect(panel.locator('#quick-dingmei-preview')).toBeVisible();
+    await expect(panel.locator('#quick-dingmei-preview')).toContainText('顶美');
+    await expect(panel.locator('#quick-dingmei-preview')).toContainText('dǐng měi');
+    await expect(panel.locator('#top-tab-dictionary')).toHaveCount(0);
+    await panel.locator('#top-tab-settings').click();
     const configured = await panel.evaluate(() => chrome.runtime.getManifest().host_permissions
       ?.some((origin: string) => origin.endsWith('.workers.dev/*')));
     if (!configured) {
-      const label = panel.locator('label[for="caption-online-consent"]');
-      await expect(label).toContainText('Google Translate');
-      await expect(label).not.toContainText(/Duno|Gemini/);
       await expect(panel.locator('#hosted-unavailable')).toBeVisible();
-      await expect(panel.locator('#page-hosted-consent')).toBeDisabled();
       await expect(panel.locator('#sel-translation-mode')).toHaveValue('google_free');
       await expect(panel.locator('#sel-page-translation-mode option[value="ai_first"]')).toBeDisabled();
-      await expect(panel.locator('#page-online-consent')).toBeEnabled();
+      await expect(panel.locator('#unified-online-consent')).toBeEnabled();
+      await expect(panel.locator('#unified-online-consent')).not.toBeChecked();
     }
-    await expect(panel.locator('#page-hosted-consent')).toBeVisible();
-    await expect(panel.locator('#page-hosted-consent')).not.toBeChecked();
-    await expect(panel.locator('#page-online-consent')).not.toBeChecked();
     expect(ext.remoteRequests).toEqual([]);
   } finally {
     await ext.close();
@@ -217,6 +218,8 @@ test('a stalled language pack can be cancelled without losing the passage', asyn
       });
     });
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    await page.locator('#sel-page-translation-mode').selectOption('auto_local');
     await page.locator('#top-tab-translate').click();
     await page.fill('#inp-translate-source', '晴天。');
     await page.locator('#btn-translate-local').click();
@@ -243,6 +246,10 @@ test('offline vocabulary survives export, deletion, reimport and reopening', asy
     const page = await ext.context.newPage();
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
     await page.locator('#top-tab-vocabulary').click();
+    const backupDetails = page.locator('#vocab-backup-details');
+    await expect(backupDetails).not.toHaveJSProperty('open', true);
+    await backupDetails.locator('summary').click();
+    await expect(backupDetails).toHaveJSProperty('open', true);
     const cards = page.locator('#vocab-list .vocab-card');
     const importFile = async (name: string, mimeType: string, buffer: Buffer) => {
       const choose = page.waitForEvent('filechooser');
@@ -270,6 +277,7 @@ test('offline vocabulary survives export, deletion, reimport and reopening', asy
       await page.locator('#top-tab-vocabulary').click();
       await expect(cards).toHaveCount(1);
       await expect(cards).toContainText('xué xí');
+      await backupDetails.locator('summary').click();
     }
     expect(ext.remoteRequests).toEqual([]);
   } finally {
@@ -294,6 +302,8 @@ test('failed pack setup keeps a direct local retry and the original text', async
       });
     });
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    await page.locator('#sel-page-translation-mode').selectOption('auto_local');
     await page.locator('#top-tab-translate').click();
     await page.fill('#inp-translate-source', '晴天。');
     await page.locator('#btn-translate-local').click();
@@ -306,7 +316,7 @@ test('failed pack setup keeps a direct local retry and the original text', async
     const settings = page.locator('#btn-translate-open-settings');
     await expect(settings).toBeVisible();
     await settings.click();
-    await expect(page.locator('#page-online-consent')).not.toBeChecked();
+    await expect(page.locator('#unified-online-consent')).not.toBeChecked();
     await page.locator('#sel-page-translation-mode').selectOption('local_only');
     await expect(page.locator('#sel-page-translation-mode')).toBeEnabled();
     await page.locator('#top-tab-translate').click();
@@ -334,16 +344,10 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     const panel = await context.newPage();
     await panel.goto(new URL('sidepanel.html', worker.url()).href);
     await expect(panel.locator('#lbl-lang-pair')).toHaveText('繁體中文 → 英文');
-    await panel.locator('#quick-word').click();
-    const result = panel.locator('#dict-details-container');
-    await expect(result).toContainText('qián lì');
-    await expect(result).toContainText('英文釋義');
-    await expect(result).toContainText('potential');
-    await expect(result).toContainText('同義詞');
-    await expect(result).toContainText('漢越音');
-    await result.locator('.dict-char-summary').first().click();
-    await expect(result).toContainText('筆畫數');
-    await expect(result).not.toContainText(/Speak|Traditional|Simplified|Character breakdown|Noun/);
+    await expect(panel.locator('#top-tab-dictionary')).toHaveCount(0);
+    await panel.locator('#quick-preview-toggle').click();
+    await expect(panel.locator('#quick-dingmei-preview')).toContainText('dǐng měi');
+    await expect(panel.locator('#quick-dingmei-preview')).toContainText('顶美');
     expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
     await panel.locator('#top-tab-vocabulary').click();
     await expect(panel.locator('#vocab-empty-state')).toContainText('尚未儲存');
@@ -368,7 +372,7 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     });
     const mode = panel.locator('#sel-page-translation-mode');
     await mode.selectOption('google_first');
-    await panel.locator('#page-online-consent').check();
+    await panel.locator('#unified-online-consent').check();
     await expect(mode).toBeEnabled();
     await panel.locator('#top-tab-translate').click();
     await panel.fill('#inp-translate-source', '晴天。');
@@ -422,12 +426,11 @@ test('failed privacy writes restore saved consent and warn before retry', async 
     const page = await ext.context.newPage();
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
     await page.locator('#top-tab-settings').click();
-    const caption = page.locator('#caption-online-consent');
-    const google = page.locator('#page-online-consent');
-    const duno = page.locator('#page-hosted-consent');
+    const allowBtn = page.locator('#btn-allow-gemini-translate');
+    const unified = page.locator('#unified-online-consent');
     const mode = page.locator('#sel-page-translation-mode');
     const error = page.locator('#consent-save-error');
-    for (const field of [caption, google, duno]) await field.check();
+    await allowBtn.click();
     await expect.poll(() => page.evaluate(async () => {
       const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
       return [s.captionOnlineConsent, s.pageOnlineConsent, s.pageHostedConsent];
@@ -435,26 +438,25 @@ test('failed privacy writes restore saved consent and warn before retry', async 
     await page.evaluate(() => {
       const local = chrome.storage.local;
       const save = local.set.bind(local);
-      let failures = 4;
+      let failures = 2;
       local.set = (async (items: Record<string, unknown>) => {
         if (items.mbt_settings_v1 && failures-- > 0) throw new Error('Synthetic storage failure');
         await save(items);
       }) as typeof local.set;
     });
-    for (const field of [caption, google, duno]) {
-      await field.click();
-      await expect(error).toBeVisible();
-      await expect(field).toBeChecked();
-    }
+    await unified.click();
+    await expect(error).toBeVisible();
+    await expect(unified).toBeChecked();
     await mode.selectOption('local_only');
-    await expect(mode).toHaveValue('auto_local');
-    for (const field of [caption, google, duno]) await expect(field).toBeChecked();
+    await expect(error).toBeVisible();
+    await expect(mode).toHaveValue('ai_first');
+    await expect(unified).toBeChecked();
     await mode.selectOption('local_only');
     await expect(error).toBeHidden();
     await page.reload();
     await page.locator('#top-tab-settings').click();
     await expect(mode).toHaveValue('local_only');
-    for (const field of [caption, google, duno]) await expect(field).not.toBeChecked();
+    await expect(unified).not.toBeChecked();
   } finally {
     await ext.close();
   }
@@ -564,6 +566,8 @@ test('changing the target language retires the old pack and translation but keep
       });
     });
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    await page.locator('#sel-page-translation-mode').selectOption('auto_local');
     await page.locator('#top-tab-translate').click();
     const input = page.locator('#inp-translate-source');
     const translate = page.locator('#btn-translate-local');
@@ -612,7 +616,7 @@ test('Duno toolbar action opens the installed side panel', async () => {
         .map(item => item.documentUrl)
     )).toEqual([`chrome-extension://${id}/sidepanel.html`]);
     const title = await worker.evaluate(() => chrome.action.getTitle({}));
-    expect(title).toMatch(/^Duno/);
+    expect(title).toBe('Chinese Learning & Meeting Translator – Duno');
     expect(title).toBe(await worker.evaluate(() => chrome.runtime.getManifest().name));
   } finally {
     await context.close();
@@ -644,7 +648,7 @@ test('Google-only translation respects a rate limit across a manual retry', asyn
     await page.locator('#top-tab-settings').click();
     const mode = page.locator('#sel-page-translation-mode');
     await mode.selectOption('google_first');
-    const consent = page.locator('#page-online-consent');
+    const consent = page.locator('#unified-online-consent');
     await consent.check();
     await expect(mode).toBeEnabled();
     await page.locator('#top-tab-translate').click();
@@ -713,7 +717,7 @@ test('revoking Google permission cancels an unknown word lookup without a mirror
     const page = await ext.context.newPage();
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
     await page.locator('#top-tab-settings').click();
-    const consent = page.locator('#page-online-consent');
+    const consent = page.locator('#unified-online-consent');
     await consent.check();
     await expect(consent).toBeEnabled();
     const lookup = page.evaluate(() => chrome.runtime.sendMessage({
@@ -729,7 +733,7 @@ test('revoking Google permission cancels an unknown word lookup without a mirror
   }
 });
 
-test('a changed hosted destination requires separate new page and caption permissions', async () => {
+test('a changed hosted destination resets unified consent until re-approved', async () => {
   const ext = await launchHostedFixture();
   try {
     const worker = ext.context.serviceWorkers()[0];
@@ -759,16 +763,36 @@ test('a changed hosted destination requires separate new page and caption permis
     await expect(page.locator('#translate-error-box:visible,#translate-download-prompt:visible,#translate-result-card:visible').first()).toBeVisible();
     expect(await hosts()).toEqual([]);
     await page.locator('#top-tab-settings').click();
-    const hosted = page.locator('#page-hosted-consent');
-    const caption = page.locator('#caption-online-consent');
-    await expect(hosted).not.toBeChecked();
-    await expect(caption).not.toBeChecked();
-    await hosted.check();
-    await expect(caption).toBeEnabled();
+    const topBanner = page.locator('#gemini-consent-top-banner');
+    const allowBtn = page.locator('#btn-allow-gemini-translate');
+    const settingsRow = page.locator('#gemini-consent-settings-row');
+    const unified = page.locator('#unified-online-consent');
+    await expect(topBanner).toBeVisible();
+    await expect(settingsRow).toBeHidden();
+    await allowBtn.click();
+    await expect(topBanner).toBeHidden();
+    await expect(settingsRow).toBeVisible();
+    await expect(unified).toBeChecked();
+    expect(await worker.evaluate(async () => {
+      const { mbt_settings_v1: s } = await chrome.storage.local.get('mbt_settings_v1');
+      return {
+        pageHosted: s.pageHostedConsent,
+        pageOnline: s.pageOnlineConsent,
+        captionOnline: s.captionOnlineConsent,
+        pageOrigin: s.pageConsentOrigin,
+        captionOrigin: s.captionConsentOrigin
+      };
+    })).toEqual({
+      pageHosted: true,
+      pageOnline: true,
+      captionOnline: true,
+      pageOrigin: 'https://fixture.workers.dev',
+      captionOrigin: 'https://fixture.workers.dev'
+    });
     await page.reload();
     await page.locator('#top-tab-settings').click();
-    await expect(hosted).toBeChecked();
-    await expect(caption).not.toBeChecked();
+    await expect(topBanner).toBeHidden();
+    await expect(unified).toBeChecked();
     await page.locator('#top-tab-translate').click();
     await page.fill('#inp-translate-source', '今天是晴天。');
     await page.locator('#btn-translate-local').click();

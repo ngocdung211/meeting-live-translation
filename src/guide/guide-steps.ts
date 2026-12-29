@@ -299,7 +299,10 @@ export function buildStep3(copy: GuideCopy, st: GuideViewState, actions: GuideVi
   const hero = el('div', 'vocab-hero-card');
   const info = el('div');
   const wordRow = el('div', 'vocab-preview-word-row');
-  wordRow.append(el('span', 'vocab-hero-word', '顶美'), el('span', 'vocab-preview-py', 'dǐng měi · đỉnh mỹ'));
+  wordRow.append(
+    el('span', 'vocab-hero-word', '顶美'),
+    el('span', 'vocab-preview-py', st.locale === 'vi' ? 'dǐng měi · đỉnh mỹ' : 'dǐng měi')
+  );
   info.append(
     wordRow,
     el('div', 'vocab-hero-sub', DINGMEI_EXAMPLE.vocab[0].meaning[st.locale]),
@@ -357,7 +360,7 @@ export function buildStep5(copy: GuideCopy, st: GuideViewState): HTMLElement {
   const s1 = el('div', 'nb-step-card');
   s1.append(el('span', 'nb-step-badge', '1'), el('h3', 'feature-card-title', copy.step5.s1Title), el('p', 'feature-card-desc', copy.step5.s1Desc), el('div', 'nb-url-mock', copy.step5.s1Placeholder));
   const s2 = el('div', 'nb-step-card');
-  s2.append(el('span', 'nb-step-badge', '2'), el('h3', 'feature-card-title', copy.step5.s2Title), el('p', 'feature-card-desc', copy.step5.s2Desc), el('span', 'mini-chip', copy.step5.s2Btn));
+  s2.append(el('span', 'nb-step-badge', '2'), el('h3', 'feature-card-title', copy.step5.s2Title), el('p', 'feature-card-desc', copy.step5.s2Desc), el('span', 'nb-btn-mock', copy.step5.s2Btn));
   flow.append(s1, s2);
   panel.append(flow, el('div', 'nb-status-mock', copy.step5.statusMock));
   return panel;

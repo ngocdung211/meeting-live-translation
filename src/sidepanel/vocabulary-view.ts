@@ -400,15 +400,11 @@ export function createVocabularyTab(
       placeholderOpt.value = '';
       placeholderOpt.textContent =
         notebooks.length > 0
-          ? locText(
-              '-- Chọn một Notebook của bạn --',
-              '-- Select one of your Notebooks --',
-              '-- 選擇一本筆記本 --'
-            )
+          ? locText('-- Chọn Notebook --', '-- Select a Notebook --', '-- 選擇筆記本 --')
           : locText(
-              '-- Mở notebook.google.com 1 lần để tự lấy danh sách --',
-              '-- Open notebook.google.com once to auto-list --',
-              '-- 請先開啟 notebook.google.com 一次以自動列出 --'
+              '-- Chọn Notebook gần đây --',
+              '-- Select recent Notebook --',
+              '-- 選擇最近開啟的筆記本 --'
             );
       savedSel.appendChild(placeholderOpt);
       for (const nb of notebooks) {

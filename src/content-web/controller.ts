@@ -947,6 +947,15 @@ export class WebLearningController {
       this.hideSelectionTrigger();
       return;
     }
+    const range = sel.getRangeAt(0);
+    if (
+      (this.studyHost?.isOpen() || this.popup?.isOpen()) &&
+      this.lastSelectionSnapshot &&
+      this.isSameSelectionRange(range, this.lastSelectionSnapshot.range)
+    ) {
+      this.hideSelectionTrigger();
+      return;
+    }
     const hasHan = HAN_CHAR_RE.test(rawText);
     if (
       !hasHan &&
@@ -957,7 +966,6 @@ export class WebLearningController {
       return;
     }
 
-    const range = sel.getRangeAt(0);
     const rect = getSelectionRect(range);
     const firstHanOffset = rawText.search(HAN_CHAR_RE);
     this.pendingSelection = {
@@ -1003,7 +1011,21 @@ export class WebLearningController {
     this.selectionTrigger.style.top = `${pos.top}px`;
   }
 
+  private isSameSelectionRange(a: Range, b: Range): boolean {
+    try {
+      return (
+        a.startContainer === b.startContainer &&
+        a.startOffset === b.startOffset &&
+        a.endContainer === b.endContainer &&
+        a.endOffset === b.endOffset
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private hideSelectionTrigger(): void {
+    this.win.clearTimeout(this.selectionTimer);
     this.pendingSelection = null;
     if (this.selectionTrigger) {
       this.selectionTrigger.hidden = true;

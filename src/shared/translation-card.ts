@@ -59,14 +59,15 @@ export const TRANSLATION_CARD_STYLES = `
   .mbt-tr-card[hidden] { display: none; }
   .mbt-tr-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
     gap: 8px;
+    margin-bottom: 6px;
   }
   .mbt-tr-title-wrap {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     min-width: 0;
   }
   .mbt-tr-title {
@@ -1042,7 +1043,8 @@ export class TranslationCard {
     this.titleEl.textContent = en ? 'Page Translation' : 'Dịch trang';
     this.closeButton.setAttribute('aria-label', en ? 'Close' : 'Đóng');
     this.pinButton.setAttribute('aria-label', en ? 'Pin card' : 'Ghim thẻ');
-    this.copyButton.textContent = 'Copy';
+    const zh = isTraditionalChineseUi(this.win, this.getSettings().uiLocale);
+    this.copyButton.textContent = zh ? '複製' : en ? 'Copy' : 'Sao chép';
     this.retryButton.textContent = en ? 'Retry' : 'Thử lại';
     this.openPanelButton.textContent = en
       ? 'Open Side Panel to download'
@@ -1360,10 +1362,13 @@ export class TranslationCard {
         ok = false;
       }
     }
-    this.copyButton.textContent = ok ? (en ? 'Copied' : 'Đã chép') : (en ? 'Failed' : 'Lỗi');
+    const zh = isTraditionalChineseUi(this.win, this.getSettings().uiLocale);
+    this.copyButton.textContent = ok
+      ? zh ? '已複製' : en ? 'Copied' : 'Đã chép'
+      : zh ? '失敗' : en ? 'Failed' : 'Lỗi';
     this.win.clearTimeout(this.copyResetTimer);
     this.copyResetTimer = this.win.setTimeout(() => {
-      this.copyButton.textContent = 'Copy';
+      this.copyButton.textContent = zh ? '複製' : en ? 'Copy' : 'Sao chép';
     }, 1500);
   }
 

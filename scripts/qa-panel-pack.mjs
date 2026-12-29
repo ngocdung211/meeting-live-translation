@@ -90,6 +90,14 @@ try {
   const matches = await read(`/weather|sunny|nice|fine/i.test(document.querySelector('#translate-output-text').textContent)`);
   const retained = await read("document.querySelector('#inp-translate-source').value") === sample;
   console.log({ version: context.browser().version(), status, matches, retained, ms: Date.now() - start });
+  if (status === 'translate-error-box') {
+    const weather = `[...document.querySelectorAll('#offline-words button')].find(b => b.textContent.includes('天氣'))`;
+    await expect.poll(() => read(`Boolean(${weather})`)).toBe(true);
+    const index = await read(`[...document.querySelector('#offline-words').children].indexOf(${weather})`);
+    await click(`#offline-words button:nth-child(${index + 1})`);
+    await expect.poll(() => read(`/weather/i.test(document.querySelector('#offline-meaning').textContent)`)).toBe(true);
+    console.log('Offline weather definition available after pack failure.');
+  }
   if (process.argv[2]) {
     const image = await send('Page.captureScreenshot');
     await writeFile(process.argv[2], Buffer.from(image.data, 'base64'), { flag: 'wx' });

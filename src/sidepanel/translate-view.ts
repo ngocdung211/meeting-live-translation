@@ -37,6 +37,7 @@ export interface TranslateTabDeps {
 
 export class TranslateTabController {
   private readingRevision = 0;
+  private offlineRevision = 0;
   private requestSeq = 0;
   private activeRemoteRequestId: string | null = null;
   private activeLocalDownloadRequestId: string | null = null;
@@ -413,8 +414,63 @@ export class TranslateTabController {
   }
 
   private hidePrompts(): void {
+    this.offlineRevision++;
+    this.getEl('offline-reading')?.classList.add('hidden');
+    this.getEl('offline-words')?.replaceChildren();
+    this.getEl('offline-meaning')?.replaceChildren();
     this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
     this.getEl<HTMLElement>('translate-remote-prompt')?.classList.add('hidden');
+  }
+
+  // A pack is only needed for the full translation. Reading and word lookup
+  // use bundled data even when an online provider was previously authorized.
+  private async offerOfflineReading(): Promise<void> {
+    const panel = this.getEl('offline-reading');
+    const words = this.getEl('offline-words');
+    const meaning = this.getEl('offline-meaning');
+    const text = this.getEl<HTMLTextAreaElement>('inp-translate-source')?.value.trim();
+    const { sourceLang, readingAppearance: prefs } = this.deps.getSettings();
+    if (!panel || !words || !meaning || !text || !sourceLang?.startsWith('zh') ||
+        !/\p{Script=Han}/u.test(text) || !panel.classList.contains('hidden')) return;
+    const revision = ++this.offlineRevision;
+    const chars = Array.from(text);
+    const sample = chars.slice(0, 120).join('');
+    const [[tokens], known] = await Promise.all([annotateWords([sample]), knownReadings(prefs)]);
+    if (revision !== this.offlineRevision || !tokens?.some(token => token.reading)) return;
+    let selection = 0;
+    for (const token of tokens) {
+      if (!token.reading) {
+        words.append(token.text);
+        continue;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-xs';
+      button.setAttribute('aria-pressed', 'false');
+      const visible = readingVisibility(token.text, known, prefs);
+      if (visible.pinyin) {
+        const reading = document.createElement('small');
+        reading.textContent = token.reading;
+        button.append(reading);
+      }
+      button.append(token.text);
+      button.addEventListener('click', async () => {
+        const current = ++selection;
+        words.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+        button.setAttribute('aria-pressed', 'true');
+        meaning.textContent = '…';
+        const entry = await defaultLearningRuntimeClient.lookupWordOffline(token.text).catch(() => null);
+        if (current !== selection || revision !== this.offlineRevision) return;
+        const senses = !entry ? [] : 'word' in entry
+          ? entry.readings.flatMap(r => r.senses.map(s => s.meaning))
+          : entry.english;
+        meaning.textContent = token.text + ' — ' +
+          (senses.slice(0, 3).join(' · ') || t('offlineNoMeaning', this.getLocale()));
+      });
+      words.append(button);
+    }
+    if (chars.length > 120) words.append('…');
+    panel.classList.remove('hidden');
   }
 
   private hideError(): void {
@@ -513,17 +569,18 @@ export class TranslateTabController {
   }
 
   private showPackFailure(): void {
+    void this.offerOfflineReading();
     this.packFailed = true;
     this.updatePackLabels();
     const local = this.localOnly;
     const message = usesTraditionalChinese(this.getLocale())
-      ? 'Chrome 無法下載語言套件。請檢查網路連線後再試一次。' +
-        (local ? '' : '也可以開啟設定，查看線上翻譯選項。')
+      ? 'Chrome 無法安裝語言套件。請稍後再試。' +
+        (local ? '' : '也可以在設定中查看線上翻譯選項。')
       : this.isEn()
-        ? 'Chrome couldn’t download this language pack. Check your connection and try again.' +
-          (local ? '' : ' You can also open Settings to review online translation options.')
-        : 'Chrome chưa tải được gói ngôn ngữ. Hãy kiểm tra kết nối rồi thử lại.' +
-          (local ? '' : ' Bạn cũng có thể mở Cài đặt để xem các lựa chọn dịch trực tuyến.');
+        ? 'Chrome couldn’t install this language pack. Try again later.' +
+          (local ? '' : ' You can review online options in Settings.')
+        : 'Chrome chưa cài được gói ngôn ngữ này. Hãy thử lại sau.' +
+          (local ? '' : ' Bạn có thể xem các lựa chọn dịch trực tuyến trong Cài đặt.');
     this.showError(message, { showSettings: !local });
   }
 
@@ -819,6 +876,7 @@ export class TranslateTabController {
       if (response.code === 'CANCELLED') return;
 
       if (response.code === 'LOCAL_DOWNLOADABLE' || response.code === 'LOCAL_DOWNLOADING') {
+        void this.offerOfflineReading();
         this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
         this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle(
           'hidden',
@@ -829,6 +887,7 @@ export class TranslateTabController {
       }
 
       if (response.code === 'LOCAL_UNAVAILABLE') {
+        void this.offerOfflineReading();
         this.getEl<HTMLElement>('translate-download-prompt')?.classList.add('hidden');
         if (response.canOfferRemoteFallback) {
           this.getEl<HTMLElement>('translate-remote-prompt')?.classList.remove('hidden');
@@ -889,6 +948,7 @@ export class TranslateTabController {
     const localOnly = (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) || this.localOnly ||
       this.deps.getSettings().pageOnlineConsent !== undefined;
     if (pending.promptDownload || avail === 'downloadable' || avail === 'downloading') {
+      void this.offerOfflineReading();
       this.getEl<HTMLElement>('translate-download-prompt')?.classList.remove('hidden');
       this.getEl<HTMLElement>('translate-remote-prompt')?.classList.toggle('hidden', localOnly);
       return;

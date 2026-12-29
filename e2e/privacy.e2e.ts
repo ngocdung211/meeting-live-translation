@@ -295,11 +295,24 @@ test('failed pack setup keeps a direct local retry and the original text', async
     });
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
     await page.locator('#top-tab-translate').click();
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.fill('#inp-translate-source', '潛力。');
+    await page.locator('#btn-translate-local').click();
+    const preview = page.locator('#offline-reading');
+    const word = preview.locator('button').filter({ hasText: '潛力' });
+    await expect(word).toContainText('qián lì');
+    await word.press('Enter');
+    await expect(preview.locator('[role=status]')).toContainText(/potential/i);
+    await expect(page.locator('#translate-result-card')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
     await page.fill('#inp-translate-source', '晴天。');
+    await expect(preview).toBeHidden();
+    await expect(preview).not.toContainText('潛力');
     await page.locator('#btn-translate-local').click();
     const download = page.locator('#btn-translate-download');
     await download.click();
     await expect(page.locator('#translate-error-box')).toBeVisible();
+    await expect(preview).toBeVisible();
     await expect(page.locator('#inp-translate-source')).toHaveValue('晴天。');
     await expect(page.locator('#lbl-local-translator-status')).toHaveText('Download failed');
     await expect(download).toHaveText('Retry download');
@@ -315,6 +328,7 @@ test('failed pack setup keeps a direct local retry and the original text', async
     await expect(download).toBeVisible();
     await download.click();
     await expect(page.locator('#translate-output-text')).toHaveText('Pack ready.');
+    await expect(preview).toBeHidden();
     expect(ext.remoteRequests).toEqual([]);
   } finally {
     await ext.close();

@@ -4,8 +4,13 @@ import path from 'node:path';
 
 const dist = path.resolve('dist');
 const sample = '今天的天氣很好。';
-for (const [channel, sourceLanguage] of [['chromium', 'zh-Hant'], ['chrome', 'zh-Hant'], ['chrome', 'zh']]) {
-  const panel = channel === 'chromium';
+// Compare the same pair with and without the extension in the same browser build.
+for (const [channel, sourceLanguage, panel] of [
+  ['chromium', 'zh-Hant', true],
+  ['chromium', 'zh-Hant', false],
+  ['chrome', 'zh-Hant', false],
+  ['chrome', 'zh', false]
+]) {
   const context = await chromium.launchPersistentContext('', {
     channel, headless: true, locale: 'en-US',
     ignoreDefaultArgs: ['--disable-component-update', '--disable-background-networking'],

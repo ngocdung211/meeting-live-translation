@@ -49,7 +49,7 @@ Selecting text on a webpage (Chinese text, or non-Chinese text when the **Transl
 _Avoid_: Highlight translate, auto-translate
 
 **Lookup Popup**:
-The compact floating card anchored near Chinese text on a webpage or **Caption Surface** showing headword variants, Pinyin, optional **Hán Việt**, target-language meanings (offline English or Vietnamese, with optional machine fallback), speech playback, bookmarking, and a link to **Side Panel** details.
+The compact floating card anchored near Chinese text on a webpage or **Caption Surface** showing headword variants, Pinyin, optional **Hán Việt**, target-language meanings (offline English or Vietnamese, with optional machine fallback), speech playback, and bookmarking.
 _Avoid_: Tooltip, modal, mini-dictionary
 
 **Reading Mode**:
@@ -89,7 +89,7 @@ The floating view on a webpage or **Caption Surface** that pairs selected source
 _Avoid_: Translation panel, sentence popup
 
 **Page Translation**:
-An on-demand translation in the active target language of selected webpage text, a sentence at the pointer (on a webpage or **Caption Surface**), or **Side Panel** input. The result identifies the provider that translated it, and when produced by AI on short passages may include highlighted difficult vocabulary and optional implied meaning in the target language.
+An on-demand translation in the active target language of selected webpage text, a sentence at the pointer (on a webpage or **Caption Surface**), or **Side Panel** input. The result identifies the provider that translated it, and when produced by AI on short passages includes highlighted difficult vocabulary and optional implied meaning in the target language.
 _Avoid_: Caption translation, auto-translation
 
 **Sentence Analysis**:
@@ -97,15 +97,19 @@ An offline breakdown of a sentence into words, their readings, and dictionary me
 _Avoid_: Sentence translation
 
 **Sentence Explanation**:
-An optional, learner-requested deep explanation of grammar, sentence structure, slang, and extended contextual nuance—distinct from the concise vocabulary and implied-meaning notes returned inline with an AI **Page Translation**.
+An optional, learner-requested deep explanation of grammar, sentence structure, slang, and extended contextual nuance—distinct from the concise vocabulary and implied-meaning notes returned inline with a **Gemini Translate** **Page Translation**.
 _Avoid_: **Sentence Analysis**
 
 **Page Translation Mode**:
-The learner’s choice of which providers may translate text and in what order. The choices are AI First, Local First, Google First, and Local Only.
-_Avoid_: Caption translation mode
+The learner’s choice of which providers may translate text and in what order. The choices are **Gemini Translate** (default), Google Translate, Local First, and Local Only.
+_Avoid_: AI First, AI translate, Try Duno, caption translation mode
+
+**Online Translation Consent**:
+A single learner opt-in authorizing remote **Gemini Translate** and Google Translate processing across **Page Translation** and **Live Captions**, distinct from Chrome's `optional_host_permissions`.
+_Avoid_: Caption consent, separate page consent, Try Duno consent
 
 **Page Translation Context**:
-Learner-supplied tone preferences and terminology mappings applied to AI **Page Translation**, kept separate from the meeting context used for **Live Captions**.
+Learner-supplied tone preferences and terminology mappings applied to **Gemini Translate** **Page Translation**, kept separate from the meeting context used for **Live Captions**.
 _Avoid_: Meeting context, prompt override, system prompt
 
 **Local Translator**:
@@ -117,7 +121,7 @@ An authorized switch to Gemini or Google Translate when an earlier provider cann
 _Avoid_: Cloud translate, silent fallback
 
 **Side Panel**:
-The persistent browser side workspace opened from the extension toolbar icon, housing the Current Site bar (**Reading Mode** and **Site Blacklist** toggles) and five tabs: Live Captions, Dictionary, Translate, Vocabulary, and Settings.
+The persistent browser side workspace opened from the extension toolbar icon, housing the Current Site bar (**Reading Mode** and **Site Blacklist** toggles) and four tabs: Live Captions, Translate, Vocabulary, and Settings.
 _Avoid_: Sidebar, drawer, extension popup
 
 **Translation History**:

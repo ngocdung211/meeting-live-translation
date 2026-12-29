@@ -1,5 +1,5 @@
 import { isCaptionPage } from '../shared/caption-platforms';
-import { isValidNotebookLMUrl, type ExtensionSettings } from '../shared/types';
+import { isPageTranslationMode, isValidNotebookLMUrl, type ExtensionSettings } from '../shared/types';
 
 export { isCaptionPage };
 
@@ -38,6 +38,10 @@ export async function buildContentSettingsUpdate(
     if (typeof patch[key] === 'boolean') {
       update[key] = patch[key];
     }
+  }
+
+  if (isPageTranslationMode(patch.pageTranslationMode)) {
+    update.pageTranslationMode = patch.pageTranslationMode;
   }
 
   if (isCaptionPage(senderUrl)) {

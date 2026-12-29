@@ -3,10 +3,12 @@ import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { pickCaptionSettings } from '../shared/content-settings';
 import { buildMarkdownExport, buildNotebookLMSource } from '../shared/exporter';
 import { defaultSitePermissions } from '../shared/site-permissions';
+import { buildUnifiedConsentPatch } from '../shared/storage';
 import {
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
+  isPageTranslationMode,
   isValidNotebookLMUrl,
   normalizeNotebookLMUrl,
   normalizeSiteHostname,
@@ -983,6 +985,37 @@ function createContentSettingsAndNotebookDispatcher(
           ok: true,
           settings: pickWebLearningPublicSettings(settings)
         }));
+
+      case 'GRANT_ONLINE_TRANSLATION_CONSENT':
+        return (async () => {
+          if (
+            typeof chrome !== 'undefined' &&
+            chrome.runtime?.id &&
+            sender.id &&
+            sender.id !== chrome.runtime.id
+          ) {
+            return { ok: false, error: 'Unauthorized sender' };
+          }
+          const senderUrl = sender.url ?? '';
+          const allowedSender =
+            isExtensionSender(senderUrl, deps.getExtensionUrl('')) ||
+            /^https?:\/\//i.test(senderUrl);
+          if (!allowedSender) {
+            return { ok: false, error: 'Unauthorized sender' };
+          }
+          const current = await deps.storage.getSettings();
+          const origin = current.hostedAiBaseUrl?.trim() || undefined;
+          const consentPatch = buildUnifiedConsentPatch(true, origin);
+          const patch: Partial<ExtensionSettings> = isPageTranslationMode(message.pageTranslationMode)
+            ? { ...consentPatch, pageTranslationMode: message.pageTranslationMode }
+            : consentPatch;
+          const saved = await deps.storage.saveSettings(patch);
+          const updated =
+            saved && typeof saved === 'object'
+              ? (saved as ExtensionSettings)
+              : await deps.storage.getSettings();
+          return { ok: true, settings: pickWebLearningPublicSettings(updated) };
+        })();
 
       case 'OPEN_SETTINGS_IN_SIDEPANEL':
         return (async () => {

@@ -6,13 +6,15 @@ import type {
 } from './dictionary-types';
 import { formatPageTranslationError, type PageTranslationResult } from './page-translation';
 import type {
+  PageTranslationMode,
   PageTranslationRequestMode,
   PendingSettingsFocusSection,
   ReadingAnnotationToken,
   ReadingMode,
   RuntimeMessage,
   SaveVocabularyInput,
-  UiLocale
+  UiLocale,
+  WebLearningPublicSettings
 } from './types';
 
 export type RuntimeMessageSender = (message: RuntimeMessage) => Promise<unknown>;
@@ -117,6 +119,7 @@ export interface LearningRuntimeClient {
   cancelPageTranslation(requestId: string): void;
   openTranslateInSidePanel(req: OpenTranslateInSidePanelRequest): Promise<void>;
   openSettingsInSidePanel(section: PendingSettingsFocusSection): Promise<void>;
+  grantOnlineTranslationConsent(mode?: PageTranslationMode): Promise<WebLearningPublicSettings>;
 }
 
 function hasChromeRuntimeSender(): boolean {
@@ -350,6 +353,25 @@ export function createLearningRuntimeClient(
         type: 'OPEN_SETTINGS_IN_SIDEPANEL',
         section
       }).catch(() => {});
+    },
+
+    async grantOnlineTranslationConsent(
+      mode?: PageTranslationMode
+    ): Promise<WebLearningPublicSettings> {
+      const response = asRecord(
+        await send({
+          type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+          ...(mode ? { pageTranslationMode: mode } : {})
+        })
+      );
+      if (!response?.ok) {
+        throw new Error(
+          typeof response?.error === 'string' && response.error
+            ? response.error
+            : 'Consent grant failed'
+        );
+      }
+      return response.settings as WebLearningPublicSettings;
     }
   };
 }

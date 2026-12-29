@@ -751,19 +751,16 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
       const card = shadow.querySelector<HTMLElement>('.mbt-tr-card')!;
       const aiBtn = card.querySelector<HTMLButtonElement>('.mbt-tr-ai-btn')!;
       const prioritizeBtn = card.querySelector<HTMLButtonElement>('.mbt-tr-prioritize-ai-btn')!;
-      const settingsBtn = card.querySelector<HTMLButtonElement>('.mbt-tr-translation-settings-btn')!;
+      const modeSelect = card.querySelector<HTMLSelectElement>('.mbt-tr-mode-select')!;
 
       expect(!aiBtn.hidden, `${c.label}: aiBtn`).toBe(c.expectAi);
       expect(!prioritizeBtn.hidden, `${c.label}: prioritizeBtn`).toBe(c.expectPrioritize);
-      expect(!settingsBtn.hidden, `${c.label}: settingsBtn`).toBe(c.expectSettings);
+      expect(card.querySelector('.mbt-tr-translation-settings-btn')).toBeNull();
+      expect(modeSelect.hidden).toBe(false);
       expect(card.querySelector('.mbt-tr-explain')?.textContent).toBe('Giải thích sâu hơn · Gemini');
 
       if (c.expectPrioritize) {
         prioritizeBtn.click();
-        expect(openSettingsInSidePanel).toHaveBeenCalledWith('page_translation');
-      }
-      if (c.expectSettings) {
-        settingsBtn.click();
         expect(openSettingsInSidePanel).toHaveBeenCalledWith('page_translation');
       }
       if (c.expectAi) {
@@ -838,6 +835,11 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
         fromCaptionSurface: true
       })
     );
+    await adapter.grantOnlineTranslationConsent?.('google_first');
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+      pageTranslationMode: 'google_first'
+    });
   });
 
   it('reveals Selection Lookup trigger and opens TranslationCard directly for non-Chinese text when sourceLang is en/auto/ja', async () => {
@@ -1014,6 +1016,236 @@ describe('In-page Selection Page Translation Card (TranslationCard + WebLearning
       await flush();
       expect(trigger.hidden, `sourceLang=${sourceLang}`).toBe(true);
     }
+
+    ctrl.destroy();
+  });
+
+  it('replaces Translation settings button with inline mode select that allows native mousedown, persists mode, and re-translates immediately', async () => {
+    const p = document.createElement('p');
+    p.textContent = '台灣的半導體產業發展非常迅速。';
+    document.body.append(p);
+
+    const settings: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      uiLocale: 'vi',
+      pageOnlineConsent: true,
+      pageTranslationMode: 'ai_first'
+    };
+    const sendMessage = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    const translatePageText = vi.fn(async (req): Promise<PageTranslationResult> => ({
+      ok: true,
+      requestId: req.requestId,
+      sourceText: req.text,
+      translatedText: `Translated (${settings.pageTranslationMode}/${req.mode})`,
+      provider: settings.pageTranslationMode === 'local_only' ? 'local_translator' : 'gemini',
+      providerLabel: 'Provider',
+      sourceLanguage: 'zh-Hant',
+      targetLanguage: 'vi'
+    }));
+
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/mode-select',
+      getSettings: () => settings,
+      adapter: {
+        lookupSpan: vi.fn(async () => null),
+        lookupWordOffline: vi.fn(async () => null),
+        translatePageText
+      },
+      selectionDelayMs: 0
+    });
+
+    selectTextNode(p.firstChild as Text, 0, p.textContent.length);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await flush();
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!.click();
+    await flush();
+
+    const card = shadow.querySelector<HTMLElement>('.mbt-tr-card')!;
+    expect(card.querySelector('.mbt-tr-translation-settings-btn')).toBeNull();
+
+    const select = card.querySelector<HTMLSelectElement>('.mbt-tr-mode-select')!;
+    expect(select).not.toBeNull();
+    expect(select.hidden).toBe(false);
+    expect(select.value).toBe('ai_first');
+    expect(Array.from(select.options).map((opt) => [opt.value, opt.textContent])).toEqual([
+      ['ai_first', 'Gemini Translate'],
+      ['google_first', 'Google Translate'],
+      ['auto_local', 'Ưu tiên trên thiết bị'],
+      ['local_only', 'Chỉ trên thiết bị']
+    ]);
+
+    // mousedown on <select> must NOT be prevented so native dropdown opens
+    const mouseDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    select.dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(false);
+
+    // Switching mode persists via UPDATE_CONTENT_SETTINGS and immediately re-translates
+    select.value = 'local_only';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'UPDATE_CONTENT_SETTINGS',
+      patch: { pageTranslationMode: 'local_only' }
+    });
+    expect(translatePageText).toHaveBeenCalledTimes(2);
+    expect(translatePageText).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: 'local_only' })
+    );
+
+    // Switching to google_first persists and re-translates via auto_local request (coordinator reads stored mode)
+    select.value = 'google_first';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'UPDATE_CONTENT_SETTINGS',
+      patch: { pageTranslationMode: 'google_first' }
+    });
+    expect(translatePageText).toHaveBeenCalledTimes(3);
+    expect(translatePageText).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mode: 'auto_local' })
+    );
+
+    // Localized zh-TW labels
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-TW');
+    settings.uiLocale = 'en';
+    ctrl.updateSettings(settings);
+    expect(Array.from(select.options).map((opt) => [opt.value, opt.textContent])).toEqual([
+      ['ai_first', 'Gemini 翻譯'],
+      ['google_first', 'Google Translate'],
+      ['auto_local', '本機優先'],
+      ['local_only', '僅限本機']
+    ]);
+
+    ctrl.destroy();
+  });
+
+  it('renders inline consent disclosure on CONSENT_REQUIRED without download prompt, rejects synthetic clicks, and grants consent + re-translates on trusted click', async () => {
+    const p = document.createElement('p');
+    p.textContent = '台灣的半導體產業發展非常迅速。';
+    document.body.append(p);
+
+    let settings: ExtensionSettings = {
+      ...DEFAULT_SETTINGS,
+      uiLocale: 'vi',
+      pageOnlineConsent: undefined,
+      pageHostedConsent: undefined,
+      pageTranslationMode: 'ai_first'
+    };
+
+    const grantOnlineTranslationConsent = vi.fn(async (mode) => {
+      settings = {
+        ...settings,
+        pageOnlineConsent: true,
+        pageHostedConsent: true,
+        ...(mode ? { pageTranslationMode: mode } : {})
+      };
+      return {
+        ...settings
+      };
+    });
+    const sendMessage = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+
+    const translatePageText = vi.fn(async (req): Promise<PageTranslationResult> => {
+      if (!settings.pageOnlineConsent) {
+        return {
+          ok: false,
+          requestId: req.requestId,
+          code: 'CONSENT_REQUIRED',
+          error: formatPageTranslationError('CONSENT_REQUIRED', settings.uiLocale),
+          canDownloadLocal: true
+        };
+      }
+      return {
+        ok: true,
+        requestId: req.requestId,
+        sourceText: req.text,
+        translatedText: 'Ngành bán dẫn Đài Loan phát triển rất nhanh.',
+        provider: 'gemini',
+        providerLabel: 'Gemini Translate',
+        sourceLanguage: 'zh-Hant',
+        targetLanguage: 'vi'
+      };
+    });
+
+    const ctrl = new WebLearningController({
+      url: 'https://example.org/consent',
+      getSettings: () => settings,
+      adapter: {
+        lookupSpan: vi.fn(async () => null),
+        lookupWordOffline: vi.fn(async () => null),
+        translatePageText,
+        openTranslateInSidePanel: vi.fn(),
+        grantOnlineTranslationConsent
+      },
+      selectionDelayMs: 0
+    });
+
+    selectTextNode(p.firstChild as Text, 0, p.textContent.length);
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    await flush();
+
+    const shadow = document.getElementById('mbt-web-learning-host')!.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('.mbt-selection-trigger')!.click();
+    await flush();
+
+    const card = shadow.querySelector<HTMLElement>('.mbt-tr-card')!;
+    const consentBox = card.querySelector<HTMLElement>('.mbt-tr-consent')!;
+    const allowBtn = card.querySelector<HTMLButtonElement>('.mbt-tr-allow-consent')!;
+    const openPanelBtn = card.querySelector<HTMLButtonElement>('.mbt-tr-open-panel')!;
+    const errorEl = card.querySelector<HTMLElement>('.mbt-tr-error')!;
+
+    expect(consentBox).not.toBeNull();
+    expect(consentBox.hidden).toBe(false);
+    expect(errorEl.hidden).toBe(true);
+    expect(openPanelBtn.hidden).toBe(true);
+    expect(consentBox.textContent).toMatch(/ngẫu nhiên|random installation ID/i);
+    expect(consentBox.textContent).toMatch(/người đánh giá của Google|Google reviewers/i);
+    expect(consentBox.textContent).toMatch(/cá nhân|personal/i);
+    expect(allowBtn.textContent).toBe('Cho phép Gemini Translate');
+
+    // Synthetic click (isTrusted: false) MUST be rejected
+    const syntheticClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    allowBtn.dispatchEvent(syntheticClick);
+    await flush();
+    expect(grantOnlineTranslationConsent).not.toHaveBeenCalled();
+    expect(translatePageText).toHaveBeenCalledTimes(1);
+    expect(consentBox.hidden).toBe(false);
+
+    // Switching to google_first updates inline allow button label
+    const select = card.querySelector<HTMLSelectElement>('.mbt-tr-mode-select')!;
+    settings = { ...settings, uiLocale: 'en', pageTranslationMode: 'google_first' };
+    select.value = 'google_first';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(allowBtn.textContent).toBe('Allow Online Translate');
+
+    // zh-TW localization check
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue('zh-TW');
+    settings = { ...settings, uiLocale: 'en', pageTranslationMode: 'ai_first' };
+    ctrl.updateSettings(settings);
+    expect(allowBtn.textContent).toBe('允許 Gemini 翻譯');
+    expect(consentBox.textContent).toContain('隨機安裝識別碼');
+    expect(consentBox.textContent).toContain('Google 審查人員');
+    vi.restoreAllMocks();
+
+    // Restore vi/ai_first and dispatch a trusted click
+    settings = { ...settings, uiLocale: 'vi', pageTranslationMode: 'ai_first' };
+    ctrl.updateSettings(settings);
+    const trustedClick = new MouseEvent('click', { bubbles: true, cancelable: true });
+    Object.defineProperty(trustedClick, 'isTrusted', { value: true });
+    allowBtn.dispatchEvent(trustedClick);
+    await flush();
+
+    expect(grantOnlineTranslationConsent).toHaveBeenCalledWith('ai_first');
+    expect(consentBox.hidden).toBe(true);
+    expect(card.querySelector('.mbt-tr-output')?.textContent).toBe(
+      'Ngành bán dẫn Đài Loan phát triển rất nhanh.'
+    );
 
     ctrl.destroy();
   });

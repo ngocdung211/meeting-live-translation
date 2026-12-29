@@ -257,8 +257,11 @@ onSettingsChanged((nextSettings) => {
 });
 
 void defaultSitePermissions.syncWebLearningContentScript();
-chrome.runtime.onInstalled?.addListener(() => {
+chrome.runtime.onInstalled?.addListener((details) => {
   void defaultSitePermissions.syncWebLearningContentScript();
+  if (details?.reason === 'install') {
+    void chrome.tabs?.create?.({ url: chrome.runtime.getURL('guide.html'), active: true })?.catch?.(() => {});
+  }
 });
 chrome.permissions?.onAdded?.addListener(() => {
   void defaultSitePermissions.syncWebLearningContentScript();

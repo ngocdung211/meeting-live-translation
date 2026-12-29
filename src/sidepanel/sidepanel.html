@@ -24,6 +24,7 @@
           >
             Chặn trang
           </button>
+          <button id="btn-open-guide" type="button" class="guide-help-btn" title="Hướng dẫn tương tác (5 bước)" aria-label="Hướng dẫn tương tác (5 bước)" data-i18n-title="btnOpenGuideTitle" data-i18n-aria="btnOpenGuideTitle">?</button>
           <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch Interface Language" data-i18n-title="btnSwitchUiLang">VI</button>
         </div>
       </div>
@@ -237,11 +238,25 @@
         <div id="transcript-empty-state" class="empty-state">
           <details id="quick-start" open>
             <summary data-i18n="quickTitle">Bắt đầu với Duno</summary>
-            <p data-i18n="quickRead"></p>
-            <p data-i18n="quickTranslate"></p>
+            <ol class="quick-checklist">
+              <li data-i18n="quickStep1">Cấp quyền web &amp; Gemini Translate</li>
+              <li data-i18n="quickStep2">Bôi đen bấm Icon nổi hoặc giữ Alt / Alt+Shift</li>
+              <li data-i18n="quickStep3">Phụ đề họp &amp; xuất NotebookLM</li>
+            </ol>
+            <button
+              id="quick-preview-toggle"
+              type="button"
+              class="btn btn-sm quick-preview-toggle"
+              aria-expanded="false"
+              aria-controls="quick-dingmei-preview"
+              data-i18n="quickPreviewToggle"
+            >
+              Xem ví dụ câu có hàm ý (顶美)
+            </button>
+            <div id="quick-dingmei-preview" class="quick-dingmei-preview" hidden></div>
             <div class="quick-actions">
-              <button id="quick-word" type="button" class="btn btn-primary" data-i18n="quickWord"></button>
-              <button id="quick-skip" type="button" class="btn" data-i18n="quickSkip"></button>
+              <button id="quick-open-guide" type="button" class="btn btn-primary" data-i18n="quickOpenGuide">Mở hướng dẫn tương tác (5 bước)</button>
+              <button id="quick-skip" type="button" class="btn" data-i18n="quickSkip">Để sau</button>
             </div>
           </details>
           <p id="transcript-empty-text" data-i18n="emptyTranscript">

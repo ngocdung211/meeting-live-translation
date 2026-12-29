@@ -12,7 +12,7 @@ let isAutomating = false;
 let activeUiLocale: UiLocale = 'vi';
 
 const NB_STRINGS: Record<
-  UiLocale,
+  'vi' | 'en',
   {
     autoAdding: (count: number, kind: NotebookExportKind) => string;
     openHomeHint: (kind: NotebookExportKind) => string;
@@ -101,7 +101,7 @@ const NB_STRINGS: Record<
 function resolveNotebookLocale(
   payload?: PendingNotebookLMPayload,
   explicitLocale?: UiLocale
-): UiLocale {
+): 'vi' | 'en' {
   const candidate = explicitLocale ?? payload?.exportOptions?.locale ?? activeUiLocale;
   return candidate === 'en' ? 'en' : 'vi';
 }
@@ -340,7 +340,7 @@ function getOpenModalDialog(): HTMLElement | null {
 async function waitForNotebookAndInsert(
   payload: PendingNotebookLMPayload,
   timeoutMs: number,
-  locale: UiLocale,
+  locale: 'vi' | 'en',
   onProgress: (msg: string) => void
 ): Promise<{ ok: boolean; message: string }> {
   const strings = NB_STRINGS[locale];
@@ -508,7 +508,7 @@ function findAddSourceButton(): HTMLElement | null {
 async function tryPasteTextFlow(
   dialog: HTMLElement,
   payload: PendingNotebookLMPayload,
-  locale: UiLocale
+  locale: 'vi' | 'en'
 ): Promise<{ ok: boolean; message: string }> {
   const strings = NB_STRINGS[locale];
   const kind = resolvePayloadKind(payload);

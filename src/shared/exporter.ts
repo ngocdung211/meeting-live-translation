@@ -8,7 +8,7 @@ import {
 } from './types';
 
 const EXPORT_STRINGS: Record<
-  UiLocale,
+  'vi' | 'en',
   {
     mdHeading: (code: string) => string;
     mdSessionTitle: string;
@@ -132,7 +132,7 @@ function resolvePinyinForExport(seg: TranscriptSegment): string {
   return '';
 }
 
-function resolveExportLocale(locale?: UiLocale): UiLocale {
+function resolveExportLocale(locale?: UiLocale): 'vi' | 'en' {
   return locale === 'en' ? 'en' : 'vi';
 }
 

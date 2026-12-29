@@ -3,13 +3,19 @@ import type { ReadingMode, UiLocale } from '../shared/types';
 
 export type Locale = UiLocale;
 
-export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
+export const UI_STRINGS: Record<'vi' | 'en', Record<string, string>> = {
   vi: {
     quickTitle: 'Bắt đầu với Duno',
     quickRead: 'Thử tra một từ ngay trên máy. Khi đọc trang tiếng Trung, chỉ cần cho phép Duno đọc trang đó để xem phiên âm Pinyin.',
     quickTranslate: 'Muốn dịch một câu? Mở thẻ Dịch, chọn ngôn ngữ rồi dán câu vào.',
     quickWord: 'Thử tra 潛力',
     quickSkip: 'Để sau',
+    btnOpenGuideTitle: 'Hướng dẫn tương tác (5 bước)',
+    quickStep1: 'Cấp quyền web & Gemini Translate',
+    quickStep2: 'Bôi đen bấm Icon nổi hoặc giữ Alt / Alt+Shift',
+    quickStep3: 'Phụ đề họp & xuất NotebookLM',
+    quickPreviewToggle: 'Xem ví dụ câu có hàm ý (顶美)',
+    quickOpenGuide: 'Mở hướng dẫn tương tác (5 bước)',
     pageModeHosted: 'Gemini Translate',
     pageModeGoogle: 'Google Translate',
     captionHybridEngine: 'Google Translate + Gemini Translate',
@@ -346,6 +352,12 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     quickTranslate: 'For a sentence, open Translate, choose your languages and paste the text.',
     quickWord: 'Look up 潛力',
     quickSkip: 'Skip for now',
+    btnOpenGuideTitle: 'Interactive guide (5 steps)',
+    quickStep1: 'Grant Website Access & Gemini Translate',
+    quickStep2: 'Select text for floating icon or hold Alt / Alt+Shift',
+    quickStep3: 'Live captions & NotebookLM export',
+    quickPreviewToggle: 'See slang example (顶美)',
+    quickOpenGuide: 'Open interactive guide (5 steps)',
     pageModeHosted: 'Gemini Translate',
     pageModeGoogle: 'Google Translate',
     captionHybridEngine: 'Google Translate + Gemini Translate',
@@ -738,6 +750,12 @@ const traditional: Record<string, string> = {
   quickTranslate: '想翻譯句子？開啟「翻譯」，選好語言後貼上文字。',
   quickWord: '查詢「潛力」',
   quickSkip: '稍後再看',
+  btnOpenGuideTitle: '互動式教學（5 步驟）',
+  quickStep1: '授權網站與 Gemini 翻譯',
+  quickStep2: '選取文字點浮動圖示，或按住 Alt / Alt+Shift',
+  quickStep3: '即時字幕與匯出 NotebookLM',
+  quickPreviewToggle: '查看流行語範例（顶美）',
+  quickOpenGuide: '開啟互動式教學（5 步驟）',
   siteLabel: '網站：', siteUnsupported: '請先開啟網頁', btnBlacklistSite: '停用此網站',
   btnUnblacklistSite: '恢復使用', siteAccessPrompt: '尚未允許 Duno 存取這個網站',
   btnGrantThisSite: '僅允許此網站', btnGrantAllSites: '允許所有網站',
@@ -798,6 +816,7 @@ const traditional: Record<string, string> = {
 };
 
 export function usesTraditionalChinese(locale: UiLocale): boolean {
+  if (locale === 'zh-TW') return true;
   return locale === 'en' && typeof navigator !== 'undefined' &&
     /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language);
 }
@@ -817,7 +836,8 @@ export function languageLabel(
 }
 
 export function t(key: string, locale: UiLocale = 'vi'): string {
-  return (usesTraditionalChinese(locale) ? traditional : UI_STRINGS[locale])?.[key] || UI_STRINGS.vi[key] || key;
+  const baseKey = locale === 'en' ? 'en' : 'vi';
+  return (usesTraditionalChinese(locale) ? traditional : UI_STRINGS[baseKey])?.[key] || UI_STRINGS.vi[key] || key;
 }
 
 export function readingModeLabel(mode: ReadingMode, locale: UiLocale = 'vi'): string {
@@ -842,7 +862,7 @@ const RICH_HTML_I18N_KEYS = new Set([
 export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): void {
   const zh = usesTraditionalChinese(locale);
   doc.documentElement.lang = zh ? 'zh-Hant' : locale;
-  const dict = zh ? traditional : UI_STRINGS[locale] || UI_STRINGS.vi;
+  const dict = zh ? traditional : UI_STRINGS[locale === 'en' ? 'en' : 'vi'] || UI_STRINGS.vi;
   const langBtn = doc.getElementById('btn-ui-lang');
   if (langBtn) langBtn.textContent = zh ? '繁中' : locale.toUpperCase();
 
@@ -897,9 +917,11 @@ export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): vo
   const sentSel = doc.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
   if (sentSel) {
     const isEn = locale === 'en';
-    const labels = isEn
-      ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
-      : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
+    const labels = zh
+      ? ['1 句', '2 句（適中）', '3 句', '4 句']
+      : isEn
+        ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
+        : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
     Array.from(sentSel.options).forEach((opt, i) => {
       if (labels[i]) opt.textContent = labels[i];
     });

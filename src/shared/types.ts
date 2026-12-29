@@ -12,7 +12,7 @@ export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
-export type UiLocale = 'vi' | 'en';
+export type UiLocale = 'vi' | 'en' | 'zh-TW';
 export const ACTIVE_READING_MODES = ['pinyin', 'han_viet', 'both', 'pinyin_char', 'han_viet_char', 'both_char'] as const;
 export type ReadingMode = 'off' | typeof ACTIVE_READING_MODES[number];
 
@@ -372,7 +372,7 @@ export function pickWebLearningPublicSettings(
 ): WebLearningPublicSettings {
   const s = raw ?? {};
   return {
-    uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    uiLocale: s.uiLocale === 'en' || s.uiLocale === 'zh-TW' ? s.uiLocale : 'vi',
     sourceLang:
       typeof s.sourceLang === 'string' && s.sourceLang.trim() ? s.sourceLang.trim() : 'zh-TW',
     targetLang:

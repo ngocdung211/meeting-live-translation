@@ -407,7 +407,8 @@ export function renderDictionaryEntry(
   context: DictionaryContext,
   en: boolean,
   translate: (pinyin: string) => Promise<string[]>,
-  targetLang?: string
+  targetLang?: string,
+  showHanViet = false
 ): void {
   const document = parent.ownerDocument;
   const uiLocale = en ? 'en' : 'vi';
@@ -445,16 +446,13 @@ export function renderDictionaryEntry(
   }
 
   if (resolvedEntry.hanViet?.reading) {
-    const hvRow = document.createElement('div');
+    const hvRow = disclosure(parent, formatHanVietLabel(resolvedEntry.hanViet.source, uiLocale));
     hvRow.className = 'mbt-lookup-hanviet';
-    const hvLabel = document.createElement('span');
-    hvLabel.className = 'mbt-lookup-tag';
-    hvLabel.textContent = formatHanVietLabel(resolvedEntry.hanViet.source, uiLocale);
+    hvRow.open = showHanViet;
     const hvValue = document.createElement('span');
     hvValue.className = 'mbt-lookup-hanviet-value';
     hvValue.textContent = resolvedEntry.hanViet.reading;
-    hvRow.append(hvLabel, ' ', hvValue);
-    parent.append(hvRow);
+    hvRow.append(hvValue);
   }
 
   parent.append(variant);
@@ -881,7 +879,8 @@ export class LookupPopup {
     const firstMeaning = sorted[0]?.senses[0]?.meaning ?? '';
     this.currentMeaningText = firstMeaning;
 
-    renderDictionaryEntry(this.resultEl, resolvedEntry, context, en, translate, targetLang);
+    renderDictionaryEntry(this.resultEl, resolvedEntry, context, en, translate, targetLang,
+      this.getSettings().cardHanViet === true);
     this.showKnownWords(resolvedEntry.simplified || resolvedEntry.word, en);
     void this.syncVocabularySavedState();
     this.reposition();

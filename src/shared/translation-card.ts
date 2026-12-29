@@ -751,7 +751,7 @@ export class TranslationCard {
         readingKeys.forEach((key, index) => {
           const button = this.readingButtons.get(key)!;
           button.textContent = labels[index];
-          button.setAttribute('aria-pressed', String(settings[key] ?? (key !== 'cardCharacters')));
+          button.setAttribute('aria-pressed', String(settings[key] ?? (key === 'cardPinyin')));
         });
       }
       void this.renderReadings(this.hooks.annotate, settings);
@@ -812,7 +812,7 @@ export class TranslationCard {
         const visible = readingVisibility(token.text, known, settings.readingAppearance);
         if (visible.difficult) highlightReading(unit, settings.readingAppearance);
         if (visible.pinyin && settings.cardPinyin !== false && token.reading) unit.dataset.pinyin = token.reading;
-        if (visible.hanViet && settings.cardHanViet !== false && token.hanViet) {
+        if (visible.hanViet && settings.cardHanViet === true && token.hanViet) {
           unit.dataset.hanViet = token.hanViet;
           if (token.hanVietSource === 'character-derived') {
             unit.title = settings.uiLocale === 'en' ? 'Character-derived Hán Việt' : 'Hán Việt ghép từ từng chữ';

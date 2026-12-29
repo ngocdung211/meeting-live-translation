@@ -149,7 +149,7 @@ describe('renderDictionaryEntry upgrades', () => {
     expect(rule).toContain("'Noto Sans TC'");
   });
 
-  it('displays both Traditional and Simplified variants and curated Hán Việt reading separately from meanings', async () => {
+  it.each([false, true])('shows both scripts and respects the Hán Việt disclosure preference (%s)', async showHanViet => {
     const { renderDictionaryEntry } = await import('../src/shared/dictionary-popup');
     const panel = document.createElement('div');
     renderDictionaryEntry(
@@ -179,7 +179,9 @@ describe('renderDictionaryEntry upgrades', () => {
       },
       { before: '', after: '', pinyin: '' },
       false,
-      vi.fn(async () => [])
+      vi.fn(async () => []),
+      'vi',
+      showHanViet
     );
 
     const variants = panel.querySelector('.mbt-lookup-variants');
@@ -188,7 +190,8 @@ describe('renderDictionaryEntry upgrades', () => {
     expect(variants?.textContent).toContain('Giản thể');
     expect(variants?.textContent).toContain('潜力');
 
-    const hv = panel.querySelector('.mbt-lookup-hanviet');
+    const hv = panel.querySelector<HTMLDetailsElement>('.mbt-lookup-hanviet');
+    expect(hv?.open).toBe(showHanViet);
     expect(hv?.textContent).toContain('Hán Việt');
     expect(hv?.textContent).toContain('tiềm lực');
     expect(hv?.textContent).not.toContain('ghép theo chữ');

@@ -381,7 +381,7 @@ export function pickWebLearningPublicSettings(
     cardWidth: Math.min(720, Math.max(280, Number(s.cardWidth) || 390)),
     cardIconSize: Math.min(56, Math.max(24, Number(s.cardIconSize) || 34)),
     cardPinyin: s.cardPinyin !== false,
-    cardHanViet: s.cardHanViet !== false,
+    cardHanViet: s.cardHanViet === true,
     cardCharacters: s.cardCharacters === true,
     cardChineseSize: Math.min(36, Math.max(14, Number(s.cardChineseSize) || 18)),
     cardVietnameseSize: Math.min(28, Math.max(12, Number(s.cardVietnameseSize) || 14)),

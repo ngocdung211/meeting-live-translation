@@ -839,7 +839,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const yt = s.youtube;
     const views: Record<string, boolean[]> = {
       web: [/^(pinyin|both)/.test(mode), /^(han_viet|both)/.test(mode)],
-      card: [s.cardPinyin !== false, s.cardHanViet !== false],
+      card: [s.cardPinyin !== false, s.cardHanViet === true],
       panel: [!!prefs?.translatePinyin, !!prefs?.translateHanViet],
       youtube: [yt?.pinyin ?? true, !!yt?.hanViet],
       meet: [s.showPinyin, !!prefs?.captionHanViet]

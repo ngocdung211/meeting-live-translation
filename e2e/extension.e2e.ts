@@ -463,6 +463,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await card.getByText('Hán Việt', {exact: true}).click();
       await words.first().click();
       await expect(lookup).toBeVisible();
+      await expect(lookup.locator('.mbt-lookup-hanviet-value')).toBeVisible();
       await lookup.locator('.mbt-lookup-save-vocab').click();
       await expect(lookup.locator('.mbt-lookup-save-vocab')).toHaveAttribute('aria-pressed', 'true');
       await lookup.locator('.mbt-lookup-close').click();
@@ -1386,8 +1387,13 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
   });
 
   test('offline English LookupPopup shows CC-CEDICT English meanings with zero remote calls and no Vietnamese examples', async () => {
-    const page = await context.newPage();
+    // Earlier layout checks deliberately change the card reading preferences.
+    const fresh = await launchExtensionContext({ preGrantOrigins: ['http://127.0.0.1/*'] });
     try {
+      const page = await fresh.context.newPage();
+      await expect.poll(() => fresh.context.serviceWorkers()[0].evaluate(async () =>
+        (await chrome.scripting.getRegisteredContentScripts({ ids: ['mbt-web-learning'] })).length
+      )).toBe(1);
       await page.goto(`${server.baseUrl}/fixture.html`, { waitUntil: 'domcontentloaded' });
       await page.locator('#mbt-web-learning-host').waitFor({ state: 'attached', timeout: 10_000 });
 
@@ -1409,6 +1415,12 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(lookupPopup).toContainText('潛力');
       await expect(lookupPopup).toContainText('qián lì');
       await expect(lookupPopup.locator('h4 .mbt-lookup-tag').first()).toHaveText('English definitions');
+
+      const reading = lookupPopup.locator('.mbt-lookup-hanviet-value');
+      await expect(reading).toBeHidden();
+      await lookupPopup.locator('.mbt-lookup-hanviet > summary').click();
+      await expect(reading).toBeVisible();
+      await expect(reading).toHaveText('tiềm lực');
 
       const sensesText = await lookupPopup.locator('.mbt-lookup-result > ol').allTextContents();
       expect(sensesText.join(' ')).toMatch(/potential|capacity/i);
@@ -1447,9 +1459,9 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
       await expect(lookupPopup.locator('.mbt-lookup-lexical-details > summary')).toHaveText('Synonyms');
       await page.keyboard.up('Alt');
 
-      expect(remoteRequests).toEqual([]);
+      expect(fresh.remoteRequests).toEqual([]);
     } finally {
-      await page.close();
+      await fresh.close();
     }
   });
 

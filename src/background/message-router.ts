@@ -399,9 +399,19 @@ export function cancelOnlineLookups(): void {
   lookupController = new AbortController();
 }
 
+// Chrome can report different hosts for a frame and the top-level tab.
+// A block on either takes precedence over Local Only, then ordinary access.
+function policyHost(settings: ExtensionSettings, tab: string | null, frame: string | null): string | null {
+  if (!tab || !frame || tab === frame) return tab || frame;
+  if (isHostBlacklisted(settings, tab)) return tab;
+  if (isHostBlacklisted(settings, frame)) return frame;
+  return isHostBlacklisted({ siteBlacklist: settings.localOnlySites ?? [] }, frame) ? frame : tab;
+}
+
 function canTranslateLookup(settings: ExtensionSettings, sender: chrome.runtime.MessageSender): boolean {
   if (settings.pageOnlineConsent !== true || settings.pageTranslationMode === 'local_only') return false;
-  const host = normalizeSiteHostname(sender.url || sender.tab?.url || '');
+  const host = policyHost(settings, normalizeSiteHostname(sender.tab?.url || ''),
+    normalizeSiteHostname(sender.url || ''));
   if (!host) return !settings.localOnlySites?.length && !settings.siteBlacklist?.length;
   return !isHostBlacklisted(settings, host) &&
     !isHostBlacklisted({ siteBlacklist: settings.localOnlySites ?? [] }, host);
@@ -614,10 +624,11 @@ function createPageTranslationDispatcher(deps: BackgroundMessageRouterDeps): Dom
     switch (message.type) {
       case 'TRANSLATE_PAGE_TEXT':
         return (async () => {
-          const site =
-            normalizeSiteHostname(sender.tab?.url || sender.url || '') ||
-            normalizeSiteHostname((await deps.tabs.findActiveTab())?.url || '');
+          const frame = normalizeSiteHostname(sender.url || '');
+          let tab = normalizeSiteHostname(sender.tab?.url || '');
+          if (!tab && !frame) tab = normalizeSiteHostname((await deps.tabs.findActiveTab())?.url || '');
           const settings = await deps.storage.getSettings();
+          const site = policyHost(settings, tab, frame);
           const forward = (update: RuntimeMessage) =>
             deps.pageTranslation.forwardToSender(sender.tab?.id, update);
           return deps.pageTranslation.coordinate(

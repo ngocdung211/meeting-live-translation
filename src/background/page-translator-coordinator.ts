@@ -201,6 +201,7 @@ export async function commitLocalPageTranslation(
   settings: ExtensionSettings,
   hostname = ''
 ): Promise<{ ok: boolean }> {
+  if (isHostnameBlacklisted(hostname, settings.siteBlacklist)) return { ok: false };
   const validation = validatePageTranslationText(message.sourceText);
   const translatedText = (message.translatedText || '').trim();
   if (!validation.ok || !translatedText) {

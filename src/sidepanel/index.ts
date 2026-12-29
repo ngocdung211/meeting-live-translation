@@ -184,24 +184,23 @@ export async function bootstrapSidePanel(): Promise<void> {
         const status = document.getElementById('lbl-live-status');
         if (status) {
           const locale = store.getLocale();
-          status.textContent = locale === 'en'
-            ? 'Microphone translation is unavailable in this release.'
-            : navigator.language.toLowerCase().startsWith('zh')
-              ? '此版本尚未提供麥克風翻譯。'
+          status.textContent = document.documentElement.lang === 'zh-Hant'
+            ? '此版本尚未提供麥克風翻譯。'
+            : locale === 'en'
+              ? 'Microphone translation is unavailable in this release.'
               : 'Dịch bằng mic chưa khả dụng trong phiên bản này.';
         }
-        return;
-      }
-      store.setActiveTab('settings');
-      const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
-      const groqRes = document.getElementById('groq-key-test-result');
-      if (groqRes) {
-        groqRes.textContent =
-          store.getLocale() === 'en'
+      } else {
+        store.setActiveTab('settings');
+        const groqInp = document.getElementById('inp-groq-api-key') as HTMLInputElement | null;
+        const groqRes = document.getElementById('groq-key-test-result');
+        if (groqRes) {
+          groqRes.textContent = store.getLocale() === 'en'
             ? 'Enter a free Groq API Key from console.groq.com/keys to use Mic'
             : 'Nhập Groq API Key miễn phí tại console.groq.com/keys để dùng Mic';
+        }
+        groqInp?.focus();
       }
-      groqInp?.focus();
     }
   });
   const dictionaryTab = createDictionaryTab(store, {

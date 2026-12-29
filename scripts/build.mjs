@@ -33,6 +33,7 @@ if (isDev) {
   hostPermissions.add('https://generativelanguage.googleapis.com/*');
 } else {
   hostPermissions.delete('https://generativelanguage.googleapis.com/*');
+  hostPermissions.delete('https://api.groq.com/*');
 }
 baseManifest.host_permissions = [...hostPermissions];
 fs.writeFileSync(path.join(distDir, 'manifest.json'), JSON.stringify(baseManifest, null, 2) + '\n');

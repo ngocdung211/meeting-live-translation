@@ -308,22 +308,6 @@ export function formatPageTranslationError(
   meta?: { charCount?: number; maxChars?: number; retryAfterMs?: number; detail?: string }
 ): string {
   const en = locale === 'en';
-  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
-    switch (code) {
-      case 'LOCAL_UNAVAILABLE':
-        return en ? 'This device cannot translate this language pair. Try another pair.'
-          : 'Thiết bị chưa hỗ trợ cặp ngôn ngữ này. Hãy thử cặp khác.';
-      case 'AUTH_ERROR':
-      case 'MISSING_API_KEY':
-      case 'REMOTE_ERROR':
-        return en ? 'Online translation is unavailable. Try again later or use on-device translation.'
-          : 'Chưa thể dịch trực tuyến. Hãy thử lại sau hoặc dịch trên thiết bị.';
-      case 'RATE_LIMITED':
-      case 'QUOTA_EXCEEDED':
-        return en ? 'The service is busy. Try again later or translate on this device.'
-          : 'Dịch vụ đang bận. Hãy thử lại sau hoặc dịch trên thiết bị.';
-    }
-  }
   switch (code) {
     case 'EMPTY_TEXT':
       return en ? 'Enter or select text to translate.' : 'Hãy nhập hoặc chọn đoạn văn cần dịch.';
@@ -335,55 +319,65 @@ export function formatPageTranslationError(
         : `Đoạn văn vượt quá giới hạn ${max.toLocaleString('vi-VN')} ký tự Unicode (${count.toLocaleString('vi-VN')} ký tự). Vui lòng rút gọn đoạn văn.`;
     }
     case 'LOCAL_DOWNLOADABLE':
-      return en
-        ? 'The on-device language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Remote Fallback.'
-        : 'Gói ngôn ngữ trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn dịch từ xa qua Gemini.';
+      return en ? 'Open Translate and download the language pack to translate on this device.'
+        : 'Mở mục Dịch và tải gói ngôn ngữ để dịch trên thiết bị này.';
     case 'LOCAL_DOWNLOADING':
       return en
         ? 'The on-device language pack is currently downloading. Please wait a moment and retry.'
         : 'Gói ngôn ngữ trên thiết bị đang được tải xuống. Vui lòng đợi một lát rồi thử lại.';
     case 'LOCAL_UNAVAILABLE':
-      return en
-        ? 'On-device Local Translator is unavailable on this browser/device. You can explicitly enable Gemini Remote Fallback.'
-        : 'Trình dịch trên thiết bị (Local Translator) không khả dụng trên trình duyệt/thiết bị này. Bạn có thể chọn dịch từ xa qua Gemini.';
+      return en ? 'Translation is unavailable for these languages on this device. Try another language pair.'
+        : 'Thiết bị chưa hỗ trợ cặp ngôn ngữ này. Hãy thử cặp khác.';
     case 'CONSENT_REQUIRED':
-      return en
-        ? 'Remote transmission requires explicit user confirmation before sending text to Gemini.'
-        : 'Cần xác nhận rõ ràng của bạn trước khi gửi văn bản lên Gemini.';
+      return en ? 'Review online translation permissions in Settings before sending text.'
+        : 'Hãy xem quyền dịch trực tuyến trong Cài đặt trước khi gửi văn bản.';
     case 'OFFLINE':
       return en
         ? 'You appear to be offline. Reconnect or select Local Only.'
         : 'Thiết bị đang ngoại tuyến. Hãy kết nối lại hoặc chọn chỉ dịch trên thiết bị.';
-    case 'MISSING_API_KEY':
-      return en
-        ? 'No Gemini API Key configured. Add your key in Live Captions → Settings before using Remote Fallback.'
-        : 'Chưa cấu hình Gemini API Key. Hãy nhập API Key trong tab Phụ đề trực tiếp → Cài đặt trước khi dùng Gemini.';
-    case 'AUTH_ERROR':
-      return en
-        ? 'Gemini API rejected the API key (401/403). Verify your key and permissions in Settings.'
-        : 'Gemini từ chối API Key (401/403). Vui lòng kiểm tra lại API Key trong Cài đặt.';
-    case 'RATE_LIMITED': {
-      const waitSec = meta?.retryAfterMs ? Math.ceil(meta.retryAfterMs / 1000) : 0;
-      return en
-        ? `Gemini rate limit reached (429).${waitSec > 0 ? ` Try again in ~${waitSec}s.` : ' Please wait and retry manually.'}`
-        : `Gemini đang giới hạn tốc độ (429).${waitSec > 0 ? ` Vui lòng thử lại sau ~${waitSec} giây.` : ' Vui lòng đợi rồi thử lại thủ công.'}`;
-    }
-    case 'QUOTA_EXCEEDED':
-      return en
-        ? 'Gemini API quota exceeded. Check your Google AI Studio billing/quota or retry later.'
-        : 'Đã hết hạn mức (quota) Gemini API. Vui lòng kiểm tra tài khoản Google AI Studio hoặc thử lại sau.';
     case 'TIMEOUT':
       return en
         ? 'Translation request timed out. You can retry manually.'
         : 'Yêu cầu dịch bị quá thời gian chờ. Bạn có thể bấm Thử lại.';
     case 'CANCELLED':
       return en ? 'Translation cancelled.' : 'Đã huỷ yêu cầu dịch.';
-    case 'REMOTE_ERROR':
-      return meta?.detail
-        ? (en ? `Gemini translation error: ${meta.detail}` : `Lỗi dịch Gemini: ${meta.detail}`)
-        : (en ? 'Gemini translation failed. Please retry.' : 'Dịch qua Gemini thất bại. Vui lòng thử lại.');
     default:
-      return meta?.detail || (en ? 'Translation failed.' : 'Không thể dịch văn bản lúc này.');
+      break;
+  }
+  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+    if (code === 'RATE_LIMITED' || code === 'QUOTA_EXCEEDED') {
+      return en ? 'The service is busy. Try again later or translate on this device.'
+        : 'Dịch vụ đang bận. Hãy thử lại sau hoặc dịch trên thiết bị.';
+    }
+    return en ? 'Online translation is unavailable. Try again later or use on-device translation.'
+      : 'Chưa thể dịch trực tuyến. Hãy thử lại sau hoặc dịch trên thiết bị.';
+  } else {
+    switch (code) {
+      case 'MISSING_API_KEY':
+        return en
+          ? 'No Gemini API Key configured. Add your key in Live Captions → Settings before using Remote Fallback.'
+          : 'Chưa cấu hình Gemini API Key. Hãy nhập API Key trong tab Phụ đề trực tiếp → Cài đặt trước khi dùng Gemini.';
+      case 'AUTH_ERROR':
+        return en
+          ? 'Gemini API rejected the API key (401/403). Verify your key and permissions in Settings.'
+          : 'Gemini từ chối API Key (401/403). Vui lòng kiểm tra lại API Key trong Cài đặt.';
+      case 'RATE_LIMITED': {
+        const waitSec = meta?.retryAfterMs ? Math.ceil(meta.retryAfterMs / 1000) : 0;
+        return en
+          ? `Gemini rate limit reached (429).${waitSec > 0 ? ` Try again in ~${waitSec}s.` : ' Please wait and retry manually.'}`
+          : `Gemini đang giới hạn tốc độ (429).${waitSec > 0 ? ` Vui lòng thử lại sau ~${waitSec} giây.` : ' Vui lòng đợi rồi thử lại thủ công.'}`;
+      }
+      case 'QUOTA_EXCEEDED':
+        return en
+          ? 'Gemini API quota exceeded. Check your Google AI Studio billing/quota or retry later.'
+          : 'Đã hết hạn mức (quota) Gemini API. Vui lòng kiểm tra tài khoản Google AI Studio hoặc thử lại sau.';
+      case 'REMOTE_ERROR':
+        return meta?.detail
+          ? (en ? `Gemini translation error: ${meta.detail}` : `Lỗi dịch Gemini: ${meta.detail}`)
+          : (en ? 'Gemini translation failed. Please retry.' : 'Dịch qua Gemini thất bại. Vui lòng thử lại.');
+      default:
+        return meta?.detail || (en ? 'Translation failed.' : 'Không thể dịch văn bản lúc này.');
+    }
   }
 }
 

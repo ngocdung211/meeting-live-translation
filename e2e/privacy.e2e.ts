@@ -102,6 +102,70 @@ test('upgrade keeps study choices and revoking Duno stops an in-flight translati
   }
 });
 
+test('Translate recovers from hosted 502 and quota exhaustion only with separate Google permission', async () => {
+  const ext = await launchHostedFixture();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      const local = chrome.storage.local;
+      const { mbt_settings_v1 } = await local.get('mbt_settings_v1');
+      await local.set({ mbt_settings_v1: {
+        ...mbt_settings_v1, uiLocale: 'en', sourceLang: 'zh-TW', targetLang: 'en',
+        pageTranslationMode: 'ai_first', pageHostedConsent: true,
+        pageConsentOrigin: 'https://fixture.workers.dev', pageOnlineConsent: false
+      } });
+      const original = globalThis.fetch;
+      const attempts: string[] = [];
+      Object.assign(globalThis, { attempts });
+      const statuses = [502, 502, 429];
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (url.startsWith('chrome-extension:')) return original(input, init);
+        if (url === 'https://fixture.workers.dev/v1/ai/translate') {
+          const status = statuses.shift() ?? 500;
+          attempts.push('hosted-' + status);
+          return Response.json({ ok: false, code: status === 429 ? 'BUDGET_EXCEEDED' : 'UPSTREAM_ERROR' }, { status });
+        }
+        if (url.startsWith('https://translate.googleapis.com/')) {
+          attempts.push('google');
+          return Response.json([[['A sunny day.']]]);
+        }
+        attempts.push('unexpected');
+        throw new Error('Unexpected network request');
+      };
+    });
+    const attempts = () => worker.evaluate(() =>
+      (globalThis as typeof globalThis & { attempts: string[] }).attempts);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    const input = page.locator('#inp-translate-source');
+    const translate = page.locator('#btn-translate-local');
+    await input.fill('晴天。');
+    await translate.click();
+    await expect(page.locator('#translate-error-box:visible, #translate-download-prompt:visible').first()).toBeVisible();
+    await expect(input).toHaveValue('晴天。');
+    await expect(page.locator('#translate-result-card')).toBeHidden();
+    expect(await attempts()).toEqual(['hosted-502']);
+    await page.locator('#top-tab-settings').click();
+    const consent = page.locator('#page-online-consent');
+    await expect(consent).not.toBeChecked();
+    await consent.check();
+    await expect.poll(() => worker.evaluate(async () =>
+      (await chrome.storage.local.get('mbt_settings_v1')).mbt_settings_v1.pageOnlineConsent)).toBe(true);
+    await page.locator('#top-tab-translate').click();
+    for (const text of ['今天是晴天。', '天氣晴朗。']) {
+      await input.fill(text);
+      await translate.click();
+      await expect(page.locator('#translate-output-text')).toHaveText('A sunny day.');
+      await expect(page.locator('#lbl-translate-provider')).toContainText('Google Translate');
+    }
+    expect(await attempts()).toEqual(['hosted-502', 'hosted-502', 'google', 'hosted-429', 'google']);
+  } finally {
+    await ext.close();
+  }
+});
+
 for (const deadline of [5000, 12000]) {
   test(`hosted timeout at ${deadline} ms shows an authorized fallback in Translate`, async () => {
     const ext = await launchHostedFixture();

@@ -29,6 +29,7 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(prodManifest.host_permissions).not.toContain('https://generativelanguage.googleapis.com/*');
+    expect(prodManifest.host_permissions).not.toContain('https://api.groq.com/*');
     expect(prodManifest.host_permissions).not.toContain('https://*.workers.dev/*');
     expect(prodManifest.host_permissions).toContain('https://meet.google.com/*');
     expect(prodManifest.host_permissions).toContain('https://translate.googleapis.com/*');
@@ -46,6 +47,7 @@ describe('Build profiles: production vs development', () => {
       expect(content).not.toContain('generativelanguage.googleapis.com/v1beta');
       expect(content).not.toMatch(/gemma-4-31b-it|inp-api-key|btn-save-key|Add key/);
       expect(content.includes('TEST_GEMINI_KEY'), path.basename(file)).toBe(false);
+      expect(/Add your key|Gemini Remote Fallback|Verify your key|Google AI Studio billing|console\.groq\.com\/keys|(?:Gemini|Groq) API Key/i.test(content), path.basename(file)).toBe(false);
     }
   });
 
@@ -57,6 +59,7 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(devManifest.host_permissions).toContain('https://generativelanguage.googleapis.com/*');
+    expect(devManifest.host_permissions).toContain('https://api.groq.com/*');
     expect(devManifest.host_permissions).toContain('https://*.workers.dev/*');
     const devSidePanelHtml = fs.readFileSync(path.join(rootDir, 'dist-dev', 'sidepanel.html'), 'utf8');
     expect(devSidePanelHtml).toContain('id="ai-settings"');

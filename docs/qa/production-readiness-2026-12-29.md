@@ -27,7 +27,7 @@ Environment: Windows, Node `v24.19.0`, npm dependencies already present. Chromiu
 | `node scripts/verify-release.mjs` | Pass | Release artifact checks passed. ZIP SHA-256: `BB47F26224A369EB36284A9DD0DB3253114D290481473B5518C2A0E2FCF8D892`. |
 | `npm.cmd audit --omit=dev --audit-level=moderate` | Blocked | npm registry lookup failed with `ENOTFOUND registry.npmjs.org`; no fresh advisory result. Earlier Linux report has separate audit evidence for its tested dependency tree. |
 | `node scripts/qa-worker-local.mjs .` | Blocked | Miniflare was absent. A temp-prefix install was attempted; registry DNS also failed. No Worker was deployed or contacted. |
-| `node scripts/qa-caption-soak.mjs` | In progress at report preparation | Synthetic caption delivery only. The current run had ordered, duplicate-free cues and no misses at 60 s. Final 30-minute metrics will be appended after completion. CPU/RSS fields are runner measurements, not live call or translation latency. |
+| `node scripts/qa-caption-soak.mjs` | Pass, 30 minutes | Synthetic Meet DOM, mocked Google translation and fixture consent. 600 cues; 0 misses, duplicates or order errors in 31 snapshots; 300 retained and restored in order after PiP closed. Request-to-visible lag p50 35.31 ms, p95 51.90 ms, max 825.44 ms (includes Playwright overhead). CDP process CPU rose from 2.59 to 69.09 s over 1,800 s. RSS is unavailable on Windows because the sampler reads Linux `/proc`; inherited Linux run separately measured RSS. No live caption or provider latency. |
 
 Two new E2E defects found on the merged branch were fixed and retested: an English build exposed Vietnamese HTML fallback text, and the Traditional Chinese vocabulary tab initially rendered no empty state while storage loaded. The hosted-AI fixture was also changed to use workspace-local isolated copies and `NODE_PATH`, because this Windows runner denies temp junction creation. Final full E2E result is 38/38.
 
@@ -44,7 +44,7 @@ The fetched branch includes [Linux review evidence](linux-2026-12-29.md) and san
 | Privacy and consent | Automated coverage passes; live service not tested | E2Es cover no request before consent, Local Only, site restrictions, revocation and service errors with intercepted fixtures. Do not send sensitive text. Google unpaid Gemini review, retention and audience eligibility remain owner/legal questions. |
 | First-use UX | Partial | Requested blind baseline cannot be reconstructed. Inherited scripted screenshots show task paths but not human discovery. Pinyin default, no HSK words hidden, Hán Việt off, simpler quick start and no production key/model controls are implemented. |
 | Chinese assets and language packs | Partial / blocked | Existing dictionary ships in the extension per inherited report. Native Chrome translation-pack installation failed in inherited Chrome probes; no workaround or success claim. |
-| Captions and PiP | Automated fixture pass; soak pending | Platform DOM fixtures pass. No signed-in platform compatibility, live AI Summary, real audio, or long live-meeting test. |
+| Captions and PiP | Automated fixture and 30-minute synthetic soak pass | A400 Windows soak and inherited Linux soak are simulated DOMs with mocked translation. No signed-in platform compatibility, live AI Summary, real audio, or long live-meeting test. |
 | Dependency advisories | Blocked for current audit | Latest registry access failed; do not claim a fresh clean audit. |
 
 ## Privacy and release limits

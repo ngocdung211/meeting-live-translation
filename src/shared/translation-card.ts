@@ -379,6 +379,7 @@ const readingKeys = ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const;
 const HAN_CHAR_RE = /\p{Script=Han}/u;
 
 function isTraditionalChineseUi(win: Window, locale?: UiLocale): boolean {
+  if (locale === 'zh-TW') return true;
   const lang = win.navigator?.language || (typeof navigator !== 'undefined' ? navigator.language : '');
   return locale === 'en' && /^zh-(TW|HK|MO|Hant)(-|$)/i.test(lang);
 }

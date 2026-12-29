@@ -70,6 +70,7 @@ function setupSidePanelEnvironment(options: StubOptions = {}) {
     }
   });
 
+  const createTab = vi.fn(async () => ({ id: 99 }));
   vi.stubGlobal('chrome', {
     storage: {
       local: {
@@ -93,6 +94,7 @@ function setupSidePanelEnvironment(options: StubOptions = {}) {
       }
     },
     tabs: {
+      create: createTab,
       onActivated: { addListener: (cb: () => void) => tabActivatedListeners.push(cb) },
       onUpdated: { addListener: () => {} }
     },
@@ -106,6 +108,7 @@ function setupSidePanelEnvironment(options: StubOptions = {}) {
   return {
     store,
     sendMessage,
+    createTab,
     setSiteState: (next: typeof siteState) => {
       siteState = next;
     },
@@ -352,24 +355,50 @@ describe('Side Panel Current Site Bar & Workspace', () => {
   });
 });
 
-it('lets a beginner skip and revisit quick-start without redirecting to a removed Dictionary tab', async () => {
+it('shows header guide button, upgraded 3-step quick-start checklist, inline 顶美 preview toggle, and skip/reopen flow', async () => {
   vi.useFakeTimers();
   const env = setupSidePanelEnvironment();
   document.body.innerHTML = loadSidePanelHtml();
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
 
+  // Header ? button opens guide.html
+  const headerGuideBtn = document.getElementById('btn-open-guide') as HTMLButtonElement;
+  expect(headerGuideBtn).not.toBeNull();
+  headerGuideBtn.click();
+  expect(env.createTab).toHaveBeenCalledWith({
+    url: 'chrome-extension://test/guide.html',
+    active: true
+  });
+
+  // Upgraded 3-step checklist inside #quick-start
   const guide = document.querySelector<HTMLDetailsElement>('#quick-start')!;
   expect(guide.open).toBe(true);
+  expect(guide.querySelectorAll('.quick-checklist li').length).toBe(3);
+
+  // Toggle inline 顶美 Gemini preview card
+  const previewBtn = document.getElementById('quick-preview-toggle') as HTMLButtonElement;
+  const previewCard = document.getElementById('quick-dingmei-preview')!;
+  expect(previewCard.hidden).toBe(true);
+  previewBtn.click();
+  expect(previewCard.hidden).toBe(false);
+  expect(previewCard.textContent).toContain('然后他们管这种叫“顶美”');
+  expect(previewCard.textContent).toContain('đỉnh của chóp');
+  expect(previewCard.textContent).toContain('đẹp hết nước chấm');
+  expect(previewBtn.getAttribute('aria-expanded')).toBe('true');
+
+  // Primary launcher button opens guide.html
+  document.getElementById('quick-open-guide')!.click();
+  expect(env.createTab).toHaveBeenCalledTimes(2);
+
+  // Skip closes and summary reopens
   document.getElementById('quick-skip')!.click();
   expect(guide.open).toBe(false);
   guide.querySelector('summary')!.click();
   expect(guide.open).toBe(true);
-  expect(() => document.getElementById('quick-word')?.click()).not.toThrow();
-  await vi.advanceTimersByTimeAsync(0);
+
   expect(document.getElementById('top-panel-dictionary')).toBeNull();
   expect(document.getElementById('top-tab-live')?.getAttribute('aria-selected')).toBe('true');
-  expect(env.sendMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'INJECT_DEMO_CAPTIONS' }));
 });
 
 describe('Side Panel NotebookLM Export Status', () => {

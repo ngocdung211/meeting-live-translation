@@ -75,8 +75,8 @@ function mustStayLocal(segment: TranscriptSegment, settings: ExtensionSettings):
 }
 
 const STANDALONE_DEMO_SAMPLES: ReadonlyArray<{
-  speaker: Record<UiLocale, string>;
-  translation: Record<UiLocale, string>;
+  speaker: Record<'vi' | 'en', string>;
+  translation: Record<'vi' | 'en', string>;
   text: string;
 }> = [
   {

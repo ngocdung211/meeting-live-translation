@@ -71,6 +71,14 @@ fs.copyFileSync(
   path.join(rootDir, 'src/offscreen/offscreen.html'),
   path.join(distDir, 'offscreen.html')
 );
+fs.copyFileSync(
+  path.join(rootDir, 'src/guide/guide.html'),
+  path.join(distDir, 'guide.html')
+);
+fs.copyFileSync(
+  path.join(rootDir, 'src/guide/guide.css'),
+  path.join(distDir, 'guide.css')
+);
 
 const define = {
   __DUNO_WORKER_ORIGIN__: JSON.stringify(hostedOrigin),
@@ -107,6 +115,15 @@ await Promise.all([
     target: 'chrome120',
     define,
     outfile: `${outDirName}/mic-permission.js`
+  }),
+  esbuild.build({
+    entryPoints: ['src/guide/guide.ts'],
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'chrome120',
+    define,
+    outfile: `${outDirName}/guide.js`
   }),
   esbuild.build({
     entryPoints: ['src/content-meet/index.ts'],

@@ -18,11 +18,8 @@ import {
 } from '../shared/types';
 import { createCurrentSiteBar } from './current-site-bar';
 import { applyUiLocaleDom, languageLabel } from './i18n';
-import {
-  createLiveCaptionsTab,
-  groupSegmentsForReading,
-  safeCopyText
-} from './live-captions-view';
+import { createLiveCaptionsTab, groupSegmentsForReading, safeCopyText } from './live-captions-view';
+import { setupQuickStartView } from './quick-start-view';
 import { createSettingsView, sortNotebooksForPicker } from './settings-view';
 import { TranslateTabController } from './translate-view';
 import { createVocabularyTab } from './vocabulary-view';
@@ -258,23 +255,11 @@ export async function bootstrapSidePanel(): Promise<void> {
     () => liveTab.updateExportButtonsState()
   );
   document.getElementById('btn-ui-lang')?.addEventListener('click', async () => {
-    const nextLocale: UiLocale = store.getLocale() === 'en' ? 'vi' : 'en';
+    const nextLocale: UiLocale = store.getLocale() === 'vi' ? 'en' : 'vi';
     await saveSettings({ uiLocale: nextLocale });
   });
 
-  const guide = document.querySelector<HTMLDetailsElement>('#quick-start');
-  if (guide) {
-    const preference = 'dunoQuickStartClosed';
-    guide.open = !localStorage.getItem(preference);
-    guide.addEventListener('toggle', () => {
-      if (guide.open) localStorage.removeItem(preference);
-      else localStorage.setItem(preference, '1');
-    });
-    document.getElementById('quick-skip')?.addEventListener('click', () => {
-      guide.open = false;
-      guide.querySelector('summary')?.focus();
-    });
-  }
+  const quickStartView = setupQuickStartView(store);
   vocabularyTab.setup();
   liveTab.setup();
   settingsView.setup();
@@ -298,6 +283,7 @@ export async function bootstrapSidePanel(): Promise<void> {
       const nextLocale = next.uiLocale || 'vi';
       applyUiLocaleDom(nextLocale);
       populateLanguageDropdowns(next);
+      quickStartView.applyLocale(nextLocale);
       for (const tab of tabs) {
         tab.onLocaleChanged?.(nextLocale);
       }

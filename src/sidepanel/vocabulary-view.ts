@@ -108,19 +108,21 @@ export function renderVocabularyList(
 
     titleWrap.appendChild(wordRow);
 
-    if (item.pinyin || item.hanViet) {
+    const showPinyin = settings.cardPinyin !== false && item.pinyin;
+    const showHanViet = settings.cardHanViet === true && item.hanViet;
+    if (showPinyin || showHanViet) {
       const readingRow = doc.createElement('div');
       readingRow.className = 'vocab-reading-row';
-      if (item.pinyin) {
+      if (showPinyin) {
         const pyEl = doc.createElement('span');
         pyEl.className = 'vocab-pinyin';
-        pyEl.textContent = item.pinyin;
+        pyEl.textContent = showPinyin;
         readingRow.appendChild(pyEl);
       }
-      if (item.hanViet) {
+      if (showHanViet) {
         const hvEl = doc.createElement('span');
         hvEl.className = 'vocab-hanviet';
-        hvEl.textContent = `Hán Việt: ${item.hanViet}`;
+        hvEl.textContent = (zh ? '漢越音：' : 'Hán Việt: ') + showHanViet;
         readingRow.appendChild(hvEl);
       }
       titleWrap.appendChild(readingRow);
@@ -307,6 +309,8 @@ export function createVocabularyTab(
   let vocabItems: VocabularyItem[] = [];
   let vocabSearchQuery = '';
   let vocabLoaded = false;
+  let revision = 0;
+  let loadState: 'idle' | 'loading' | 'failed' = 'idle';
   let vocabDirty = true;
   let vocabNeedsRender = false;
   let pendingVocabImport: {
@@ -317,6 +321,23 @@ export function createVocabularyTab(
   } | null = null;
 
   const isEn = () => store.getLocale() === 'en';
+  const localize = (zh: string, en: string, vi: string) =>
+    usesTraditionalChinese(store.getLocale()) ? zh : isEn() ? en : vi;
+
+  const renderLoadStatus = (): void => {
+    const failed = loadState === 'failed';
+    const loading = loadState === 'loading';
+    const message = failed
+      ? localize('無法載入已儲存的字詞。', 'Couldn’t load your saved words.', 'Không thể tải từ đã lưu.')
+      : loading ? localize('正在載入已儲存的字詞…', 'Loading saved words…', 'Đang tải từ đã lưu…') : '';
+    showVocabularyNotice(document.getElementById('vocab-load-status'), message, failed ? 'warn' : 'info');
+    document.getElementById('btn-vocab-retry')?.classList.toggle('hidden', !failed);
+    const list = document.getElementById('vocab-list');
+    list?.setAttribute('aria-busy', String(loading));
+    // Keep previously loaded cards readable, but don't claim a stale total or empty list.
+    document.getElementById('vocab-count-badge')?.classList.toggle('hidden', !vocabLoaded || failed || loading);
+    list?.querySelector('#vocab-empty-state')?.classList.toggle('hidden', failed || loading);
+  };
 
   const render = (): void => {
     const listContainer = document.getElementById('vocab-list');
@@ -334,13 +355,13 @@ export function createVocabularyTab(
       ? vocabItems.filter((item) => matchesVocabularyQuery(item, vocabSearchQuery))
       : vocabItems;
 
-    if (badgeEl) {
+    if (badgeEl && vocabLoaded) {
       badgeEl.textContent = vocabSearchQuery.trim()
         ? `${filtered.length}/${vocabItems.length}`
         : String(vocabItems.length);
     }
 
-    if (listContainer) {
+    if (listContainer && vocabLoaded) {
       renderVocabularyList(listContainer, filtered, vocabItems.length, vocabSearchQuery, {
         getSettings: () => store.getSettings(),
         noticeEl,
@@ -352,6 +373,8 @@ export function createVocabularyTab(
         }
       });
     }
+
+    renderLoadStatus();
 
     if (previewEl) {
       renderVocabularyImportPreview(
@@ -375,8 +398,13 @@ export function createVocabularyTab(
   };
 
   const refresh = async (): Promise<void> => {
+    const request = ++revision;
+    loadState = 'loading';
+    renderLoadStatus();
     const res = await chrome.runtime.sendMessage({ type: 'VOCABULARY_LIST' }).catch(() => null);
+    if (request !== revision) return;
     if (res?.ok && Array.isArray(res.items)) {
+      loadState = 'idle';
       vocabItems = res.items as VocabularyItem[];
       vocabLoaded = true;
       vocabDirty = false;
@@ -393,13 +421,10 @@ export function createVocabularyTab(
       } else {
         vocabNeedsRender = true;
       }
-    } else if (store.getActiveTab() === 'vocabulary') {
-      const message = isEn()
-        ? 'Your saved words could not be loaded. Try reopening this panel.'
-        : usesTraditionalChinese(store.getLocale())
-          ? '無法載入已儲存的字詞。請重新開啟側邊面板再試一次。'
-          : 'Không thể tải từ đã lưu. Hãy mở lại bảng bên để thử lại.';
-      showVocabularyNotice(document.getElementById('vocab-status-notice'), message, 'warn');
+    } else {
+      vocabDirty = true;
+      loadState = 'failed';
+      renderLoadStatus();
     }
   };
 
@@ -410,6 +435,11 @@ export function createVocabularyTab(
     if (res?.ok && res.removed) {
       vocabItems = vocabItems.filter((item) => item.id !== id);
       render();
+      if (loadState === 'loading') void refresh();
+    } else {
+      showVocabularyNotice(document.getElementById('vocab-status-notice'),
+        localize('無法刪除此字詞，請再試一次。', 'Couldn’t remove this word. Try again.',
+          'Không thể xóa từ này. Hãy thử lại.'), 'warn');
     }
   };
 
@@ -422,7 +452,7 @@ export function createVocabularyTab(
     if (!res?.ok || typeof res.content !== 'string') {
       showVocabularyNotice(
         noticeEl,
-        en ? 'Could not export vocabulary right now.' : 'Không thể xuất sổ từ vựng lúc này.',
+        localize('目前無法匯出單字本。', 'Could not export vocabulary right now.', 'Không thể xuất sổ từ vựng lúc này.'),
         'warn'
       );
       return;
@@ -465,7 +495,7 @@ export function createVocabularyTab(
       render();
       showVocabularyNotice(
         noticeEl,
-        String(res?.error || (en ? 'Import failed.' : 'Nhập dữ liệu thất bại.')),
+        localize('匯入失敗，請檢查檔案後再試一次。', 'Import failed. Check the file and try again.', 'Nhập dữ liệu thất bại. Hãy kiểm tra tệp và thử lại.'),
         'warn'
       );
       return;
@@ -495,6 +525,7 @@ export function createVocabularyTab(
       const chkCaptureUrl = document.getElementById('chk-vocab-capture-url') as HTMLInputElement | null;
       const noticeEl = document.getElementById('vocab-status-notice');
 
+      document.getElementById('btn-vocab-retry')?.addEventListener('click', () => void refresh());
       searchInp?.addEventListener('input', () => {
         vocabSearchQuery = searchInp.value || '';
         render();
@@ -514,7 +545,6 @@ export function createVocabularyTab(
       importFileInp?.addEventListener('change', async () => {
         const file = importFileInp.files?.[0];
         if (!file) return;
-        const en = isEn();
         try {
           const content = await file.text();
           const format = detectVocabularyImportFormat(file.name, content);
@@ -531,7 +561,7 @@ export function createVocabularyTab(
           pendingVocabImport = null;
           showVocabularyNotice(
             noticeEl,
-            en ? 'Could not read the selected file.' : 'Không thể đọc tệp đã chọn.',
+            localize('無法讀取所選檔案。', 'Could not read the selected file.', 'Không thể đọc tệp đã chọn.'),
             'warn'
           );
           render();
@@ -547,8 +577,6 @@ export function createVocabularyTab(
     render,
     onActivate(): void {
       if (!vocabLoaded || vocabDirty) {
-        // Show the empty/loading shell while storage responds. If it fails, the
-        // status notice above tells the user how to recover.
         render();
         void refresh();
       } else if (vocabNeedsRender) {
@@ -564,7 +592,8 @@ export function createVocabularyTab(
       if (store.getActiveTab() === 'vocabulary') {
         vocabNeedsRender = false;
         render();
-      } else if (next.uiLocale !== prev.uiLocale && vocabLoaded) {
+      } else if (vocabLoaded && (next.uiLocale !== prev.uiLocale ||
+          next.cardHanViet !== prev.cardHanViet || next.cardPinyin !== prev.cardPinyin)) {
         vocabNeedsRender = true;
       }
     },
@@ -581,6 +610,7 @@ export function createVocabularyTab(
         if (store.getActiveTab() === 'vocabulary') {
           void refresh();
         } else {
+          ++revision;
           vocabDirty = true;
         }
       }

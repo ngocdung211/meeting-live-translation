@@ -176,11 +176,20 @@ describe('Side Panel Vocabulary tab', () => {
     expect(listEl.querySelectorAll('.vocab-card')).toHaveLength(2);
     expect(document.getElementById('vocab-count-badge')?.textContent).toBe('2');
     expect(listEl.textContent).toContain('潛力');
-    expect(listEl.textContent).toContain('tiềm lực');
+    expect(listEl.querySelector('.vocab-pinyin')?.textContent).toBe('qián lì');
+    expect(listEl.querySelector('.vocab-hanviet')).toBeNull();
+    expect(listEl.textContent).not.toContain('tiềm lực');
     expect(listEl.textContent).toContain('這個市場很有潛力。');
 
     // Offline search filters across Simplified/Traditional, Pinyin, Hán Việt, meaning
     const searchInp = document.getElementById('inp-vocab-search') as HTMLInputElement;
+    // Hiding a reading must not discard it from the saved word or search index.
+    searchInp.value = 'tiềm lực';
+    searchInp.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(listEl.querySelectorAll('.vocab-card')).toHaveLength(1);
+    expect(listEl.textContent).toContain('潛力');
+    expect(document.getElementById('vocab-count-badge')?.textContent).toBe('1/2');
+
     searchInp.value = 'yin hang';
     searchInp.dispatchEvent(new Event('input', { bubbles: true }));
     expect(listEl.querySelectorAll('.vocab-card')).toHaveLength(1);

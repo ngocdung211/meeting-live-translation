@@ -1230,7 +1230,7 @@
           placeholder="Tìm từ vựng (chữ Hán, Pinyin, Hán Việt, nghĩa)..."
           autocomplete="off"
         />
-        <span id="vocab-count-badge" class="badge">0</span>
+        <span id="vocab-count-badge" class="badge hidden"></span>
       </div>
 
       <div class="vocab-controls-card card">
@@ -1268,6 +1268,8 @@
         data-i18n-aria="vocabImportPreviewAria"
       ></div>
 
+      <div id="vocab-load-status" class="vocab-notice hidden" role="status"></div>
+      <button id="btn-vocab-retry" type="button" class="btn btn-sm hidden" data-i18n="btnRetry">Retry</button>
       <div id="vocab-list" class="vocab-list"></div>
     </section>
 

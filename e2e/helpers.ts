@@ -63,7 +63,7 @@ export interface ExtensionTestContext {
  * and blocks/records any unexpected remote network requests.
  */
 export async function launchExtensionContext(
-  options: { distDir?: string; prefix?: string; preGrantOrigins?: string[] } = {}
+  options: { distDir?: string; prefix?: string; preGrantOrigins?: string[]; locale?: string } = {}
 ): Promise<ExtensionTestContext> {
   const sourceDistDir = options.distDir ?? DIST_DIR;
   if (!fs.existsSync(path.join(sourceDistDir, 'manifest.json'))) {
@@ -93,7 +93,9 @@ export async function launchExtensionContext(
   const context = await chromium.launchPersistentContext(userDataDir, {
     channel: 'chromium',
     headless: true,
+    locale: options.locale,
     args: [
+      ...(options.locale ? ['--lang=' + options.locale] : []),
       `--disable-extensions-except=${distDir}`,
       `--load-extension=${distDir}`
     ]

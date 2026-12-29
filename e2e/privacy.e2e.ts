@@ -300,12 +300,67 @@ test('a stalled language pack can be cancelled without losing the passage', asyn
   }
 });
 
+test('a failed vocabulary refresh after import never claims the list is empty', async () => {
+  const ext = await launchExtensionContext({ locale: 'zh-TW' });
+  try {
+    await ext.context.setOffline(true);
+    const page = await ext.context.newPage();
+    await page.setViewportSize({ width: 340, height: 720 });
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-vocabulary').click();
+    const empty = page.locator('#vocab-empty-state');
+    const count = page.locator('#vocab-count-badge');
+    await expect(empty).toBeVisible();
+    await expect(count).toHaveText('0');
+    await page.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      let failed = true;
+      window.addEventListener('restore-reads', () => { failed = false; });
+      Object.assign(chrome.runtime, {
+        sendMessage(message: { type: string }) {
+          if (failed && message.type === 'VOCABULARY_LIST') return Promise.resolve({ ok: false });
+          return send(message);
+        }
+      });
+    });
+    const choose = page.waitForEvent('filechooser');
+    await page.locator('#btn-vocab-import-choose').click();
+    await (await choose).setFiles({
+      name: 'study.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('word,pinyin,meaning\n學習,xué xí,study')
+    });
+    await page.locator('#btn-vocab-import-confirm').click();
+    const status = page.locator('#vocab-load-status');
+    await expect(status).toContainText('無法載入已儲存的字詞');
+    await expect(empty).toBeHidden();
+    await expect(count).toBeHidden();
+    await expect(page.locator('#btn-vocab-retry')).toHaveText('再試一次');
+    await page.locator('#btn-ui-lang').click();
+    await expect(status).toContainText('Không thể tải từ đã lưu');
+    await expect(page.locator('#btn-vocab-retry')).toHaveText('Thử lại');
+    await expect(empty).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event('restore-reads')));
+    await page.locator('#btn-vocab-retry').click();
+    await expect(page.locator('.vocab-card')).toContainText('學習');
+    await expect(count).toHaveText('1');
+    await expect(count).toBeVisible();
+    await expect(status).toBeHidden();
+    expect(ext.remoteRequests).toEqual([]);
+  } finally {
+    await ext.close();
+  }
+});
+
 test('offline vocabulary survives export, deletion, reimport and reopening', async () => {
   const ext = await launchExtensionContext();
   try {
     await ext.context.setOffline(true);
     const page = await ext.context.newPage();
     await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-settings').click();
+    const mode = page.locator('#sel-page-translation-mode');
+    await mode.selectOption('local_only');
+    await expect(mode).toBeEnabled();
     await page.locator('#top-tab-vocabulary').click();
     const cards = page.locator('#vocab-list .vocab-card');
     const importFile = async (name: string, mimeType: string, buffer: Buffer) => {
@@ -319,6 +374,40 @@ test('offline vocabulary survives export, deletion, reimport and reopening', asy
     const csv = 'word,traditional,simplified,pinyin,hanViet,meaning,contextSentence\n' +
       '學習,學習,学习,xué xí,học tập,học tập,我每天學習。';
     await importFile('study.csv', 'text/csv', Buffer.from(csv));
+    await page.setViewportSize({ width: 340, height: 720 });
+    await page.reload();
+    await page.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      let first = true;
+      Object.assign(chrome.runtime, {
+        sendMessage(message: { type: string }) {
+          if (first && message.type === 'VOCABULARY_LIST') {
+            first = false;
+            return new Promise((_, reject) =>
+              window.addEventListener('fail-read', () => reject(new Error('fixture')), { once: true }));
+          }
+          return send(message);
+        }
+      });
+    });
+    await page.locator('#top-tab-vocabulary').click();
+    await expect(page.locator('#vocab-empty-state')).toBeHidden();
+    await expect(page.locator('#vocab-count-badge')).toBeHidden();
+    const status = page.locator('#vocab-load-status');
+    await expect(status).toHaveText('Loading saved words…');
+    await expect(page.locator('#vocab-list')).toHaveAttribute('aria-busy', 'true');
+    await page.evaluate(() => window.dispatchEvent(new Event('fail-read')));
+    await expect(status).toHaveText('Couldn’t load your saved words.');
+    await expect(page.locator('#vocab-list')).toHaveAttribute('aria-busy', 'false');
+    const retry = page.locator('#btn-vocab-retry');
+    await expect(retry).toBeVisible();
+    await expect(page.locator('#vocab-empty-state')).toBeHidden();
+    await retry.click();
+    await expect(cards).toContainText('學習');
+    await expect(status).toBeHidden();
+    await expect(retry).toBeHidden();
+    await expect(page.locator('#vocab-count-badge')).toHaveText('1');
+    await expect(cards.locator('.vocab-hanviet')).toHaveCount(0);
     for (const format of ['json', 'csv']) {
       const downloading = page.waitForEvent('download');
       await page.locator('#btn-vocab-export-' + format).click();
@@ -335,6 +424,19 @@ test('offline vocabulary survives export, deletion, reimport and reopening', asy
       await expect(cards).toHaveCount(1);
       await expect(cards).toContainText('xué xí');
     }
+    await page.locator('#top-tab-settings').click();
+    await page.locator('.reading-tabs button[data-view="card"]').click();
+    await expect(mode).toHaveValue('local_only');
+    await page.locator('#view-py').uncheck();
+    await page.locator('#view-hv').check();
+    await expect(page.locator('#view-hv')).toBeChecked();
+    await page.locator('#top-tab-vocabulary').click();
+    await expect(cards.locator('.vocab-hanviet')).toContainText('học tập');
+    await expect(cards.locator('.vocab-pinyin')).toHaveCount(0);
+    await page.reload();
+    await page.locator('#top-tab-vocabulary').click();
+    await expect(cards.locator('.vocab-hanviet')).toContainText('học tập');
+    await expect(cards.locator('.vocab-pinyin')).toHaveCount(0);
     expect(ext.remoteRequests).toEqual([]);
   } finally {
     await ext.close();
@@ -400,16 +502,12 @@ test('failed pack setup keeps a direct local retry and the original text', async
 });
 
 test('Traditional Chinese first use localizes the language pair, study settings and empty vocabulary', async () => {
-  const { chromium } = await import('@playwright/test');
-  const { DIST_DIR } = await import('./helpers');
-  const context = await chromium.launchPersistentContext('', {
-    channel: 'chromium', locale: 'zh-TW', viewport: { width: 340, height: 720 },
-    args: ['--lang=zh-TW', '--load-extension=' + DIST_DIR, '--disable-extensions-except=' + DIST_DIR]
-  });
+  const ext = await launchExtensionContext({ locale: 'zh-TW' });
+  const { context } = ext;
   try {
-    await context.route(/^https?:/, route => route.abort());
     const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker');
     const panel = await context.newPage();
+    await panel.setViewportSize({ width: 340, height: 720 });
     await panel.goto(new URL('sidepanel.html', worker.url()).href);
     await expect(panel.locator('#lbl-lang-pair')).toHaveText('繁體中文 → 英文');
     await panel.locator('#quick-word').click();
@@ -459,7 +557,7 @@ test('Traditional Chinese first use localizes the language pair, study settings 
     await expect(panel.locator('#inp-translate-source')).toHaveValue('晴天。');
     expect(await panel.evaluate(() => document.documentElement.scrollWidth)).toBe(340);
   } finally {
-    await context.close();
+    await ext.close();
   }
 });
 

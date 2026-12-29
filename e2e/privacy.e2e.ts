@@ -117,6 +117,7 @@ for (const deadline of [5000, 12000]) {
             targetLang: 'en',
             pageTranslationMode: 'ai_first',
             pageHostedConsent: true,
+            pageConsentOrigin: 'https://fixture.workers.dev',
             pageOnlineConsent: true,
             hostedAiBaseUrl: 'https://stale.workers.dev'
           }
@@ -184,6 +185,9 @@ test('offline first use keeps built-in word lookup available without a key', asy
     const configured = await panel.evaluate(() => chrome.runtime.getManifest().host_permissions
       ?.some((origin: string) => origin.endsWith('.workers.dev/*')));
     if (!configured) {
+      const label = panel.locator('label[for="caption-online-consent"]');
+      await expect(label).toContainText('Google Translate');
+      await expect(label).not.toContainText(/Duno|Gemini/);
       await expect(panel.locator('#hosted-unavailable')).toBeVisible();
       await expect(panel.locator('#page-hosted-consent')).toBeDisabled();
       await expect(panel.locator('#sel-translation-mode')).toHaveValue('google_free');
@@ -695,6 +699,56 @@ test('revoking Google permission cancels an unknown word lookup without a mirror
     await expect.poll(events, { timeout: 3000 }).toEqual(['translate.googleapis.com', 'aborted']);
     expect((await lookup).ok).toBe(false);
     expect(await events()).toHaveLength(2);
+  } finally {
+    await ext.close();
+  }
+});
+
+test('a changed hosted destination requires separate new page and caption permissions', async () => {
+  const ext = await launchHostedFixture();
+  try {
+    const worker = ext.context.serviceWorkers()[0];
+    await worker.evaluate(async () => {
+      const local = chrome.storage.local;
+      const { mbt_settings_v1 } = await local.get('mbt_settings_v1');
+      await local.set({ mbt_settings_v1: {
+        ...mbt_settings_v1, pageTranslationMode: 'ai_first', pageOnlineConsent: false,
+        pageHostedConsent: true, pageConsentOrigin: 'https://previous.workers.dev',
+        captionOnlineConsent: true, captionConsentOrigin: ''
+      } });
+      const original = globalThis.fetch;
+      const hosts: string[] = [];
+      Object.assign(globalThis, { hosts });
+      globalThis.fetch = async (input, init) => {
+        if (String(input).startsWith('chrome-extension:')) return original(input, init);
+        hosts.push(new URL(String(input)).hostname);
+        return Response.json({ ok: true, translatedText: 'A sunny day.' });
+      };
+    });
+    const hosts = () => worker.evaluate(() => (globalThis as any).hosts);
+    const page = await ext.context.newPage();
+    await page.goto(`chrome-extension://${ext.extensionId}/sidepanel.html`);
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '晴天。');
+    await page.locator('#btn-translate-local').click();
+    await expect(page.locator('#translate-error-box:visible,#translate-download-prompt:visible,#translate-result-card:visible').first()).toBeVisible();
+    expect(await hosts()).toEqual([]);
+    await page.locator('#top-tab-settings').click();
+    const hosted = page.locator('#page-hosted-consent');
+    const caption = page.locator('#caption-online-consent');
+    await expect(hosted).not.toBeChecked();
+    await expect(caption).not.toBeChecked();
+    await hosted.check();
+    await expect(caption).toBeEnabled();
+    await page.reload();
+    await page.locator('#top-tab-settings').click();
+    await expect(hosted).toBeChecked();
+    await expect(caption).not.toBeChecked();
+    await page.locator('#top-tab-translate').click();
+    await page.fill('#inp-translate-source', '今天是晴天。');
+    await page.locator('#btn-translate-local').click();
+    await expect(page.locator('#translate-output-text')).toHaveText('A sunny day.');
+    expect(await hosts()).toEqual(['fixture.workers.dev']);
   } finally {
     await ext.close();
   }

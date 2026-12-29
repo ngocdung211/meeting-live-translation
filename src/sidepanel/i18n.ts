@@ -1,3 +1,4 @@
+import { HOSTED_AI_UNCONFIGURED } from '../shared/types';
 import type { ReadingMode, UiLocale } from '../shared/types';
 
 export type Locale = UiLocale;
@@ -17,7 +18,7 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     summaryUnavailable: 'Chưa có tóm tắt. Bạn vẫn có thể lưu phụ đề.',
     consentSaveError: 'Không lưu được thay đổi. Quyền trước đó có thể vẫn còn hiệu lực. Hãy thử lại trước khi tiếp tục.',
     onlinePrivacy: 'Duno dùng mã cài đặt ngẫu nhiên để giới hạn lượt dịch. Google có thể cho người đánh giá xem nội dung gửi đến Gemini miễn phí. Không gửi dữ liệu cá nhân hay bí mật.',
-    captionOnlineConsent: 'Cho phép Google Dịch và Duno (Google Gemini) tự động dịch phụ đề mới và nhận ngữ cảnh trên các trang hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
+    captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? 'Cho phép Google Dịch tự động dịch phụ đề mới trên các trang được hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.' : 'Cho phép Google Dịch và Duno (Google Gemini) tự động dịch phụ đề mới và nhận ngữ cảnh trên các trang hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
     pageHostedConsent: 'Cho phép Duno gửi văn bản, bối cảnh và thuật ngữ tới Google Gemini để dịch hoặc giải thích, kể cả khi dịch vụ khác gặp lỗi. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
     siteLabel: 'Trang:',
     siteUnsupported: 'Trang trình duyệt (không hỗ trợ)',
@@ -340,7 +341,7 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     summaryUnavailable: 'Summaries are unavailable. You can still save captions.',
     consentSaveError: 'Could not save this change. Previous permissions may still apply. Try again before continuing.',
     onlinePrivacy: 'Duno uses a random installation ID to limit requests. Google reviewers may see text sent to unpaid Gemini. Keep personal and confidential content offline.',
-    captionOnlineConsent: 'Allow Google Translate and Duno (Google Gemini) to automatically translate new captions and receive context on supported sites. Use public content only. Uncheck to stop.',
+    captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? 'Allow Google Translate to automatically translate new captions on supported sites. Use public content only. Uncheck to stop.' : 'Allow Google Translate and Duno (Google Gemini) to automatically translate new captions and receive context on supported sites. Use public content only. Uncheck to stop.',
     pageHostedConsent: 'Allow Duno to send text, context and glossary to Google Gemini for translations and explanations, even if another service fails. Use public text only. Uncheck to stop.',
     siteLabel: 'Site:',
     siteUnsupported: 'Open a web page',
@@ -701,7 +702,7 @@ const traditional: Record<string, string> = {
   hostedUnavailable: '此版本尚未提供 Duno 的 AI 服務。您可以在裝置上翻譯，或允許使用 Google 翻譯。',
   consentSaveError: '無法儲存這項變更，先前的權限可能仍然有效。請先重試再繼續。',
   onlinePrivacy: 'Duno 使用隨機安裝識別碼限制使用次數。Google 審查人員可能會查看傳送至免費 Gemini 服務的文字。請勿傳送個人資料或機密內容。',
-  captionOnlineConsent: '允許 Google 翻譯和 Duno 的 Google Gemini 服務自動翻譯支援網站上的新字幕。請只使用公開內容或範例。取消勾選即可停止。',
+  captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? '允許 Google 翻譯自動翻譯支援網站上的新字幕。請只使用公開內容。取消勾選即可停止。' : '允許 Google 翻譯和 Duno 的 Google Gemini 服務自動翻譯支援網站上的新字幕。請只使用公開內容或範例。取消勾選即可停止。',
   captionLocalOnly: '已啟用裝置內翻譯，新字幕會留在此裝置上。',
   summaryPrompt: '要將這份逐字稿（含僅儲存在此裝置的字幕）傳送給 Duno 和 Google Gemini 產生摘要嗎？會議較長時，Duno 只會傳送部分摘錄。Google 審查人員可能會查看內容。請只使用公開資料。',
   summaryUnavailable: '目前無法產生摘要，仍可儲存字幕。', summaryWorking: '正在整理摘要…',

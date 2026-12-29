@@ -146,6 +146,8 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
 
 const productionBuild = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__;
 
+const workerOrigin = typeof __DUNO_WORKER_ORIGIN__ === 'string' ? __DUNO_WORKER_ORIGIN__ : '';
+
 export async function getSettings(): Promise<ExtensionSettings> {
   return runtimeSettings(await readStoredSettings());
 }
@@ -157,6 +159,9 @@ function runtimeSettings(stored: ExtensionSettings): ExtensionSettings {
     settings.geminiApiKey = '';
     delete settings.geminiKeys;
     delete settings.groqApiKey;
+    // A previous release may have used another provider or Google Translate alone.
+    if (workerOrigin && stored.pageConsentOrigin !== workerOrigin) settings.pageHostedConsent = false;
+    if (workerOrigin && stored.captionConsentOrigin !== workerOrigin) settings.captionOnlineConsent = false;
   }
   // Never revive a previous build's destination when the release has no endpoint.
   if (typeof __DUNO_WORKER_ORIGIN__ === 'string') {
@@ -284,6 +289,14 @@ export function saveSettings(partial: Partial<ExtensionSettings>): Promise<Exten
       delete changes.geminiKeys;
       delete changes.groqApiKey;
       delete changes.hostedAiBaseUrl;
+      delete changes.pageConsentOrigin;
+      delete changes.captionConsentOrigin;
+      if (changes.pageHostedConsent !== undefined) {
+        changes.pageConsentOrigin = changes.pageHostedConsent ? workerOrigin : '';
+      }
+      if (changes.captionOnlineConsent !== undefined) {
+        changes.captionConsentOrigin = changes.captionOnlineConsent ? workerOrigin : '';
+      }
     }
     const next = { ...current, ...changes };
     if (changes.geminiKeys) {

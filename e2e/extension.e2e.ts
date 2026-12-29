@@ -1139,6 +1139,7 @@ test.describe('Unpacked Chrome Extension Smoke/E2E Suite', () => {
             pageTranslationMode: 'ai_first',
             pageOnlineConsent: true,
             pageHostedConsent: true,
+            pageConsentOrigin: 'https://fixture.workers.dev',
             pageTranslationIncludeStudy: true,
             pageTranslationCacheEnabled: false,
             localOnlySites: []

@@ -220,6 +220,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
     const pagePolicyChanged = [
       'pageOnlineConsent',
       'pageHostedConsent',
+      'pageConsentOrigin',
       'localOnlySites',
       'siteBlacklist',
       'pageTranslationMode'
@@ -230,7 +231,7 @@ chrome.storage?.onChanged?.addListener((changes, area) => {
       cancelActiveTranslations();
       cancelOnlineLookups();
     }
-    const captionPolicyChanged = ['captionOnlineConsent', 'localOnlySites', 'siteBlacklist'].some(
+    const captionPolicyChanged = ['captionOnlineConsent', 'captionConsentOrigin', 'localOnlySites', 'siteBlacklist'].some(
       (key) => JSON.stringify(change.oldValue?.[key]) !== JSON.stringify(change.newValue?.[key])
     ) || (change.oldValue?.pageTranslationMode === 'local_only') !==
       (change.newValue?.pageTranslationMode === 'local_only');

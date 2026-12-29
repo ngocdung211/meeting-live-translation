@@ -74,6 +74,7 @@ export interface HostedTranslateRequest {
   text: string;
   sourceLanguage?: string;
   targetLanguage: string;
+  stream?: boolean;
   includeStudy?: boolean;
   explain?: boolean;
   customContext?: string;
@@ -159,7 +160,7 @@ export async function handleWorkerRequest(
   }
 
   const supportedOperations: HostedAiOperation[] = ['page_translate', 'live_caption', 'meeting_summary'];
-  if (typeof payload.operation !== 'string' || !supportedOperations.includes(payload.operation as HostedAiOperation)) {
+  if (!payload || typeof payload.operation !== 'string' || !supportedOperations.includes(payload.operation as HostedAiOperation)) {
     return jsonResponse({ ok: false, code: 'UNSUPPORTED_OPERATION', error: 'Unsupported operation' }, 400);
   }
   if (typeof payload.model !== 'string' || !GEMINI_MODELS.includes(payload.model)) {
@@ -182,7 +183,7 @@ export async function handleWorkerRequest(
       : DEFAULT_OUTPUT_TOKENS;
 
   const nowFn = options.nowFn ?? Date.now;
-  const deadlineMs = nowFn() + (options.requestTimeoutMs ?? 15_000);
+  const deadlineMs = nowFn() + (options.requestTimeoutMs ?? 11_500);
   const quotaStore = options.quotaStore ?? env.QUOTA_STORE;
 
   const parseLimit = (raw: string | undefined, fallback: number): number => {
@@ -223,7 +224,9 @@ export async function handleWorkerRequest(
   const targetName = getLanguagePromptName(payload.targetLanguage);
   const sourceName = payload.sourceLanguage ? getLanguagePromptName(payload.sourceLanguage) : 'auto-detected';
   const isExplain = payload.explain === true;
+  const stream = payload.stream === true && payload.operation === 'page_translate' && !isExplain;
   const trimmedContext = typeof payload.customContext === 'string' ? payload.customContext.trim().slice(0, 500) : '';
+  const plainTranslation = !isExplain && !payload.includeStudy && payload.operation !== 'meeting_summary';
   const prompt = isExplain
     ? [
         `Explain the meaning, grammar, idioms, and nuance of the following ${sourceName} sentence in ${targetName}.`,
@@ -232,8 +235,10 @@ export async function handleWorkerRequest(
       ].join('\n')
     : [
         `Translate the following ${sourceName} passage into ${targetName}.`,
-        'Return valid JSON with key "translation" (string).',
-        payload.includeStudy
+        stream && payload.includeStudy
+          ? 'Use exact markers on separate lines in order: [TRANSLATION] then natural translation, [VOCAB] then 2–3 lines formatted word (pinyin): meaning, [NUANCE] then implied meaning if present. No markdown. Use the target language for all notes.'
+          : plainTranslation ? 'Return only the translation, without formatting.' : 'Return valid JSON with key "translation" (string).',
+        !stream && payload.includeStudy
           ? 'Optionally include "vocab" (array of {term, reading, meaning}) and "nuance" (string).'
           : '',
         trimmedContext ? `Context:\n${trimmedContext}` : '',
@@ -243,31 +248,42 @@ export async function handleWorkerRequest(
         .join('\n');
 
   const fetchImpl = options.fetchImpl ?? fetch;
-  const requestBody = JSON.stringify({
+  let activeModel = payload.model;
+  const requestBody = () => JSON.stringify({
     ...buildGeminiRequestBody({ userPrompt: prompt, jsonMimeType: !isExplain }),
-    generationConfig: { maxOutputTokens }
+    generationConfig: { maxOutputTokens, temperature: 0.2,
+      ...(activeModel === 'gemini-3.1-flash-lite' ? { thinkingConfig: { thinkingLevel: 'MINIMAL' } } : {}),
+      ...(!stream && !plainTranslation && !isExplain && activeModel.startsWith('gemini-') ? { responseMimeType: 'application/json' } : {})
+    }
   });
 
   let currentKey: string | null = firstKey;
   let attemptCount = 0;
   for (let attempt = 0; attempt < 2 && currentKey; attempt++) {
-    if (attempt > 0 && nowFn() >= deadlineMs) {
+    if (request.signal.aborted || (attempt > 0 && nowFn() >= deadlineMs)) {
       break;
     }
     if (quotaStore && !(await quotaStore.tryConsumeBudget('global', sharedBudgetLimit))) {
       options.onMetric?.({ event: 'ai_request', status: 429, code: 'BUDGET_EXCEEDED', attemptCount, model: payload.model });
       return jsonResponse({ ok: false, code: 'BUDGET_EXCEEDED', error: 'Shared service budget exceeded' }, 429);
     }
+    const remaining = deadlineMs - nowFn();
+    if (remaining <= 0 || request.signal.aborted) break;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    request.signal.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, attempt === 0 && keyPool.length > 1
+      ? Math.min(7000, remaining) : remaining);
     attemptCount++;
     try {
-      const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(payload.model), {
+      const upstreamRes = await fetchImpl(buildGeminiGenerateUrl(activeModel, { stream }), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': currentKey
         },
-        body: requestBody,
-        signal: request.signal
+        body: requestBody(),
+        signal: controller.signal
       });
 
       if (upstreamRes.status === 429) {
@@ -276,8 +292,17 @@ export async function handleWorkerRequest(
       }
 
       if (!upstreamRes.ok) {
-        if (attempt === 0 && isRetryableStatus(upstreamRes.status) && nowFn() < deadlineMs) {
+        const invalidKey = upstreamRes.status === 400 &&
+          (await upstreamRes.json().catch(() => null))?.error?.details?.some?.(
+            (detail: { reason?: string }) => detail.reason === 'API_KEY_INVALID'
+          );
+        if (attempt === 0 && (invalidKey || isRetryableStatus(upstreamRes.status)) && nowFn() < deadlineMs && !request.signal.aborted) {
           const nextKey = pickRandomKey(keyPool, options.randomFn, currentKey);
+          if (stream && upstreamRes.status >= 500 && activeModel === 'gemini-3.1-flash-lite') {
+            activeModel = 'gemma-4-31b-it';
+            currentKey = nextKey ?? currentKey;
+            continue;
+          }
           if (nextKey) {
             currentKey = nextKey;
             continue;
@@ -287,6 +312,9 @@ export async function handleWorkerRequest(
         return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream AI unavailable' }, 502);
       }
 
+      if (stream && upstreamRes.body && upstreamRes.headers.get('content-type')?.includes('text/event-stream')) {
+        return streamText(upstreamRes.body, activeModel);
+      }
       const raw = await upstreamRes.json();
       const rawText = extractGeminiCandidateText(raw);
       if (!rawText) {
@@ -295,11 +323,17 @@ export async function handleWorkerRequest(
       }
       const parsed = parseStructuredAiPageTranslation(rawText);
       let translatedText = parsed?.translatedText?.trim() || '';
-      if (rawText.trim().startsWith('{')) {
+      if (translatedText.startsWith('{')) {
         try {
-          const obj = JSON.parse(rawText) as { translation?: string; translatedText?: string };
+          const obj = JSON.parse(translatedText) as { translation?: string; translatedText?: string; vocab?: Array<{term:string;reading:string;meaning:string}>; nuance?: string };
           const extracted = (obj.translatedText || obj.translation || '').trim();
           if (extracted) translatedText = extracted;
+          if (payload.includeStudy && Array.isArray(obj.vocab)) {
+            parsed.vocab = obj.vocab.filter(v => v && typeof v.term === 'string' &&
+              typeof v.reading === 'string' && typeof v.meaning === 'string').slice(0, 3)
+              .map(v => ({word:v.term, pinyin:v.reading, meaning:v.meaning}));
+          }
+          if (payload.includeStudy && typeof obj.nuance === 'string') parsed.nuance = obj.nuance;
         } catch {
           // Keep parsed fallback
         }
@@ -316,7 +350,7 @@ export async function handleWorkerRequest(
         200
       );
     } catch (err) {
-      if (request.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      if (request.signal.aborted || (!controller.signal.aborted && err instanceof Error && err.name === 'AbortError')) {
         options.onMetric?.({ event: 'ai_request', status: 499, code: 'CANCELLED', attemptCount, model: payload.model });
         return jsonResponse({ ok: false, code: 'CANCELLED', error: 'Request cancelled' }, 499);
       }
@@ -329,6 +363,9 @@ export async function handleWorkerRequest(
       }
       options.onMetric?.({ event: 'ai_request', status: 502, code: 'UPSTREAM_ERROR', attemptCount, model: payload.model });
       return jsonResponse({ ok: false, code: 'UPSTREAM_ERROR', error: 'Upstream request failed' }, 502);
+    } finally {
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort', cancel);
     }
   }
 
@@ -341,3 +378,29 @@ export default {
     return handleWorkerRequest(request, env);
   }
 };
+
+// Forward only generated text, never upstream error details or thought parts.
+function streamText(body: ReadableStream<Uint8Array>, model: string): Response {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = '';
+  function emit(line: string, sink: TransformStreamDefaultController<Uint8Array>) {
+    if (!line.startsWith('data:')) return;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') return;
+    const delta = extractGeminiCandidateText(JSON.parse(data));
+    if (delta) sink.enqueue(encoder.encode(JSON.stringify(delta) + '\n'));
+  }
+  const output = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, sink) {
+      const lines = (pending + decoder.decode(chunk, {stream:true})).split('\n');
+      pending = lines.pop() ?? '';
+      for (const line of lines) emit(line, sink);
+    },
+    flush(sink) { emit(pending + decoder.decode(), sink); }
+  }));
+  return new Response(output, { headers: {
+    'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store, no-transform',
+    'X-Duno-Model': model
+  }});
+}

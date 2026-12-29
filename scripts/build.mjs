@@ -21,7 +21,7 @@ fs.mkdirSync(path.join(distDir, 'icons'), { recursive: true });
 // Copy & transform manifest for target profile
 const baseManifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'public/manifest.json'), 'utf8'));
 const hostPermissions = new Set(baseManifest.host_permissions || []);
-hostPermissions.add('https://*.workers.dev/*');
+if (!isDev) hostPermissions.add('https://duno-ai-worker.caikhoa19.workers.dev/*');
 if (isDev) {
   hostPermissions.add('https://generativelanguage.googleapis.com/*');
 } else {
@@ -58,6 +58,12 @@ fs.copyFileSync(
   path.join(rootDir, 'src/offscreen/offscreen.html'),
   path.join(distDir, 'offscreen.html')
 );
+
+if (!isDev) {
+  const panel = path.join(distDir, 'sidepanel.html');
+  const html = fs.readFileSync(panel, 'utf8');
+  fs.writeFileSync(panel, html.replace(/<div id="gemini-config-group"[\s\S]*?(?=<div id="advanced-ai-group")/, '<div id="model-warning" role="alert"></div>'));
+}
 
 const define = {
   __DEV_BUILD__: isDev ? 'true' : 'false'

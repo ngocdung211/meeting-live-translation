@@ -29,7 +29,9 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(prodManifest.host_permissions).not.toContain('https://generativelanguage.googleapis.com/*');
-    expect(prodManifest.host_permissions).toContain('https://*.workers.dev/*');
+    expect(prodManifest.host_permissions).toContain('https://duno-ai-worker.caikhoa19.workers.dev/*');
+    expect(prodManifest.host_permissions).not.toContain('https://*.workers.dev/*');
+    expect(fs.readFileSync('dist/sidepanel.html','utf8')).not.toContain('id="inp-api-key"');
     expect(prodManifest.host_permissions).toContain('https://meet.google.com/*');
     expect(prodManifest.host_permissions).toContain('https://translate.googleapis.com/*');
 
@@ -52,7 +54,7 @@ describe('Build profiles: production vs development', () => {
     ) as { host_permissions: string[] };
 
     expect(devManifest.host_permissions).toContain('https://generativelanguage.googleapis.com/*');
-    expect(devManifest.host_permissions).toContain('https://*.workers.dev/*');
+    expect(devManifest.host_permissions).not.toContain('https://*.workers.dev/*');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
       version: string;

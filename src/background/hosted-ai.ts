@@ -1,5 +1,6 @@
 import {
   formatPageTranslationError,
+  parseStructuredAiPageTranslation,
   formatPageTranslationProviderLabel,
   type PageTranslationResult,
   type PageTranslationStreamUpdate
@@ -43,11 +44,13 @@ export async function translatePageTextViaHostedAi(
     };
   }
 
-  const model = GEMINI_MODELS[0];
+  const model = 'gemini-3.1-flash-lite';
 
   const controller = new AbortController();
   const timeoutMs = options.totalTimeoutMs ?? HOSTED_AI_TIMEOUT_MS;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const first = options.explain ? undefined : setTimeout(() => controller.abort(), options.firstTokenTimeoutMs ?? 5000);
+  if (options.signal?.aborted) controller.abort();
   const onParentAbort = () => controller.abort();
   options.signal?.addEventListener('abort', onParentAbort, { once: true });
 
@@ -55,6 +58,7 @@ export async function translatePageTextViaHostedAi(
     const trimmedContext = options.customContext?.trim();
     const body: HostedTranslateRequest = {
       operation: 'page_translate',
+      stream: !options.explain,
       model,
       text,
       sourceLanguage: options.sourceLanguage,
@@ -82,7 +86,42 @@ export async function translatePageTextViaHostedAi(
       };
     }
 
-    const data = (await response.json()) as HostedTranslateResponse;
+    let data: HostedTranslateResponse;
+    if (response.body && response.headers.get('content-type')?.includes('application/x-ndjson')) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const actualModel = response.headers.get('X-Duno-Model') || model;
+      let raw = '', pending = '';
+      data = {ok:false};
+      const stop = () => { void reader.cancel().catch(() => {}); };
+      controller.signal.addEventListener('abort', stop, {once:true});
+      try {
+        while (!controller.signal.aborted) {
+          const {done,value} = await reader.read();
+          if (done || controller.signal.aborted) break;
+          const lines = (pending + decoder.decode(value, {stream:true})).split('\n');
+          pending = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            raw += JSON.parse(line);
+            if ('[TRANSLATION]'.startsWith(raw.trim().toUpperCase())) continue;
+            const parsed = parseStructuredAiPageTranslation(raw);
+            if (!parsed.translatedText) continue;
+            clearTimeout(first);
+            data = {ok:true, model:actualModel, ...parsed};
+            options.onStream?.({...parsed, providerLabel:formatPageTranslationProviderLabel('gemini',settings.uiLocale,actualModel)});
+          }
+        }
+      } catch (error) {
+        if (!data.ok) throw error;
+      } finally {
+        controller.signal.removeEventListener('abort', stop);
+        reader.releaseLock();
+      }
+      if (options.signal?.aborted) throw new Error('Cancelled');
+    } else {
+      data = await response.json() as HostedTranslateResponse;
+    }
     if (!data.ok || !data.translatedText?.trim()) {
       return {
         ok: false,
@@ -130,6 +169,7 @@ export async function translatePageTextViaHostedAi(
       error: formatPageTranslationError('REMOTE_ERROR', settings.uiLocale)
     };
   } finally {
+    clearTimeout(first);
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onParentAbort);
   }

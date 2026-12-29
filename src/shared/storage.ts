@@ -144,6 +144,15 @@ export function resolveFreshInstallDefaults(browserLang?: string): ExtensionSett
 }
 
 export async function getSettings(): Promise<ExtensionSettings> {
+  const settings = await readSettings();
+  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+    return { ...settings, hostedAiBaseUrl: 'https://duno-ai-worker.caikhoa19.workers.dev',
+      pageOnlineConsent: settings.pageHostedConsent === true };
+  }
+  return settings;
+}
+
+async function readSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
     SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
   ]);
@@ -157,6 +166,11 @@ export async function getSettings(): Promise<ExtensionSettings> {
   );
   if (!hasPersistedSettings && !hasUpgradeMarkers) {
     const fresh = resolveFreshInstallDefaults();
+    if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+      fresh.liveModel = 'gemini-3.1-flash-lite';
+      fresh.fallbackLiveModel = 'gemma-4-31b-it';
+      fresh.pageTranslationIncludeStudy = true;
+    }
     await kvSet({
       ...(hasChromeStorage() ? { [SHARED_READING_KEY]: true } : {}),
       [SETTINGS_KEY]: fresh,

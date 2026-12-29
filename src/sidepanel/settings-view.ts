@@ -692,6 +692,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
   }
 
   function renderKeys(current: ExtensionSettings): void {
+    if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) return;
     const list = document.getElementById('key-list')!;
     list.replaceChildren();
     if (!(typeof __DEV_BUILD__ === 'boolean' ? __DEV_BUILD__ : true)) {
@@ -1113,6 +1114,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       bindSave();
     });
 
+    if (typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__) {
     toggleKeyBtn.addEventListener('click', () => {
       const isPwd = apiKeyInp.type === 'password';
       apiKeyInp.type = isPwd ? 'text' : 'password';
@@ -1146,6 +1148,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       }
     };
 
+    }
     toggleGroqKeyBtn.addEventListener('click', () => {
       const isPwd = groqKeyInp.type === 'password';
       groqKeyInp.type = isPwd ? 'text' : 'password';
@@ -1351,12 +1354,12 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       updateConsentWarning();
       saveSettings({
         pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
-        ...(consent.disabled ? { pageOnlineConsent: false } : {})
+        ...(consent.disabled ? { pageOnlineConsent: false, pageHostedConsent: false } : {})
       }).catch(console.warn);
     };
     consent.onchange = () => {
       updateConsentWarning();
-      saveSettings({ pageOnlineConsent: consent.checked }).catch(console.warn);
+      saveSettings({ pageOnlineConsent: consent.checked, pageHostedConsent: typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__ && consent.checked }).catch(console.warn);
     };
     const includeStudyChk = document.getElementById(
       'chk-page-translation-include-study'
@@ -1583,7 +1586,7 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       : t('groqPlaceholderEmpty');
     (document.getElementById('sel-translation-mode') as HTMLSelectElement).value =
       s.translationMode === 'gemini_only' ? 'hybrid' : s.translationMode;
-    geminiGroupEl.classList.remove('hidden');
+    geminiGroupEl?.classList.remove('hidden');
     advancedAiGroupEl.classList.remove('hidden');
 
     (document.getElementById('inp-meeting-context') as HTMLInputElement).value =

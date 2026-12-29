@@ -49,7 +49,7 @@ The fetched branch includes [Linux review evidence](linux-2026-12-29.md) and san
 
 ## Privacy and release limits
 
-Production packaging removes Gemini/Groq key-entry controls and user-facing model choices. Production uses Gemini Lite as the hosted default when configured and consented; Local Only remains available. Old settings are retained for migration compatibility. The Worker configuration and project-level limits are documented in [worker-deployment.md](../worker-deployment.md). Google terms, unpaid-service content handling, age/region restrictions, public student/consumer eligibility and any paid-service requirement need review before a public release. No live project quota or data-retention claim is made.
+Production packaging removes Gemini/Groq key-entry controls and user-facing model choices. Production uses Gemini Lite as the hosted default when configured and consented; Local Only remains available. Old settings are retained for migration compatibility. The Worker configuration and project-level limits are documented in [worker-deployment.md](../worker-deployment.md). Google's [current Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms), effective March 23, 2026, limit use to developers building for professional/business purposes, not consumer use; require adults; prohibit API clients directed to or likely accessed by under-18s; and require Paid Services for EEA/UK/Switzerland users. The public consumer/student audience is therefore a release blocker until eligibility and service contract are resolved. No live project quota or data-retention claim is made.
 
 ## Review and release
 

@@ -1,6 +1,6 @@
 # Duno hosted translation release checks
 
-**No deployment has been verified.** A maintainer must confirm service eligibility, available project quota, platform limits and cost before authorizing a deployment. The [Gemini API terms](https://ai.google.dev/gemini-api/terms) restrict intended use, age and availability. Review consumer and student distribution, under-18 access and the paid-service requirement for the EEA, UK and Switzerland. Unpaid submissions may be reviewed by people or used to improve products. Do not submit personal, sensitive or confidential content.
+**No deployment has been verified.** A maintainer must confirm service eligibility, available project quota, platform limits and cost before authorizing a deployment. Google's [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) state that the service is for developers building for professional or business purposes, not consumer use; users must be 18 or older, and API clients may not be directed to or likely to be accessed by under-18s. Only Paid Services may be offered to users in the EEA, UK or Switzerland. This makes public consumer/student distribution a release blocker until the product audience and service contract are demonstrably eligible. Under unpaid service, Google may use submitted content and responses to improve products and human reviewers may process them. Never submit sensitive, confidential or personal information.
 
 ## Local checks
 

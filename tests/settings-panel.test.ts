@@ -256,7 +256,7 @@ describe('Settings UI Wiring (Ticket #10)', () => {
 
     expect(geminiGroup.classList.contains('hidden')).toBe(false);
     expect(advancedAiGroup.classList.contains('hidden')).toBe(false);
-    expect(pageModeSel.value).toBe('auto_local');
+    expect(pageModeSel.value).toBe('ai_first');
     expect(cacheStatusEl.textContent).toContain('3');
 
     apiKeyInp.value = 'AIzaTestKey123';
@@ -666,7 +666,7 @@ it('starts a non-vi fresh install in English with Hán Việt off across all vie
   await import('../src/sidepanel/index');
   await vi.advanceTimersByTimeAsync(0);
 
-  expect(document.getElementById('top-tab-dictionary')?.textContent?.trim()).toBe('Dictionary');
+  expect(document.getElementById('top-tab-translate')?.textContent?.trim()).toBe('Translate');
   expect((document.getElementById('sel-target-lang') as HTMLSelectElement).value).toBe('en');
 
   const hvToggle = document.getElementById('view-hv') as HTMLInputElement;
@@ -812,7 +812,10 @@ it('localizes API Key Pool controls/badges, appearance preview, static HTML aria
   expect(previewSpansEn[2].textContent).toBe('學習');
   expect(previewSpansEn[2].getAttribute('lang')).toBe('zh-Hant');
 
-  // Toggle live to Vietnamese via button
+  // Cycle en -> zh-TW -> vi via button
+  document.getElementById('btn-ui-lang')!.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'zh-TW' });
   document.getElementById('btn-ui-lang')!.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(env.store.mbt_settings_v1).toMatchObject({ uiLocale: 'vi' });

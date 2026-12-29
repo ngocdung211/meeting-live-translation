@@ -18,6 +18,7 @@ import {
 import type { PageTranslationResult } from './page-translation';
 import { TranslationCard } from './translation-card';
 import type {
+  PageTranslationMode,
   PageTranslationRequestMode,
   PendingSettingsFocusSection,
   SaveVocabularyInput,
@@ -124,6 +125,9 @@ export interface StudyCardHostOptions {
   lookupOffline?: (word: string) => Promise<DictionaryEntry | CharacterEntry | null | undefined>;
   translateSenses?: (word: string, pinyin: string) => Promise<string[]>;
   saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
+  grantOnlineTranslationConsent?: (
+    mode?: PageTranslationMode
+  ) => Promise<WebLearningPublicSettings | void>;
   annotate?: AnnotateReadingFn;
   getAnchorRect?: () => RectSnapshot | null;
   getSourceHostname?: () => string;
@@ -200,6 +204,7 @@ export class StudyCardHost {
           }
         : undefined,
       saveVocabulary: options.saveVocabulary,
+      grantOnlineTranslationConsent: options.grantOnlineTranslationConsent,
       onWordLookup: (word, sentence, rect) => {
         void this.openNestedLookup(word, sentence, rect);
       },

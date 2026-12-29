@@ -12,9 +12,9 @@ afterEach(async () => {
   await clearTranslationCache();
 });
 
-describe('Bounded IndexedDB TranslationCache (off by default & clearable)', () => {
-  it('defaults pageTranslationCacheEnabled to false in DEFAULT_SETTINGS', () => {
-    expect(DEFAULT_SETTINGS.pageTranslationCacheEnabled).toBe(false);
+describe('Bounded IndexedDB TranslationCache (on by default & clearable)', () => {
+  it('defaults pageTranslationCacheEnabled to true in DEFAULT_SETTINGS', () => {
+    expect(DEFAULT_SETTINGS.pageTranslationCacheEnabled).toBe(true);
   });
 
   it('does not read or write IndexedDB when cache is disabled', async () => {

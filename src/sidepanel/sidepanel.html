@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Duno — Meeting Live Translation</title>
+    <title>Chinese Learning & Meeting Translator – Duno</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
@@ -24,6 +24,7 @@
           >
             Chặn trang
           </button>
+          <button id="btn-open-guide" type="button" class="guide-help-btn" title="Hướng dẫn tương tác (5 bước)" aria-label="Hướng dẫn tương tác (5 bước)" data-i18n-title="btnOpenGuideTitle" data-i18n-aria="btnOpenGuideTitle">?</button>
           <button id="btn-ui-lang" type="button" class="lang-pill" title="Switch Interface Language" data-i18n-title="btnSwitchUiLang">VI</button>
         </div>
       </div>
@@ -82,6 +83,27 @@
       </details>
     </header>
 
+    <section
+      id="gemini-consent-top-banner"
+      class="gemini-consent-banner"
+      role="region"
+      aria-label="Gemini Translate"
+      hidden
+    >
+      <p id="gemini-consent-top-text" class="gemini-consent-text" data-i18n="onlinePrivacy"></p>
+      <div class="gemini-consent-actions">
+        <button
+          id="btn-allow-gemini-translate"
+          type="button"
+          class="btn btn-primary btn-xs"
+          data-i18n="btnAllowGeminiTranslate"
+        >
+          Cho phép Gemini Translate
+        </button>
+        <p id="consent-banner-error" class="inline-status warn hidden" role="alert"></p>
+      </div>
+    </section>
+
     <nav class="top-tabs" role="tablist" aria-label="Workspace" data-i18n-aria="workspaceAria">
       <button
         id="top-tab-live"
@@ -95,19 +117,6 @@
         data-i18n="topTabLive"
       >
         Phụ đề trực tiếp
-      </button>
-      <button
-        id="top-tab-dictionary"
-        type="button"
-        class="top-tab"
-        role="tab"
-        aria-selected="false"
-        aria-controls="top-panel-dictionary"
-        tabindex="-1"
-        data-top-tab="dictionary"
-        data-i18n="topTabDictionary"
-      >
-        Từ điển
       </button>
       <button
         id="top-tab-translate"
@@ -229,11 +238,25 @@
         <div id="transcript-empty-state" class="empty-state">
           <details id="quick-start" open>
             <summary data-i18n="quickTitle">Bắt đầu với Duno</summary>
-            <p data-i18n="quickRead"></p>
-            <p data-i18n="quickTranslate"></p>
+            <ol class="quick-checklist">
+              <li data-i18n="quickStep1">Cấp quyền web &amp; Gemini Translate</li>
+              <li data-i18n="quickStep2">Bôi đen bấm Icon nổi hoặc giữ Alt / Alt+Shift</li>
+              <li data-i18n="quickStep3">Phụ đề họp &amp; xuất NotebookLM</li>
+            </ol>
+            <button
+              id="quick-preview-toggle"
+              type="button"
+              class="btn btn-sm quick-preview-toggle"
+              aria-expanded="false"
+              aria-controls="quick-dingmei-preview"
+              data-i18n="quickPreviewToggle"
+            >
+              Xem ví dụ câu có hàm ý (顶美)
+            </button>
+            <div id="quick-dingmei-preview" class="quick-dingmei-preview" hidden></div>
             <div class="quick-actions">
-              <button id="quick-word" type="button" class="btn btn-primary" data-i18n="quickWord"></button>
-              <button id="quick-skip" type="button" class="btn" data-i18n="quickSkip"></button>
+              <button id="quick-open-guide" type="button" class="btn btn-primary" data-i18n="quickOpenGuide">Mở hướng dẫn tương tác (5 bước)</button>
+              <button id="quick-skip" type="button" class="btn" data-i18n="quickSkip">Để sau</button>
             </div>
           </details>
           <p id="transcript-empty-text" data-i18n="emptyTranscript">
@@ -286,7 +309,7 @@
               Notebook mặc định
             </label>
             <select id="sel-saved-notebooks">
-              <option value="">-- Chọn Notebook đã mở gần đây --</option>
+              <option value="">-- Chọn Notebook gần đây --</option>
             </select>
             <label class="sr-only" for="inp-default-notebook-url" data-i18n="lblNotebookUrl">Đường link Notebook</label>
             <input
@@ -376,16 +399,11 @@
             </label>
             <select id="sel-translation-mode" class="row-select">
               <option value="google_free">Google Translate</option>
-              <option value="hybrid">Google Translate + Duno</option>
+              <option value="hybrid" data-i18n="captionHybridEngine">Google Translate + Gemini Translate</option>
             </select>
           </div>
 
           <p id="hosted-unavailable" class="inline-status hidden" role="status" data-i18n="hostedUnavailable"></p>
-          <p class="model-hint" data-i18n="onlinePrivacy"></p>
-          <label class="checkbox-row" for="caption-online-consent">
-            <input id="caption-online-consent" type="checkbox" />
-            <span data-i18n="captionOnlineConsent"></span>
-          </label>
           <p id="consent-save-error" class="inline-status warn hidden" role="alert"></p>
           <p id="engine-save-status" class="inline-status hidden" role="status"></p>
           <div class="row-item" id="page-translation-settings-group">
@@ -393,27 +411,15 @@
               Chế độ dịch trang
             </label>
             <select id="sel-page-translation-mode" class="row-select">
-              <option value="ai_first" data-i18n="pageModeHosted">Duno</option>
+              <option value="ai_first" data-i18n="pageModeHosted">Gemini Translate</option>
               <option value="google_first" data-i18n="pageModeGoogle">Google Translate</option>
               <option value="auto_local" data-i18n="pageModeAutoLocal">Ưu tiên trên thiết bị</option>
               <option value="local_only" data-i18n="pageModeLocalOnly">Chỉ dịch trên thiết bị (không gửi từ xa)</option>
             </select>
-            <label class="checkbox-row page-online-consent-row" for="page-online-consent">
-              <input type="checkbox" id="page-online-consent" />
-              <span data-i18n="pageOnlineConsent"></span>
-            </label>
-            <label class="checkbox-row page-online-consent-row" for="page-hosted-consent">
-              <input type="checkbox" id="page-hosted-consent" />
-              <span data-i18n="pageHostedConsent"></span>
-            </label>
             <p id="page-online-consent-warning" class="inline-status page-consent-warning hidden" role="status" data-i18n="pageOnlineConsentWarning">
-              Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.
+              Chế độ này cần bật quyền Gemini Translate ở trên để dịch trực tuyến.
             </p>
           </div>
-          <label class="row-item clickable" for="chk-page-translation-include-study">
-            <span class="row-label" data-i18n="lblPageTranslationIncludeStudy">Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI</span>
-            <input type="checkbox" id="chk-page-translation-include-study" checked />
-          </label>
           <div class="sub-box page-translation-context-box">
             <div class="page-context-header">
               <label class="row-label" for="inp-page-translation-context" data-i18n="lblPageTranslationContext">Bối cảnh & Thuật ngữ dịch trang</label>
@@ -426,6 +432,13 @@
               maxlength="1500"
               placeholder="Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền"
             ></textarea>
+          </div>
+          <div id="gemini-consent-settings-row" class="gemini-consent-settings-row" hidden>
+            <label class="checkbox-row page-online-consent-row" for="unified-online-consent">
+              <input id="unified-online-consent" type="checkbox" />
+              <span data-i18n="unifiedOnlineConsent"></span>
+            </label>
+            <p class="model-hint" data-i18n="onlinePrivacy"></p>
           </div>
         </section>
       </details>
@@ -893,10 +906,6 @@
             <span id="local-only-site-label"></span>
             <input type="checkbox" id="local-only-site" />
           </label>
-          <label class="row-item clickable" for="chk-page-translation-cache">
-            <span class="row-label" data-i18n="lblPageTranslationCache">Lưu bộ nhớ đệm dịch trang (IndexedDB)</span>
-            <input type="checkbox" id="chk-page-translation-cache" />
-          </label>
           <div class="row-item">
             <span class="row-label" data-i18n="lblClearTranslationCache">Xoá bộ nhớ đệm dịch trang</span>
             <button id="btn-clear-translation-cache" type="button" class="btn btn-sm" data-i18n="btnClearTranslationCache">
@@ -1031,39 +1040,7 @@
       </div>
     </main>
 
-    <!-- TOP PANEL 2: DICTIONARY -->
-    <section
-      id="top-panel-dictionary"
-      class="top-panel"
-      role="tabpanel"
-      aria-labelledby="top-tab-dictionary"
-      hidden
-    >
-      <form id="dict-search-form" class="dict-search-bar">
-        <label class="sr-only" for="inp-dict-search" data-i18n="lblDictSearch">
-          Tra từ điển tiếng Trung
-        </label>
-        <input
-          id="inp-dict-search"
-          type="search"
-          placeholder="Nhập từ hoặc chữ Hán (vd: 潛力, 銀行, 行)..."
-          autocomplete="off"
-        />
-        <button id="btn-dict-search" type="submit" class="btn btn-primary btn-sm" data-i18n="btnDictSearch">
-          Tra cứu
-        </button>
-      </form>
-      <div id="dict-speech-notice" class="dict-notice hidden" role="status"></div>
-      <div id="dict-details-container" class="dict-details-container">
-        <div id="dict-empty-state" class="empty-state">
-          <p data-i18n="dictEmptyHint">
-            Nhập từ tiếng Trung (Phồn thể hoặc Giản thể) hoặc bấm "Mở chi tiết" từ cửa sổ tra từ để xem nghĩa, âm Hán Việt và phân tích từng chữ.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <!-- TOP PANEL 3: TRANSLATE -->
+    <!-- TOP PANEL 2: TRANSLATE -->
     <section
       id="top-panel-translate"
       class="top-panel"
@@ -1228,29 +1205,65 @@
       </div>
 
       <div class="vocab-controls-card card">
-        <div class="vocab-actions-bar">
-          <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
-            Xuất JSON
-          </button>
-          <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
-            Xuất CSV
-          </button>
-          <button id="btn-vocab-import-choose" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabImport">
-            Nhập JSON/CSV
-          </button>
+        <div class="vocab-study-section">
+          <label class="row-label" for="sel-vocab-notebooks" data-i18n="lblVocabNbDest">
+            Notebook Từ vựng
+          </label>
+          <select id="sel-vocab-notebooks">
+            <option value="">-- Chọn Notebook gần đây --</option>
+          </select>
+          <label class="sr-only" for="inp-vocab-notebook-url" data-i18n="lblVocabNbUrl">
+            Link Notebook Từ vựng
+          </label>
           <input
-            id="inp-vocab-import-file"
-            type="file"
-            accept=".json,.csv,application/json,text/csv"
-            class="sr-only"
+            id="inp-vocab-notebook-url"
+            type="text"
+            placeholder="Dán link https://notebook.google.com/notebook/..."
+            autocomplete="off"
           />
+          <p id="vocab-nb-helper" class="vocab-nb-helper" data-i18n="vocabNbHelper">
+            Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> rồi dán link Notebook Từ vựng.
+          </p>
+          <div class="vocab-primary-actions">
+            <button id="btn-vocab-send-notebooklm" type="button" class="btn btn-primary btn-sm" data-i18n="btnVocabSendNb">
+              Gửi sang NotebookLM
+            </button>
+            <button id="btn-vocab-copy-flashcards" type="button" class="btn btn-sm" data-i18n="btnVocabCopyFlashcards">
+              Copy cho Quizlet / Anki
+            </button>
+          </div>
         </div>
-        <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
-          <input type="checkbox" id="chk-vocab-capture-url" />
-          <span data-i18n="lblVocabCaptureUrl">
-            Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
-          </span>
-        </label>
+
+        <details id="vocab-backup-details" class="vocab-backup-details">
+          <summary class="vocab-backup-summary" data-i18n="vocabBackupSummary">
+            Sao lưu / Khôi phục (JSON/CSV)
+          </summary>
+          <div class="vocab-backup-body">
+            <div class="vocab-actions-bar">
+              <button id="btn-vocab-export-json" type="button" class="btn btn-sm" data-i18n="btnVocabExportJson">
+                Xuất JSON
+              </button>
+              <button id="btn-vocab-export-csv" type="button" class="btn btn-sm" data-i18n="btnVocabExportCsv">
+                Xuất CSV
+              </button>
+              <button id="btn-vocab-import-choose" type="button" class="btn btn-sm" data-i18n="btnVocabImport">
+                Nhập JSON/CSV
+              </button>
+              <input
+                id="inp-vocab-import-file"
+                type="file"
+                accept=".json,.csv,application/json,text/csv"
+                class="sr-only"
+              />
+            </div>
+            <label class="checkbox-row vocab-url-optin" for="chk-vocab-capture-url">
+              <input type="checkbox" id="chk-vocab-capture-url" />
+              <span data-i18n="lblVocabCaptureUrl">
+                Lưu URL trang nguồn khi lưu từ vựng (tắt mặc định)
+              </span>
+            </label>
+          </div>
+        </details>
       </div>
 
       <div id="vocab-status-notice" class="vocab-notice hidden" role="status"></div>

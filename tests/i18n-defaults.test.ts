@@ -9,10 +9,13 @@ function readJson<T>(relPath: string): T {
   return JSON.parse(readFileSync(resolve(ROOT, relPath), 'utf8')) as T;
 }
 
-describe('Manifest & Web Store locales (T1 #46)', () => {
+describe('Manifest & Web Store locales (T1 #46 / v2.3 T2 #66)', () => {
   it('defaults manifest to en and ships valid en, vi, zh_TW, and zh_CN store metadata', () => {
     const manifest = readJson<{ default_locale: string }>('public/manifest.json');
     expect(manifest.default_locale).toBe('en');
+
+    const expectedName = 'Chinese Learning & Meeting Translator – Duno';
+    expect(expectedName.length).toBe(44);
 
     for (const locale of ['en', 'vi', 'zh_TW', 'zh_CN']) {
       const relPath = `public/_locales/${locale}/messages.json`;
@@ -21,11 +24,14 @@ describe('Manifest & Web Store locales (T1 #46)', () => {
         extName?: { message: string };
         extDesc?: { message: string };
       }>(relPath);
-      expect(messages.extName?.message).toMatch(/^Duno — Meeting Live Translation/);
+      expect(messages.extName?.message).toBe(expectedName);
       const desc = messages.extDesc?.message?.trim() ?? '';
       expect(desc.length).toBeGreaterThan(0);
       expect(desc.length).toBeLessThanOrEqual(132);
     }
+
+    const sidepanelHtml = readFileSync(resolve(ROOT, 'src/sidepanel/sidepanel.html'), 'utf8');
+    expect(sidepanelHtml).toContain(`<title>${expectedName}</title>`);
 
     const zhTw = readJson<{ extName: { message: string }; extDesc: { message: string } }>(
       'public/_locales/zh_TW/messages.json'
@@ -300,5 +306,146 @@ describe('Fresh-install browser language auto-detect & upgrade preservation (T1 
     expect(upgradedEn.targetLang).toBe('zh-CN');
     expect(upgradedEn.cardHanViet).toBe(false);
     expect(upgradedEn.youtube?.hanViet).toBe(false);
+  });
+
+  it('defaults fresh installs to ai_first with cache and study notes enabled', async () => {
+    const { DEFAULT_SETTINGS, DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS, pickWebLearningPublicSettings } =
+      await import('../src/shared/types');
+    expect(DEFAULT_SETTINGS.pageTranslationMode).toBe('ai_first');
+    expect(DEFAULT_SETTINGS.pageTranslationCacheEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.pageTranslationIncludeStudy).toBe(true);
+    expect(DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS.pageTranslationMode).toBe('ai_first');
+    expect(pickWebLearningPublicSettings({}).pageTranslationMode).toBe('ai_first');
+
+    const store = stubChromeStorage({}, 'en-US');
+    const storage = await import('../src/shared/storage');
+    const fresh = await storage.getSettings();
+    expect(fresh.pageTranslationMode).toBe('ai_first');
+    expect(fresh.pageTranslationCacheEnabled).toBe(true);
+    expect(fresh.pageTranslationIncludeStudy).toBe(true);
+    expect(store.mbt_gemini_default_v23).toBe(true);
+  });
+
+  it('evaluates isOnlineTranslationConsented per build mode and builds unified consent patches', async () => {
+    vi.stubGlobal('__DEV_BUILD__', true);
+    vi.stubGlobal('__DUNO_WORKER_ORIGIN__', '');
+    let storage = await import('../src/shared/storage');
+    expect(storage.isOnlineTranslationConsented({ pageOnlineConsent: true })).toBe(true);
+    expect(storage.isOnlineTranslationConsented({ pageOnlineConsent: false, pageHostedConsent: true })).toBe(false);
+    expect(
+      storage.isOnlineTranslationConsented({
+        hostedAiBaseUrl: 'https://worker.example.test',
+        pageOnlineConsent: true,
+        pageHostedConsent: undefined
+      })
+    ).toBe(false);
+    expect(
+      storage.isOnlineTranslationConsented({
+        hostedAiBaseUrl: 'https://worker.example.test',
+        pageHostedConsent: true
+      })
+    ).toBe(true);
+    expect(storage.buildUnifiedConsentPatch(true, 'https://worker.example.test')).toEqual({
+      captionOnlineConsent: true,
+      pageOnlineConsent: true,
+      pageHostedConsent: true,
+      captionConsentOrigin: 'https://worker.example.test',
+      pageConsentOrigin: 'https://worker.example.test'
+    });
+    expect(storage.buildUnifiedConsentPatch(false, 'https://worker.example.test')).toEqual({
+      captionOnlineConsent: false,
+      pageOnlineConsent: false,
+      pageHostedConsent: false,
+      captionConsentOrigin: '',
+      pageConsentOrigin: ''
+    });
+
+    vi.resetModules();
+    vi.stubGlobal('__DEV_BUILD__', false);
+    vi.stubGlobal('__DUNO_WORKER_ORIGIN__', 'https://duno.workers.dev');
+    const store = stubChromeStorage(
+      {
+        mbt_settings_v1: {
+          pageConsentOrigin: 'https://old.workers.dev',
+          captionConsentOrigin: 'https://old.workers.dev',
+          pageHostedConsent: true,
+          captionOnlineConsent: true
+        },
+        mbt_shared_readings_v21: true,
+        mbt_gemma4_clean_v10: true,
+        mbt_overlay_size_v2: true,
+        mbt_gemini_default_v23: true
+      },
+      'en-US'
+    );
+    storage = await import('../src/shared/storage');
+    const mismatch = await storage.getSettings();
+    expect(mismatch.pageHostedConsent).toBe(false);
+    expect(mismatch.captionOnlineConsent).toBe(false);
+    expect(storage.isOnlineTranslationConsented(mismatch)).toBe(false);
+
+    const saved = await storage.saveSettings(storage.buildUnifiedConsentPatch(true, 'https://spoof.example'));
+    expect(saved.pageHostedConsent).toBe(true);
+    expect(saved.captionOnlineConsent).toBe(true);
+    expect(saved.pageConsentOrigin).toBe('https://duno.workers.dev');
+    expect(saved.captionConsentOrigin).toBe('https://duno.workers.dev');
+    expect(storage.isOnlineTranslationConsented(saved)).toBe(true);
+    expect(store.mbt_settings_v1).toMatchObject({
+      pageConsentOrigin: 'https://duno.workers.dev',
+      captionConsentOrigin: 'https://duno.workers.dev'
+    });
+  });
+
+  it('runs mbt_gemini_default_v23 once, upgrading legacy auto_local while preserving explicit local_only and google_first', async () => {
+    const legacyStore = stubChromeStorage(
+      {
+        mbt_settings_v1: {
+          pageTranslationMode: 'auto_local',
+          pageTranslationCacheEnabled: false,
+          pageTranslationIncludeStudy: false
+        },
+        mbt_shared_readings_v21: true,
+        mbt_gemma4_clean_v10: true,
+        mbt_overlay_size_v2: true
+      },
+      'vi-VN'
+    );
+    let storage = await import('../src/shared/storage');
+    const migrated = await storage.getSettings();
+    expect(migrated.pageTranslationMode).toBe('ai_first');
+    expect(migrated.pageTranslationCacheEnabled).toBe(true);
+    expect(migrated.pageTranslationIncludeStudy).toBe(true);
+    expect(legacyStore.mbt_gemini_default_v23).toBe(true);
+
+    // After migration marker is set, choosing auto_local again must stick.
+    await storage.saveSettings({ pageTranslationMode: 'auto_local', pageTranslationCacheEnabled: false });
+    vi.resetModules();
+    stubChromeStorage(legacyStore, 'vi-VN');
+    const afterChange = await (await import('../src/shared/storage')).getSettings();
+    expect(afterChange.pageTranslationMode).toBe('auto_local');
+    expect(afterChange.pageTranslationCacheEnabled).toBe(false);
+
+    for (const preservedMode of ['local_only', 'google_first'] as const) {
+      vi.resetModules();
+      const customStore = stubChromeStorage(
+        {
+          mbt_settings_v1: {
+            pageTranslationMode: preservedMode,
+            pageTranslationCacheEnabled: false,
+            pageTranslationIncludeStudy: false
+          },
+          mbt_shared_readings_v21: true,
+          mbt_gemma4_clean_v10: true,
+          mbt_overlay_size_v2: true
+        },
+        'en-US'
+      );
+      storage = await import('../src/shared/storage');
+      const upgraded = await storage.getSettings();
+      expect(upgraded.pageTranslationMode).toBe(preservedMode);
+      expect(upgraded.pageTranslationCacheEnabled).toBe(true);
+      expect(upgraded.pageTranslationIncludeStudy).toBe(true);
+      expect(customStore.mbt_gemini_default_v23).toBe(true);
+    }
   });
 });

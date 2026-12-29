@@ -1,20 +1,43 @@
 import { usesTraditionalChinese } from './i18n';
+import { safeCopyText } from './live-captions-view';
+import { sortNotebooksForPicker } from './settings-view';
 import { speakWithNotice } from '../shared/speech';
-import { formatLocalDateYYYYMMDD, saveSettings } from '../shared/storage';
-import type { ExtensionSettings, RuntimeMessage, VocabularyItem } from '../shared/types';
+import {
+  formatLocalDateYYYYMMDD,
+  getNotebookExportStatus,
+  getPendingNotebookLMPayload,
+  saveSettings
+} from '../shared/storage';
+import {
+  isValidNotebookLMUrl,
+  normalizeNotebookLMUrl,
+  type ExtensionSettings,
+  type NotebookExportStatus,
+  type RuntimeMessage,
+  type UiLocale,
+  type VocabularyItem
+} from '../shared/types';
 import { matchesVocabularyQuery, sanitizeVocabularySourceUrl } from '../shared/vocabulary';
 import {
   detectVocabularyImportFormat,
+  formatVocabularyForNotebookLM,
+  formatVocabularyForQuizletAnki,
   parseAndValidateVocabularyImport,
   type VocabularyImportPreview
 } from '../shared/vocabulary-io';
 import type { SidePanelTab, WorkspaceStore } from './workspace-store';
 
+const NOTEBOOK_STATUS_MAX_AGE_MS = 5 * 60 * 1000;
+
 export interface VocabularyViewCallbacks {
   getSettings: () => ExtensionSettings;
   noticeEl: HTMLElement | null;
   onRemove: (id: string) => void;
-  onOpenDetails: (item: VocabularyItem) => void;
+}
+
+function pickVocabText(locale: UiLocale, vi: string, en: string, zh: string): string {
+  if (usesTraditionalChinese(locale)) return zh;
+  return locale === 'en' ? en : vi;
 }
 
 export function showVocabularyNotice(
@@ -27,12 +50,54 @@ export function showVocabularyNotice(
   if (!clean) {
     noticeEl.textContent = '';
     noticeEl.classList.add('hidden');
-    noticeEl.classList.remove('warn');
+    noticeEl.classList.remove('warn', 'progress', 'error');
     return;
   }
   noticeEl.textContent = clean;
-  noticeEl.classList.remove('hidden');
+  noticeEl.classList.remove('hidden', 'progress', 'error');
   noticeEl.classList.toggle('warn', kind === 'warn');
+}
+
+function renderVocabularyStatusNote(
+  noticeEl: HTMLElement | null,
+  message: string,
+  variant: NotebookExportStatus['state'],
+  actions?: Array<{ label: string; onClick: () => void }>
+): void {
+  if (!noticeEl) return;
+  const clean = message.trim();
+  if (!clean) {
+    showVocabularyNotice(noticeEl, '');
+    return;
+  }
+  const doc = noticeEl.ownerDocument;
+  noticeEl.replaceChildren();
+  noticeEl.classList.remove('hidden', 'progress', 'warn', 'error');
+  if (variant === 'progress') {
+    noticeEl.classList.add('progress');
+  } else if (variant === 'fallback') {
+    noticeEl.classList.add('warn');
+  } else if (variant === 'error') {
+    noticeEl.classList.add('warn', 'error');
+  }
+
+  const textDiv = doc.createElement('div');
+  textDiv.textContent = clean;
+  noticeEl.appendChild(textDiv);
+
+  if (actions && actions.length > 0) {
+    const actRow = doc.createElement('div');
+    actRow.className = 'status-actions';
+    for (const act of actions) {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sample-link-btn';
+      btn.textContent = act.label;
+      btn.addEventListener('click', act.onClick);
+      actRow.appendChild(btn);
+    }
+    noticeEl.appendChild(actRow);
+  }
 }
 
 export function speakVocabularyWord(
@@ -139,12 +204,6 @@ export function renderVocabularyList(
       speakVocabularyWord(item, callbacks.getSettings(), callbacks.noticeEl)
     );
 
-    const detailsBtn = doc.createElement('button');
-    detailsBtn.type = 'button';
-    detailsBtn.className = 'mini-btn vocab-details-btn';
-    detailsBtn.textContent = zh ? '詳細資料' : en ? 'Details' : 'Chi tiết';
-    detailsBtn.addEventListener('click', () => callbacks.onOpenDetails(item));
-
     const removeBtn = doc.createElement('button');
     removeBtn.type = 'button';
     removeBtn.className = 'mini-btn vocab-remove-btn';
@@ -152,7 +211,7 @@ export function renderVocabularyList(
     removeBtn.setAttribute('aria-label', zh ? `移除「${item.word}」` : en ? `Remove ${item.word}` : `Xoá ${item.word}`);
     removeBtn.addEventListener('click', () => callbacks.onRemove(item.id));
 
-    actions.append(speakBtn, detailsBtn, removeBtn);
+    actions.append(speakBtn, removeBtn);
     head.append(titleWrap, actions);
     card.appendChild(head);
 
@@ -292,23 +351,21 @@ export interface VocabularyTabController extends SidePanelTab {
   render(): void;
 }
 
-export interface VocabularyTabOptions {
-  onOpenDetails: (details: { word: string; pinyin?: string }) => void;
-}
-
 /**
  * Stateful Side Panel Vocabulary controller owning lazy-load/dirty flags, search,
  * import preview state, export actions, and VOCABULARY_UPDATED IPC handling.
  */
 export function createVocabularyTab(
-  store: WorkspaceStore,
-  options: VocabularyTabOptions
+  store: WorkspaceStore
 ): VocabularyTabController {
   let vocabItems: VocabularyItem[] = [];
   let vocabSearchQuery = '';
   let vocabLoaded = false;
   let vocabDirty = true;
   let vocabNeedsRender = false;
+  let sawLiveVocabNotebookStatus = false;
+  let lastVocabNotebookContent = '';
+  let isSendingVocabNotebook = false;
   let pendingVocabImport: {
     format: 'json' | 'csv';
     content: string;
@@ -317,6 +374,111 @@ export function createVocabularyTab(
   } | null = null;
 
   const isEn = () => store.getLocale() === 'en';
+  const locText = (vi: string, en: string, zh: string) => pickVocabText(store.getLocale(), vi, en, zh);
+
+  const updateVocabNbHelperVisibility = (rawUrl?: string): void => {
+    const urlInp = document.getElementById('inp-vocab-notebook-url') as HTMLInputElement | null;
+    const helperEl = document.getElementById('vocab-nb-helper');
+    const candidate = rawUrl ?? urlInp?.value ?? store.getSettings().vocabNotebookUrl ?? '';
+    helperEl?.classList.toggle('hidden', isValidNotebookLMUrl(candidate));
+  };
+
+  const syncNotebookControls = (): void => {
+    const savedSel = document.getElementById('sel-vocab-notebooks') as HTMLSelectElement | null;
+    const urlInp = document.getElementById('inp-vocab-notebook-url') as HTMLInputElement | null;
+    const settings = store.getSettings();
+    const currentUrl = settings.vocabNotebookUrl || '';
+
+    if (urlInp && document.activeElement !== urlInp) {
+      urlInp.value = currentUrl;
+    }
+
+    if (savedSel) {
+      const notebooks = sortNotebooksForPicker(settings.savedNotebooks || [], settings.uiLocale);
+      savedSel.replaceChildren();
+      const placeholderOpt = document.createElement('option');
+      placeholderOpt.value = '';
+      placeholderOpt.textContent =
+        notebooks.length > 0
+          ? locText('-- Chọn Notebook --', '-- Select a Notebook --', '-- 選擇筆記本 --')
+          : locText(
+              '-- Chọn Notebook gần đây --',
+              '-- Select recent Notebook --',
+              '-- 選擇最近開啟的筆記本 --'
+            );
+      savedSel.appendChild(placeholderOpt);
+      for (const nb of notebooks) {
+        const opt = document.createElement('option');
+        opt.value = nb.url;
+        opt.textContent = nb.title;
+        savedSel.appendChild(opt);
+      }
+      const matchUrl = urlInp?.value.trim() || currentUrl;
+      savedSel.value = notebooks.some((nb) => nb.url === matchUrl) ? matchUrl : '';
+    }
+
+    updateVocabNbHelperVisibility(urlInp?.value ?? currentUrl);
+  };
+
+  const resolveRetryNotebookContent = async (): Promise<string> => {
+    if (lastVocabNotebookContent) return lastVocabNotebookContent;
+    if (vocabItems.length > 0) {
+      return formatVocabularyForNotebookLM(vocabItems, store.getLocale()).content;
+    }
+    const pending = await getPendingNotebookLMPayload().catch(() => null);
+    if (pending?.kind === 'vocabulary' && pending.content) {
+      return pending.content;
+    }
+    return '';
+  };
+
+  const buildRetryCopyActions = () => [
+    {
+      label: locText('Sao chép lại', 'Retry Copy', '重新複製'),
+      onClick: () => {
+        void (async () => {
+          const content = await resolveRetryNotebookContent();
+          if (!content) return;
+          const noticeEl = document.getElementById('vocab-status-notice');
+          const ok = await safeCopyText(content);
+          showVocabularyNotice(
+            noticeEl,
+            ok
+              ? locText(
+                  'Đã sao chép danh sách từ vựng vào bộ nhớ!',
+                  'Copied vocabulary sheet to clipboard!',
+                  '已將單字清單複製到剪貼簿！'
+                )
+              : locText(
+                  'Không thể sao chép vào bộ nhớ. Vui lòng thử lại.',
+                  'Could not copy to clipboard. Please try again.',
+                  '無法複製到剪貼簿，請再試一次。'
+                ),
+            ok ? 'info' : 'warn'
+          );
+        })();
+      }
+    }
+  ];
+
+  const renderVocabNotebookStatus = (status: NotebookExportStatus): void => {
+    if (status.kind !== 'vocabulary') return;
+    const noticeEl = document.getElementById('vocab-status-notice');
+    if (status.state === 'fallback' || status.state === 'error') {
+      renderVocabularyStatusNote(noticeEl, status.message, status.state, buildRetryCopyActions());
+      return;
+    }
+    renderVocabularyStatusNote(noticeEl, status.message, status.state);
+  };
+
+  const restoreRecentVocabNotebookStatus = async (): Promise<void> => {
+    const status = await getNotebookExportStatus().catch(() => null);
+    const noticeEl = document.getElementById('vocab-status-notice');
+    if (sawLiveVocabNotebookStatus || noticeEl?.textContent?.trim()) return;
+    if (!status || status.kind !== 'vocabulary') return;
+    if (Date.now() - status.timestamp >= NOTEBOOK_STATUS_MAX_AGE_MS) return;
+    renderVocabNotebookStatus(status);
+  };
 
   const render = (): void => {
     const listContainer = document.getElementById('vocab-list');
@@ -329,6 +491,7 @@ export function createVocabularyTab(
     if (chkUrl) {
       chkUrl.checked = Boolean(settings.vocabCaptureSourceUrl);
     }
+    syncNotebookControls();
 
     const filtered = vocabSearchQuery.trim()
       ? vocabItems.filter((item) => matchesVocabularyQuery(item, vocabSearchQuery))
@@ -346,9 +509,6 @@ export function createVocabularyTab(
         noticeEl,
         onRemove: (id) => {
           void removeEntry(id);
-        },
-        onOpenDetails: (item) => {
-          options.onOpenDetails({ word: item.word, pinyin: item.pinyin || undefined });
         }
       });
     }
@@ -393,6 +553,181 @@ export function createVocabularyTab(
       } else {
         vocabNeedsRender = true;
       }
+    }
+  };
+
+  const sendVocabToNotebookLM = async (): Promise<void> => {
+    if (isSendingVocabNotebook) return;
+    const noticeEl = document.getElementById('vocab-status-notice');
+    const urlInp = document.getElementById('inp-vocab-notebook-url') as HTMLInputElement | null;
+    const sendBtn = document.getElementById('btn-vocab-send-notebooklm') as HTMLButtonElement | null;
+    const typedUrl = normalizeNotebookLMUrl(urlInp?.value ?? store.getSettings().vocabNotebookUrl ?? '');
+
+    if (!isValidNotebookLMUrl(typedUrl)) {
+      updateVocabNbHelperVisibility(typedUrl);
+      urlInp?.focus();
+      showVocabularyNotice(
+        noticeEl,
+        locText(
+          'Vui lòng chọn hoặc dán link Notebook Từ vựng hợp lệ trước khi gửi.',
+          'Please select or paste a valid Vocabulary Notebook URL first.',
+          '請先選擇或貼上有效的單字本筆記本網址。'
+        ),
+        'warn'
+      );
+      return;
+    }
+
+    if (!vocabLoaded || vocabDirty) {
+      await refresh();
+    }
+    if (vocabItems.length === 0) {
+      showVocabularyNotice(
+        noticeEl,
+        locText(
+          'Chưa có từ vựng nào để gửi sang NotebookLM.',
+          'No saved Vocabulary Items to send to NotebookLM yet.',
+          '目前沒有可傳送至 NotebookLM 的單字。'
+        ),
+        'warn'
+      );
+      return;
+    }
+
+    sawLiveVocabNotebookStatus = true;
+    isSendingVocabNotebook = true;
+    if (sendBtn) sendBtn.disabled = true;
+
+    let copiedToClipboard = false;
+    const localPreview = formatVocabularyForNotebookLM(vocabItems, store.getLocale());
+    lastVocabNotebookContent = localPreview.content;
+
+    try {
+      copiedToClipboard = await safeCopyText(localPreview.content);
+      const next = await saveSettings({ vocabNotebookUrl: typedUrl });
+      store.setSettings(next);
+
+      const res = await chrome.runtime.sendMessage({
+        type: 'PREPARE_VOCAB_NOTEBOOKLM',
+        targetNotebookUrl: typedUrl,
+        items: vocabItems
+      });
+      if (!res?.ok) {
+        throw new Error(
+          String(
+            res?.error ||
+              locText(
+                'Không thể chuẩn bị dữ liệu NotebookLM',
+                'Failed to prepare NotebookLM payload',
+                '無法準備 NotebookLM 匯出內容'
+              )
+          )
+        );
+      }
+
+      if (typeof res.content === 'string' && res.content) {
+        lastVocabNotebookContent = res.content;
+      }
+      if (!copiedToClipboard && lastVocabNotebookContent) {
+        copiedToClipboard = await safeCopyText(lastVocabNotebookContent);
+      }
+
+      if (copiedToClipboard) {
+        renderVocabularyStatusNote(
+          noticeEl,
+          locText(
+            `Đã mở NotebookLM để tự động thêm ${vocabItems.length} từ vựng (đã sao chép sẵn dự phòng).`,
+            `Opened NotebookLM to auto-add ${vocabItems.length} vocabulary item(s) (copied to clipboard as backup).`,
+            `已開啟 NotebookLM 自動加入 ${vocabItems.length} 個單字（已複製到剪貼簿備用）。`
+          ),
+          'progress'
+        );
+      } else {
+        renderVocabularyStatusNote(
+          noticeEl,
+          locText(
+            'Đã mở NotebookLM nhưng chưa sao chép tự động vào bộ nhớ. Hãy bấm Sao chép lại nếu cần.',
+            'Opened NotebookLM, but automatic clipboard copy failed. Click Retry Copy if needed.',
+            '已開啟 NotebookLM，但自動複製失敗。如有需要請按「重新複製」。'
+          ),
+          'fallback',
+          buildRetryCopyActions()
+        );
+      }
+    } catch (err) {
+      if (!copiedToClipboard && lastVocabNotebookContent) {
+        copiedToClipboard = await safeCopyText(lastVocabNotebookContent);
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      renderVocabularyStatusNote(
+        noticeEl,
+        copiedToClipboard
+          ? locText(
+              `Đã sao chép danh sách từ vựng. Vui lòng mở Notebook Từ vựng và dán (${errMsg}).`,
+              `Copied vocabulary sheet to clipboard. Open your Vocabulary Notebook and paste (${errMsg}).`,
+              `已複製單字清單，請開啟單字本筆記本貼上（${errMsg}）。`
+            )
+          : locText(
+              `Gửi thất bại và chưa sao chép được (${errMsg}). Vui lòng bấm Sao chép lại.`,
+              `Failed to send and copy to clipboard (${errMsg}). Please click Retry Copy.`,
+              `傳送與複製失敗（${errMsg}），請按「重新複製」。`
+            ),
+        'error',
+        buildRetryCopyActions()
+      );
+    } finally {
+      isSendingVocabNotebook = false;
+      if (sendBtn) sendBtn.disabled = false;
+    }
+  };
+
+  const copyForQuizletAnki = async (): Promise<void> => {
+    const noticeEl = document.getElementById('vocab-status-notice');
+    if (!vocabLoaded || vocabDirty) {
+      await refresh();
+    }
+    if (vocabItems.length === 0) {
+      showVocabularyNotice(
+        noticeEl,
+        locText(
+          'Chưa có từ vựng nào để sao chép cho Quizlet / Anki.',
+          'No saved Vocabulary Items to copy for Quizlet / Anki.',
+          '目前沒有可複製給 Quizlet / Anki 的單字。'
+        ),
+        'warn'
+      );
+      return;
+    }
+    const tsv = formatVocabularyForQuizletAnki(vocabItems);
+    const ok = await safeCopyText(tsv);
+    if (ok) {
+      showVocabularyNotice(
+        noticeEl,
+        locText(
+          `Đã copy ${vocabItems.length} từ định dạng TSV cho Quizlet / Anki!`,
+          `Copied ${vocabItems.length} item(s) as 2-column TSV for Quizlet / Anki!`,
+          `已複製 ${vocabItems.length} 個單字（TSV 格式），可直接貼入 Quizlet / Anki！`
+        ),
+        'info'
+      );
+    } else {
+      renderVocabularyStatusNote(
+        noticeEl,
+        locText(
+          'Không thể sao chép tự động cho Quizlet / Anki. Hãy thử lại.',
+          'Could not copy TSV for Quizlet / Anki automatically. Please retry.',
+          '無法自動複製 Quizlet / Anki TSV，請再試一次。'
+        ),
+        'error',
+        [
+          {
+            label: locText('Sao chép lại', 'Retry Copy', '重新複製'),
+            onClick: () => {
+              void copyForQuizletAnki();
+            }
+          }
+        ]
+      );
     }
   };
 
@@ -481,6 +816,10 @@ export function createVocabularyTab(
     id: 'vocabulary',
     setup(): void {
       const searchInp = document.getElementById('inp-vocab-search') as HTMLInputElement | null;
+      const savedSel = document.getElementById('sel-vocab-notebooks') as HTMLSelectElement | null;
+      const urlInp = document.getElementById('inp-vocab-notebook-url') as HTMLInputElement | null;
+      const sendNbBtn = document.getElementById('btn-vocab-send-notebooklm');
+      const copyFlashcardsBtn = document.getElementById('btn-vocab-copy-flashcards');
       const exportJsonBtn = document.getElementById('btn-vocab-export-json');
       const exportCsvBtn = document.getElementById('btn-vocab-export-csv');
       const importChooseBtn = document.getElementById('btn-vocab-import-choose');
@@ -491,6 +830,33 @@ export function createVocabularyTab(
       searchInp?.addEventListener('input', () => {
         vocabSearchQuery = searchInp.value || '';
         render();
+      });
+
+      savedSel?.addEventListener('change', async () => {
+        if (!savedSel.value || !urlInp) return;
+        urlInp.value = savedSel.value;
+        updateVocabNbHelperVisibility(savedSel.value);
+        const next = await saveSettings({ vocabNotebookUrl: savedSel.value });
+        store.setSettings(next);
+      });
+
+      urlInp?.addEventListener('input', () => {
+        updateVocabNbHelperVisibility(urlInp.value);
+      });
+
+      urlInp?.addEventListener('change', async () => {
+        const trimmed = urlInp.value.trim();
+        updateVocabNbHelperVisibility(trimmed);
+        const next = await saveSettings({ vocabNotebookUrl: trimmed });
+        store.setSettings(next);
+      });
+
+      sendNbBtn?.addEventListener('click', () => {
+        void sendVocabToNotebookLM();
+      });
+
+      copyFlashcardsBtn?.addEventListener('click', () => {
+        void copyForQuizletAnki();
       });
 
       exportJsonBtn?.addEventListener('click', () => {
@@ -535,10 +901,15 @@ export function createVocabularyTab(
         const next = await saveSettings({ vocabCaptureSourceUrl: chkCaptureUrl.checked });
         store.setSettings(next);
       });
+
+      syncNotebookControls();
+      void restoreRecentVocabNotebookStatus();
     },
     refresh,
     render,
     onActivate(): void {
+      syncNotebookControls();
+      void restoreRecentVocabNotebookStatus();
       if (!vocabLoaded || vocabDirty) {
         void refresh();
       } else if (vocabNeedsRender) {
@@ -551,6 +922,7 @@ export function createVocabularyTab(
       if (chkVocabUrl) {
         chkVocabUrl.checked = Boolean(next.vocabCaptureSourceUrl);
       }
+      syncNotebookControls();
       if (store.getActiveTab() === 'vocabulary') {
         vocabNeedsRender = false;
         render();
@@ -559,6 +931,7 @@ export function createVocabularyTab(
       }
     },
     onLocaleChanged(): void {
+      syncNotebookControls();
       if (store.getActiveTab() === 'vocabulary') {
         vocabNeedsRender = false;
         render();
@@ -572,6 +945,11 @@ export function createVocabularyTab(
           void refresh();
         } else {
           vocabDirty = true;
+        }
+      } else if (msg.type === 'NOTEBOOK_EXPORT_STATUS') {
+        if (msg.status.kind === 'vocabulary') {
+          sawLiveVocabNotebookStatus = true;
+          renderVocabNotebookStatus(msg.status);
         }
       }
       return false;

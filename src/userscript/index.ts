@@ -5,6 +5,7 @@ import {
   clearAllAnnotations,
   extractCleanSelectionText,
   extractCleanText,
+  getCleanCopyTextForSelection,
   isExcludedElement,
   resetAnnotationRecords,
   toPinyinArray,
@@ -36,9 +37,12 @@ export {
 };
 
 let bootstrapped = false;
+let copyAbort: AbortController | null = null;
 
 export function resetUserscriptForTests(): void {
   bootstrapped = false;
+  copyAbort?.abort();
+  copyAbort = null;
   resetAnnotationRecords();
   clearTranslationCache();
 }
@@ -53,11 +57,34 @@ export async function init(): Promise<void> {
   let selectedText = '';
   let clearSelTimer: number | null = null;
 
+  const onCopy = (event: Event) => {
+    if (!config.pinyinEnabled) return;
+    const clipboardEvent = event as ClipboardEvent;
+    if (!clipboardEvent.clipboardData) return;
+    const cleanText = getCleanCopyTextForSelection(window.getSelection(), event.target);
+    if (cleanText === null) return;
+    clipboardEvent.clipboardData.setData('text/plain', cleanText);
+    event.preventDefault();
+  };
+
+  const syncCopySanitizer = () => {
+    if (config.pinyinEnabled) {
+      if (!copyAbort) {
+        copyAbort = new AbortController();
+        document.addEventListener('copy', onCopy, { signal: copyAbort.signal });
+      }
+    } else {
+      copyAbort?.abort();
+      copyAbort = null;
+    }
+  };
+
   const ui = createUserscriptUi(config, {
     onTogglePinyin: () => {
       config.pinyinEnabled = !config.pinyinEnabled;
       void saveConfig(config);
       ui.setPinyinActive(config.pinyinEnabled);
+      syncCopySanitizer();
       if (config.pinyinEnabled) {
         if (document.body) annotateSubtree(document.body);
       } else {
@@ -79,6 +106,7 @@ export async function init(): Promise<void> {
       void triggerSelectionTranslate(e);
     }
   });
+  syncCopySanitizer();
 
   const triggerSelectionTranslate = async (e: Event) => {
     e.preventDefault();

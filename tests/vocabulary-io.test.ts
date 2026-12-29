@@ -4,6 +4,8 @@ import { createVocabularyItemRecord } from '../src/shared/vocabulary';
 import {
   exportVocabularyToCsv,
   exportVocabularyToJson,
+  formatVocabularyForNotebookLM,
+  formatVocabularyForQuizletAnki,
   parseAndValidateVocabularyImport
 } from '../src/shared/vocabulary-io';
 
@@ -218,5 +220,92 @@ describe('Vocabulary JSON and UTF-8 CSV export & import', () => {
     );
     expect(unclosedCsv.canImport).toBe(false);
     expect(unclosedCsv.errorCount).toBeGreaterThan(0);
+  });
+});
+
+describe('Vocabulary study formatters (NotebookLM & Quizlet/Anki)', () => {
+  it('formats vocabulary for NotebookLM in vi and en with script variants, study prompt, and no secret leaks', () => {
+    const dirtyItem = {
+      ...sampleItem({
+        word: '潛力',
+        traditional: '潛力',
+        simplified: '潜力',
+        pinyin: 'qián lì',
+        hanViet: 'tiềm lực',
+        meaning: 'tiềm năng; năng lực tiềm ẩn',
+        contextSentence: '這是一個很有潛力的市場。',
+        sourceUrl: 'https://private.example/secret-path'
+      }),
+      geminiApiKey: 'AIzaSecretLeak'
+    } as unknown as VocabularyItem;
+    const sameScriptItem = sampleItem({
+      word: '你好',
+      traditional: '你好',
+      simplified: '你好',
+      pinyin: 'nǐ hǎo',
+      hanViet: '',
+      meaning: 'xin chào',
+      contextSentence: ''
+    });
+
+    const viDoc = formatVocabularyForNotebookLM([dirtyItem, sameScriptItem], 'vi');
+    expect(viDoc.title).toContain('2');
+    expect(viDoc.content).toContain('Flashcards');
+    expect(viDoc.content).toContain('Quiz');
+    expect(viDoc.content).toContain('Audio Overview');
+    expect(viDoc.content).toContain('潛力');
+    expect(viDoc.content).toContain('潜力');
+    expect(viDoc.content).toContain('qián lì');
+    expect(viDoc.content).toContain('tiềm lực');
+    expect(viDoc.content).toContain('tiềm năng; năng lực tiềm ẩn');
+    expect(viDoc.content).toContain('這是一個很有潛力的市場。');
+    expect(viDoc.content).toContain('### 2. 你好');
+    expect(viDoc.content).not.toContain('你好 (你好)');
+    expect(viDoc.content).not.toContain('AIzaSecretLeak');
+    expect(viDoc.content).not.toContain('private.example');
+
+    const enDoc = formatVocabularyForNotebookLM([dirtyItem], 'en');
+    expect(enDoc.title).toMatch(/1/);
+    expect(enDoc.content).toContain('Flashcards');
+    expect(enDoc.content).toContain('Quiz');
+    expect(enDoc.content).toContain('Audio Overview');
+    expect(enDoc.content).toContain('Meaning:');
+    expect(enDoc.content).toContain('Context:');
+    expect(enDoc.content).not.toContain('Nghĩa:');
+  });
+
+  it('formats 2-column TSV for Quizlet/Anki and sanitizes embedded tabs, CR, and LF', () => {
+    const messyItem = sampleItem({
+      word: '銀行',
+      traditional: '銀行',
+      simplified: '银行',
+      pinyin: 'yín\tháng\n',
+      hanViet: 'ngân\r\nhàng',
+      meaning: 'ngân hàng\t"tổ chức\ntài chính"',
+      contextSentence: '我去銀行\r\n辦事\t今天。'
+    });
+    const minimalItem = sampleItem({
+      word: '好',
+      traditional: '好',
+      simplified: '好',
+      pinyin: '',
+      hanViet: '',
+      meaning: 'tốt',
+      contextSentence: ''
+    });
+
+    expect(formatVocabularyForQuizletAnki([])).toBe('');
+
+    const tsv = formatVocabularyForQuizletAnki([messyItem, minimalItem]);
+    expect(tsv).not.toContain('\r');
+    const rows = tsv.split('\n');
+    expect(rows).toHaveLength(2);
+
+    // Exactly one tab separating front and back per row
+    expect(rows[0].split('\t')).toEqual([
+      '銀行 (yín háng)',
+      'ngân hàng "tổ chức tài chính" · Hán Việt: ngân hàng · 我去銀行 辦事 今天。'
+    ]);
+    expect(rows[1].split('\t')).toEqual(['好', 'tốt']);
   });
 });

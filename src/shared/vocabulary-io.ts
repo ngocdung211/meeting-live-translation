@@ -1,5 +1,6 @@
 import type {
   SaveVocabularyInput,
+  UiLocale,
   VocabularyImportError,
   VocabularyItem
 } from './types';
@@ -494,4 +495,92 @@ export function parseAndValidateVocabularyImport(
     errors,
     canImport: validItems.length > 0
   };
+}
+
+function sanitizeTsvCell(raw: string): string {
+  return String(raw || '').replace(/[\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function formatHeadwordWithVariants(item: Pick<VocabularyItem, 'word' | 'traditional' | 'simplified'>): string {
+  const word = String(item.word || '').trim();
+  const trad = String(item.traditional || '').trim();
+  const simp = String(item.simplified || '').trim();
+  if (trad && simp && trad !== simp) {
+    const primary = word || trad;
+    const alt = primary === trad ? simp : trad;
+    return `${primary} (${alt})`;
+  }
+  return word || trad || simp;
+}
+
+/**
+ * Formats saved Vocabulary Items into a structured Markdown/text study sheet
+ * tailored for NotebookLM Flashcards, Quiz, and Audio Overview generation.
+ */
+export function formatVocabularyForNotebookLM(
+  items: readonly VocabularyItem[],
+  locale: UiLocale = 'vi'
+): { title: string; content: string } {
+  const isEn = locale === 'en';
+  const count = items.length;
+  const title = isEn
+    ? `Chinese Vocabulary Sheet (${count} items)`
+    : `Sổ từ vựng tiếng Trung (${count} từ)`;
+
+  const headerLines = isEn
+    ? [
+        `# ${title}`,
+        `Total saved items: ${count}`,
+        '> Study prompt for NotebookLM: Use this vocabulary sheet to create Flashcards (Chinese + Pinyin on front; Hán Việt, meaning, and example context on back), a short Quiz testing usage in context, and a conversational Audio Overview reviewing pronunciation and distinctions between words.',
+        ''
+      ]
+    : [
+        `# ${title}`,
+        `Tổng số mục từ vựng: ${count}`,
+        '> Gợi ý học tập cho NotebookLM: Hãy dùng danh sách từ vựng này để tạo Flashcards (mặt trước: chữ Hán + Pinyin; mặt sau: âm Hán Việt, nghĩa và câu ngữ cảnh), bài kiểm tra Quiz ngắn theo ngữ cảnh và Audio Overview giúp luyện nghe, phát âm và phân biệt cách dùng từ.',
+        ''
+      ];
+
+  const blocks = items.map((item, idx) => {
+    const heading = formatHeadwordWithVariants(item);
+    const lines = [`### ${idx + 1}. ${heading}`];
+    const pinyin = String(item.pinyin || '').trim();
+    const hanViet = String(item.hanViet || '').trim();
+    const meaning = String(item.meaning || '').trim();
+    const context = String(item.contextSentence || '').trim();
+
+    if (pinyin) lines.push(`- Pinyin: ${pinyin}`);
+    if (hanViet) lines.push(`- Hán Việt: ${hanViet}`);
+    if (meaning) lines.push(`- ${isEn ? 'Meaning' : 'Nghĩa'}: ${meaning}`);
+    if (context) lines.push(`- ${isEn ? 'Context' : 'Ngữ cảnh'}: ${context}`);
+    return lines.join('\n');
+  });
+
+  const content = [...headerLines, blocks.join('\n\n')].join('\n').trimEnd();
+  return { title, content };
+}
+
+/**
+ * Formats saved Vocabulary Items into 2-column TSV rows safe for Quizlet Import
+ * and Anki (`Word (Pinyin)\tMeaning · Hán Việt: ... · Context`), replacing any
+ * embedded tabs, CR, or LF inside cells so rows never break.
+ */
+export function formatVocabularyForQuizletAnki(items: readonly VocabularyItem[]): string {
+  const rows: string[] = [];
+  for (const item of items) {
+    const word = sanitizeTsvCell(item.word || item.traditional || item.simplified || '');
+    if (!word) continue;
+    const pinyin = sanitizeTsvCell(item.pinyin);
+    const hanViet = sanitizeTsvCell(item.hanViet);
+    const meaning = sanitizeTsvCell(item.meaning);
+    const context = sanitizeTsvCell(item.contextSentence);
+
+    const front = pinyin ? `${word} (${pinyin})` : word;
+    const backParts: string[] = [];
+    if (meaning) backParts.push(meaning);
+    if (hanViet) backParts.push(`Hán Việt: ${hanViet}`);
+    if (context) backParts.push(context);
+    rows.push(`${front}\t${backParts.join(' · ')}`);
+  }
+  return rows.join('\n');
 }

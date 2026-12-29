@@ -7,6 +7,8 @@ import {
 import { defaultSitePermissions, formatOriginHost } from '../shared/site-permissions';
 import { listChineseVoices } from '../shared/speech';
 import {
+  buildUnifiedConsentPatch,
+  isOnlineTranslationConsented,
   saveSettings,
   getSettings as readSavedSettings,
   resetSiteReadingMode,
@@ -248,32 +250,42 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     const pageModeSel = document.getElementById(
       'sel-page-translation-mode'
     ) as HTMLSelectElement | null;
+    const isLocalOnly = (s.pageTranslationMode ?? 'ai_first') === 'local_only';
+    const consented =
+      !isLocalOnly &&
+      (isOnlineTranslationConsented(s) || (HOSTED_AI_UNCONFIGURED && s.pageOnlineConsent === true));
+    const showTopBanner = !consented && !isLocalOnly && !HOSTED_AI_UNCONFIGURED;
+
+    const banner = document.getElementById('gemini-consent-top-banner');
+    if (banner) banner.hidden = !showTopBanner;
+
+    const settingsRow = document.getElementById('gemini-consent-settings-row');
+    if (settingsRow) settingsRow.hidden = isLocalOnly || (!consented && !HOSTED_AI_UNCONFIGURED);
+
+    const unified = document.getElementById('unified-online-consent') as HTMLInputElement | null;
+    if (unified) {
+      unified.disabled = isLocalOnly;
+      unified.checked = consented;
+    }
+
+    const allowBtn = document.getElementById(
+      'btn-allow-gemini-translate'
+    ) as HTMLButtonElement | null;
+    if (allowBtn) allowBtn.disabled = false;
+
     if (pageModeSel) {
-      pageModeSel.value = s.pageTranslationMode ?? 'auto_local';
-      const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
-      consent.disabled = pageModeSel.value === 'local_only';
-      const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
-      captions.disabled = consent.disabled;
-      captions.checked = !captions.disabled && s.captionOnlineConsent === true;
-      consent.checked = !consent.disabled && s.pageOnlineConsent === true;
-      const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent');
-      if (hosted) {
-        hosted.checked = !consent.disabled && s.pageHostedConsent === true;
-        // An upgraded user can still revoke previously granted permission.
-        hosted.disabled = consent.disabled || (HOSTED_AI_UNCONFIGURED && !hosted.checked);
-      }
+      pageModeSel.value = s.pageTranslationMode ?? 'ai_first';
       updateConsentWarning();
     }
   }
 
   function updateConsentWarning(): void {
     const mode = document.getElementById('sel-page-translation-mode') as HTMLSelectElement | null;
-    const consent = document.getElementById('page-online-consent') as HTMLInputElement | null;
+    const unified = document.getElementById('unified-online-consent') as HTMLInputElement | null;
     const warning = document.getElementById('page-online-consent-warning');
-    if (!mode || !consent || !warning) return;
+    if (!mode || !warning) return;
     const needsOnline = mode.value === 'ai_first' || mode.value === 'google_first';
-    warning.classList.toggle('hidden', !(needsOnline && !consent.checked &&
-      !document.querySelector<HTMLInputElement>('#page-hosted-consent')?.checked));
+    warning.classList.toggle('hidden', !(needsOnline && !unified?.checked));
   }
 
   function updatePageContextCounter(locale = getSettings()?.uiLocale): void {
@@ -1015,7 +1027,6 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     if (HOSTED_AI_UNCONFIGURED) {
       engineSelect.disabled = true;
       document.querySelector<HTMLOptionElement>('#sel-page-translation-mode option[value="ai_first"]')!.disabled = true;
-      document.querySelector<HTMLInputElement>('#chk-page-translation-include-study')!.disabled = true;
       document.querySelector<HTMLTextAreaElement>('#inp-page-translation-context')!.disabled = true;
       document.getElementById('hosted-unavailable')!.classList.remove('hidden');
     }
@@ -1304,9 +1315,6 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
         overlayHeight: Number(
           (document.getElementById('inp-box-height') as HTMLInputElement).value || DEFAULT_OVERLAY_HEIGHT
         ),
-        pageTranslationCacheEnabled: Boolean(
-          (document.getElementById('chk-page-translation-cache') as HTMLInputElement | null)?.checked
-        ),
         webLearningEnabled:
           (document.getElementById('chk-web-learning-enabled') as HTMLInputElement | null)?.checked ??
           true,
@@ -1381,44 +1389,61 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
     });
 
     const mode = document.querySelector<HTMLSelectElement>('#sel-page-translation-mode')!;
-    const consent = document.querySelector<HTMLInputElement>('#page-online-consent')!;
-    const captions = document.querySelector<HTMLInputElement>('#caption-online-consent')!;
-    const hosted = document.querySelector<HTMLInputElement>('#page-hosted-consent')!;
+    const unified = document.getElementById('unified-online-consent') as HTMLInputElement | null;
+    const allowTopBtn = document.getElementById(
+      'btn-allow-gemini-translate'
+    ) as HTMLButtonElement | null;
     const error = document.getElementById('consent-save-error')!;
+    const bannerError = document.getElementById('consent-banner-error');
     async function persistPrivacy(change: Partial<ExtensionSettings>): Promise<void> {
       // Serialize edits so a rejected write cannot roll back a later choice.
-      const controls = [captions, consent, hosted, mode];
-      for (const control of controls) control.disabled = true;
+      const controls: Array<HTMLInputElement | HTMLButtonElement | HTMLSelectElement | null> = [
+        unified,
+        allowTopBtn,
+        mode
+      ];
+      for (const control of controls) {
+        if (control) control.disabled = true;
+      }
       let saved: ExtensionSettings;
       try {
         saved = await saveSettings(change);
         error.classList.add('hidden');
+        bannerError?.classList.add('hidden');
       } catch {
         saved = await readSavedSettings().catch(() => getSettings());
-        error.textContent = t('consentSaveError');
+        const msg = t('consentSaveError');
+        error.textContent = msg;
         error.classList.remove('hidden');
+        if (bannerError) {
+          bannerError.textContent = msg;
+          bannerError.classList.remove('hidden');
+        }
       }
       mode.disabled = false;
       renderPrivacy(saved);
     }
-    captions.onchange = () => void persistPrivacy({ captionOnlineConsent: captions.checked });
-    hosted.onchange = () => void persistPrivacy({ pageHostedConsent: hosted.checked });
-    consent.onchange = () => void persistPrivacy({ pageOnlineConsent: consent.checked });
+    const resolveConsentOrigin = (): string | undefined => {
+      const base = getSettings().hostedAiBaseUrl?.trim();
+      return base || undefined;
+    };
+    if (unified) {
+      unified.onchange = () =>
+        void persistPrivacy(buildUnifiedConsentPatch(unified.checked, resolveConsentOrigin()));
+    }
+    if (allowTopBtn) {
+      allowTopBtn.onclick = () =>
+        void persistPrivacy(buildUnifiedConsentPatch(true, resolveConsentOrigin()));
+    }
     mode.onchange = () => {
       const local = mode.value === 'local_only';
-      if (local) captions.checked = hosted.checked = consent.checked = false;
+      if (local && unified) unified.checked = false;
       updateConsentWarning();
       void persistPrivacy({
         pageTranslationMode: mode.value as ExtensionSettings['pageTranslationMode'],
-        ...(local ? { pageOnlineConsent: false, pageHostedConsent: false, captionOnlineConsent: false } : {})
+        ...(local ? buildUnifiedConsentPatch(false) : {})
       });
     };
-    const includeStudyChk = document.getElementById(
-      'chk-page-translation-include-study'
-    ) as HTMLInputElement | null;
-    includeStudyChk?.addEventListener('change', () => {
-      saveSettings({ pageTranslationIncludeStudy: includeStudyChk.checked }).catch(console.warn);
-    });
     const pageContextInp = document.getElementById(
       'inp-page-translation-context'
     ) as HTMLTextAreaElement | null;
@@ -1463,7 +1488,6 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       'inp-bg-color',
       'inp-opacity',
       'inp-box-height',
-      'chk-page-translation-cache',
       'chk-web-learning-enabled',
       'sentence-shortcut',
       'chk-web-hover-lookup',
@@ -1580,10 +1604,6 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     renderKeys(s);
     renderPrivacy(s);
-    const includeStudyChk = document.getElementById(
-      'chk-page-translation-include-study'
-    ) as HTMLInputElement | null;
-    if (includeStudyChk) includeStudyChk.checked = s.pageTranslationIncludeStudy !== false;
     const pageContextInp = document.getElementById(
       'inp-page-translation-context'
     ) as HTMLTextAreaElement | null;
@@ -1591,8 +1611,6 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
       pageContextInp.value = truncatePageContext(s.pageTranslationContext || '');
       updatePageContextCounter(s.uiLocale);
     }
-    const cacheChk = document.getElementById('chk-page-translation-cache') as HTMLInputElement | null;
-    if (cacheChk) cacheChk.checked = Boolean(s.pageTranslationCacheEnabled);
     const webLearningChk = document.getElementById(
       'chk-web-learning-enabled'
     ) as HTMLInputElement | null;
@@ -1740,18 +1758,22 @@ export function createSettingsView(store: WorkspaceStore): SettingsViewControlle
 
     const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
     const notebooks = sortNotebooksForPicker(s.savedNotebooks || [], s.uiLocale);
-    const isEn = s.uiLocale === 'en';
+    const loc = s.uiLocale;
     savedSel.innerHTML = '';
     const placeholderOpt = document.createElement('option');
     placeholderOpt.value = '';
     placeholderOpt.textContent =
       notebooks.length > 0
-        ? isEn
-          ? '-- Select one of your Notebooks --'
-          : '-- Chọn một Notebook của bạn --'
-        : isEn
-        ? '-- Open notebook.google.com once to auto-list --'
-        : '-- Mở notebook.google.com 1 lần để tự lấy danh sách --';
+        ? loc === 'zh-TW'
+          ? '-- 選擇筆記本 --'
+          : loc === 'en'
+            ? '-- Select a Notebook --'
+            : '-- Chọn Notebook --'
+        : loc === 'zh-TW'
+          ? '-- 選擇最近開啟的筆記本 --'
+          : loc === 'en'
+            ? '-- Select recent Notebook --'
+            : '-- Chọn Notebook gần đây --';
     savedSel.appendChild(placeholderOpt);
 
     for (const nb of notebooks) {

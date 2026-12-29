@@ -3,21 +3,32 @@ import type { ReadingMode, UiLocale } from '../shared/types';
 
 export type Locale = UiLocale;
 
-export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
+export const UI_STRINGS: Record<'vi' | 'en', Record<string, string>> = {
   vi: {
     quickTitle: 'Bắt đầu với Duno',
     quickRead: 'Thử tra một từ ngay trên máy. Khi đọc trang tiếng Trung, chỉ cần cho phép Duno đọc trang đó để xem phiên âm Pinyin.',
     quickTranslate: 'Muốn dịch một câu? Mở thẻ Dịch, chọn ngôn ngữ rồi dán câu vào.',
     quickWord: 'Thử tra 潛力',
     quickSkip: 'Để sau',
-    pageModeHosted: 'Ưu tiên Duno',
-    pageModeGoogle: 'Ưu tiên Google Dịch',
-    hostedUnavailable: 'Bản này chưa có dịch vụ AI của Duno. Bạn có thể dịch trên thiết bị hoặc cho phép Google Dịch.',
+    btnOpenGuideTitle: 'Hướng dẫn tương tác (5 bước)',
+    quickStep1: 'Cấp quyền web & Gemini Translate',
+    quickStep2: 'Bôi đen bấm Icon nổi hoặc giữ Alt / Alt+Shift',
+    quickStep3: 'Phụ đề họp & xuất NotebookLM',
+    quickPreviewToggle: 'Xem ví dụ câu có hàm ý (顶美)',
+    quickOpenGuide: 'Mở hướng dẫn tương tác (5 bước)',
+    pageModeHosted: 'Gemini Translate',
+    pageModeGoogle: 'Google Translate',
+    captionHybridEngine: 'Google Translate + Gemini Translate',
+    hostedUnavailable: 'Bản này chưa có Gemini Translate. Bạn có thể dịch trên thiết bị hoặc cho phép Google Translate.',
     summaryPrompt: 'Gửi phụ đề của phiên này, kể cả phần đã lưu trên thiết bị, đến Duno và Google Gemini để tóm tắt? Với phiên dài, Duno chỉ gửi các đoạn trích. Người đánh giá của Google có thể xem nội dung. Chỉ dùng nội dung công khai.',
     summaryLocalOnly: 'Phụ đề được giữ trên thiết bị theo cài đặt quyền riêng tư. Bạn vẫn có thể lưu phụ đề.',
     summaryUnavailable: 'Chưa có tóm tắt. Bạn vẫn có thể lưu phụ đề.',
     consentSaveError: 'Không lưu được thay đổi. Quyền trước đó có thể vẫn còn hiệu lực. Hãy thử lại trước khi tiếp tục.',
     onlinePrivacy: 'Duno dùng mã cài đặt ngẫu nhiên để giới hạn lượt dịch. Google có thể cho người đánh giá xem nội dung gửi đến Gemini miễn phí. Không gửi dữ liệu cá nhân hay bí mật.',
+    btnAllowGeminiTranslate: 'Cho phép Gemini Translate',
+    unifiedOnlineConsent: HOSTED_AI_UNCONFIGURED
+      ? 'Cho phép Google Translate dịch trực tuyến phụ đề và văn bản trên các trang được hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.'
+      : 'Cho phép Gemini Translate và Google Translate dịch phụ đề, văn bản và giải thích câu (kèm bối cảnh/thuật ngữ). Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
     captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? 'Cho phép Google Dịch tự động dịch phụ đề mới trên các trang được hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.' : 'Cho phép Google Dịch và Duno (Google Gemini) tự động dịch phụ đề mới và nhận ngữ cảnh trên các trang hỗ trợ. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
     pageHostedConsent: 'Cho phép Duno gửi văn bản, bối cảnh và thuật ngữ tới Google Gemini để dịch hoặc giải thích, kể cả khi dịch vụ khác gặp lỗi. Chỉ dùng nội dung công khai. Bỏ chọn để dừng.',
     siteLabel: 'Trang:',
@@ -55,6 +66,12 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Lưu trữ từ vựng tiếng Trung cùng Pinyin, âm Hán Việt, nghĩa theo ngôn ngữ đích, câu ngữ cảnh và hỗ trợ xuất/nhập JSON, CSV.',
     lblVocabSearch: 'Tìm từ vựng đã lưu',
     vocabSearchPlaceholder: 'Tìm từ vựng...',
+    lblVocabNbDest: 'Notebook Từ vựng',
+    lblVocabNbUrl: 'Link Notebook Từ vựng',
+    vocabNbHelper: 'Mở <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> rồi dán link Notebook Từ vựng.',
+    btnVocabSendNb: 'Gửi sang NotebookLM',
+    btnVocabCopyFlashcards: 'Copy cho Quizlet / Anki',
+    vocabBackupSummary: 'Sao lưu / Khôi phục (JSON/CSV)',
     btnVocabExportJson: 'Xuất JSON',
     btnVocabExportCsv: 'Xuất CSV',
     btnVocabImport: 'Nhập JSON/CSV',
@@ -288,7 +305,7 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     pageOnlineConsent: typeof __DEV_BUILD__ === 'boolean' && __DEV_BUILD__
       ? 'Cho phép gửi văn bản tới Google Dịch hoặc trực tiếp tới Gemini kèm bối cảnh. Bỏ chọn để dừng.'
       : 'Cho phép gửi văn bản cần dịch và từ cần tra tới Google Dịch, kể cả khi dịch vụ khác gặp lỗi. Bỏ chọn để dừng.',
-    pageOnlineConsentWarning: 'Chế độ này đang tạm chạy trên thiết bị vì bạn chưa bật quyền gửi trực tuyến ở trên.',
+    pageOnlineConsentWarning: 'Chế độ này cần bật quyền Gemini Translate ở trên để dịch trực tuyến.',
     lblPageTranslationIncludeStudy: 'Tự động kèm Từ vựng & Hàm ý khi dịch bằng AI',
     lblPageTranslationContext: 'Bối cảnh & Thuật ngữ dịch trang',
     pageTranslationContextPlaceholder: 'Văn phong đời thường; 儀式感 = sự lãng mạn / chỉn chu; CP值 = đáng tiền',
@@ -309,7 +326,7 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     retryDownload: 'Tải lại gói ngôn ngữ',
     btnTranslateDownload: 'Tải gói ngôn ngữ & Dịch',
     translateRemoteConsentDesc:
-      'Gửi đoạn văn này và bối cảnh dịch tới Google Gemini? Chỉ dùng nội dung công khai.',
+      'Gửi đoạn văn này và bối cảnh dịch tới Gemini Translate? Chỉ dùng nội dung công khai.',
     btnTranslateRemoteConfirm: 'Cho phép dịch lần này',
     btnOpenSettings: 'Mở Cài đặt',
     lblTranslateOriginal: 'Văn bản gốc',
@@ -335,14 +352,25 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     quickTranslate: 'For a sentence, open Translate, choose your languages and paste the text.',
     quickWord: 'Look up 潛力',
     quickSkip: 'Skip for now',
-    pageModeHosted: 'Try Duno first',
-    pageModeGoogle: 'Try Google Translate first',
-    hostedUnavailable: 'Duno AI is unavailable in this version. Translate on this device or allow Google Translate.',
+    btnOpenGuideTitle: 'Interactive guide (5 steps)',
+    quickStep1: 'Grant Website Access & Gemini Translate',
+    quickStep2: 'Select text for floating icon or hold Alt / Alt+Shift',
+    quickStep3: 'Live captions & NotebookLM export',
+    quickPreviewToggle: 'See slang example (顶美)',
+    quickOpenGuide: 'Open interactive guide (5 steps)',
+    pageModeHosted: 'Gemini Translate',
+    pageModeGoogle: 'Google Translate',
+    captionHybridEngine: 'Google Translate + Gemini Translate',
+    hostedUnavailable: 'Gemini Translate is unavailable in this version. Translate on this device or allow Google Translate.',
     summaryPrompt: 'Send this transcript, including captions kept on this device, to Duno and Google Gemini for a summary? For long meetings, Duno sends excerpts. Google reviewers may see the text. Only use public content.',
     summaryLocalOnly: 'Your privacy settings keep these captions on this device. You can still save them.',
     summaryUnavailable: 'Summaries are unavailable. You can still save captions.',
     consentSaveError: 'Could not save this change. Previous permissions may still apply. Try again before continuing.',
     onlinePrivacy: 'Duno uses a random installation ID to limit requests. Google reviewers may see text sent to unpaid Gemini. Keep personal and confidential content offline.',
+    btnAllowGeminiTranslate: 'Allow Gemini Translate',
+    unifiedOnlineConsent: HOSTED_AI_UNCONFIGURED
+      ? 'Allow Google Translate to translate captions and webpage text online on supported sites. Use public content only. Uncheck to stop.'
+      : 'Allow Gemini Translate and Google Translate to translate captions, webpage text, and explanations (with context/glossary). Use public content only. Uncheck to stop.',
     captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? 'Allow Google Translate to automatically translate new captions on supported sites. Use public content only. Uncheck to stop.' : 'Allow Google Translate and Duno (Google Gemini) to automatically translate new captions and receive context on supported sites. Use public content only. Uncheck to stop.',
     pageHostedConsent: 'Allow Duno to send text, context and glossary to Google Gemini for translations and explanations, even if another service fails. Use public text only. Uncheck to stop.',
     siteLabel: 'Site:',
@@ -380,6 +408,12 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'Save Chinese vocabulary with Pinyin, Hán Việt, target-language meanings, captured context, and JSON/CSV import & export.',
     lblVocabSearch: 'Search saved vocabulary',
     vocabSearchPlaceholder: 'Search vocabulary...',
+    lblVocabNbDest: 'Vocabulary Notebook',
+    lblVocabNbUrl: 'Vocabulary Notebook URL',
+    vocabNbHelper: 'Open <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> and paste a Vocabulary Notebook link.',
+    btnVocabSendNb: 'Send to NotebookLM',
+    btnVocabCopyFlashcards: 'Copy for Quizlet / Anki',
+    vocabBackupSummary: 'Backup / Restore (JSON/CSV)',
     btnVocabExportJson: 'Export JSON',
     btnVocabExportCsv: 'Export CSV',
     btnVocabImport: 'Import JSON/CSV',
@@ -609,15 +643,15 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
       'No Chinese TTS voice was detected on this device; the browser will use its default fallback when speaking.',
     lblPageTranslationCache: 'Enable page translation cache (IndexedDB)',
     lblPageTranslationMode: 'Page translation mode',
-    pageModeAutoLocal: 'Try on this device first',
+    pageModeAutoLocal: 'Local First',
     pageOnlineConsent: typeof __DEV_BUILD__ === 'boolean' && __DEV_BUILD__
       ? 'Allow Google Translate or direct Gemini translation with context. Uncheck to stop.'
       : 'Allow Google Translate to receive text you translate and words you look up, even if another service fails. Uncheck to stop.',
-    pageOnlineConsentWarning: 'This mode currently stays on-device until online consent above is enabled.',
+    pageOnlineConsentWarning: 'Enable Gemini Translate permission above to translate online in this mode.',
     lblPageTranslationIncludeStudy: 'Include key vocabulary & implied meaning with AI translation',
     lblPageTranslationContext: 'Page Translation Context & Glossary',
     pageTranslationContextPlaceholder: 'Casual tone; 儀式感 = thoughtful ritual / romance; CP值 = value for money',
-    pageModeLocalOnly: 'On-device only (never send remotely)',
+    pageModeLocalOnly: 'Local Only (never send remotely)',
     lblClearTranslationCache: 'Clear page translation cache',
     btnClearTranslationCache: 'Clear cache',
     ...(typeof __DEV_BUILD__ !== 'boolean' || __DEV_BUILD__ ? {
@@ -634,7 +668,7 @@ export const UI_STRINGS: Record<UiLocale, Record<string, string>> = {
     retryDownload: 'Retry download',
     btnTranslateDownload: 'Download Language Pack & Translate',
     translateRemoteConsentDesc:
-      'Send this text and translation context to Google Gemini? Use public text only.',
+      'Send this text and translation context to Gemini Translate? Use public text only.',
     btnTranslateRemoteConfirm: 'Allow this time',
     btnOpenSettings: 'Open Settings',
     lblTranslateOriginal: 'Original text',
@@ -716,6 +750,12 @@ const traditional: Record<string, string> = {
   quickTranslate: '想翻譯句子？開啟「翻譯」，選好語言後貼上文字。',
   quickWord: '查詢「潛力」',
   quickSkip: '稍後再看',
+  btnOpenGuideTitle: '互動式教學（5 步驟）',
+  quickStep1: '授權網站與 Gemini 翻譯',
+  quickStep2: '選取文字點浮動圖示，或按住 Alt / Alt+Shift',
+  quickStep3: '即時字幕與匯出 NotebookLM',
+  quickPreviewToggle: '查看流行語範例（顶美）',
+  quickOpenGuide: '開啟互動式教學（5 步驟）',
   siteLabel: '網站：', siteUnsupported: '請先開啟網頁', btnBlacklistSite: '停用此網站',
   btnUnblacklistSite: '恢復使用', siteAccessPrompt: '尚未允許 Duno 存取這個網站',
   btnGrantThisSite: '僅允許此網站', btnGrantAllSites: '允許所有網站',
@@ -736,15 +776,20 @@ const traditional: Record<string, string> = {
   settingsSearch: '搜尋設定', settingsEmpty: '找不到符合的設定',
   translationGroup: '翻譯', quickGroup: '一般設定', generalGroup: '語音、快捷鍵與隱私權',
   lblEngine: '字幕翻譯', lblSourceLang: '原文語言', lblTargetLang: '譯文語言',
-  lblPageTranslationMode: '網頁翻譯方式', pageModeAutoLocal: '優先在裝置上翻譯',
-  pageModeHosted: '優先使用 Duno', pageModeGoogle: '優先使用 Google 翻譯',
+  lblPageTranslationMode: '網頁翻譯方式', pageModeAutoLocal: '優先使用裝置翻譯',
+  pageModeHosted: 'Gemini 翻譯', pageModeGoogle: 'Google 翻譯',
+  captionHybridEngine: 'Google 翻譯 + Gemini 翻譯',
   pageModeLocalOnly: '僅在此裝置上翻譯（不傳送文字）',
+  btnAllowGeminiTranslate: '允許 Gemini 翻譯',
+  unifiedOnlineConsent: HOSTED_AI_UNCONFIGURED
+    ? '允許 Google 翻譯線上翻譯支援網站上的字幕與網頁文字。請只使用公開內容。取消勾選即可停止。'
+    : '允許 Gemini 翻譯與 Google 翻譯處理字幕、網頁翻譯與句子解說（含背景說明／詞彙表）。請只使用公開內容。取消勾選即可停止。',
   pageOnlineConsent: '允許將需要翻譯的文字及查詢的詞語傳送給 Google 翻譯，其他服務失敗時也適用。取消勾選即可停止。',
   pageHostedConsent: '允許 Duno 將文字、背景說明和詞彙表傳送給 Google Gemini 翻譯或解說，其他服務失敗時也適用。請只使用公開內容。取消勾選即可停止。',
-  pageOnlineConsentWarning: '尚未允許線上翻譯，目前只在此裝置上翻譯。',
+  pageOnlineConsentWarning: '請先啟用上方的 Gemini 翻譯授權以進行線上翻譯。',
   lblPageTranslationIncludeStudy: '翻譯時一併顯示重點詞彙和言外之意',
   lblPageTranslationContext: '翻譯背景與詞彙表', pageTranslationContextPlaceholder: '例如：語氣輕鬆自然',
-  hostedUnavailable: '此版本尚未提供 Duno 的 AI 服務。您可以在裝置上翻譯，或允許使用 Google 翻譯。',
+  hostedUnavailable: '此版本尚未提供 Gemini 翻譯。您可以在裝置上翻譯，或允許使用 Google 翻譯。',
   consentSaveError: '無法儲存這項變更，先前的權限可能仍然有效。請先重試再繼續。',
   onlinePrivacy: 'Duno 使用隨機安裝識別碼限制使用次數。Google 審查人員可能會查看傳送至免費 Gemini 服務的文字。請勿傳送個人資料或機密內容。',
   captionOnlineConsent: HOSTED_AI_UNCONFIGURED ? '允許 Google 翻譯自動翻譯支援網站上的新字幕。請只使用公開內容。取消勾選即可停止。' : '允許 Google 翻譯和 Duno 的 Google Gemini 服務自動翻譯支援網站上的新字幕。請只使用公開內容或範例。取消勾選即可停止。',
@@ -757,16 +802,21 @@ const traditional: Record<string, string> = {
   translateDownloadDesc: '下載一次語言套件，就能在這部裝置上翻譯。',
   packFailed: '下載失敗', retryDownload: '重新下載',
   btnTranslateDownload: '下載語言套件並翻譯', btnOpenSettings: '開啟設定',
-  translateRemoteConsentDesc: '要將這段文字與翻譯背景傳送給 Google Gemini 嗎？請只使用公開內容。',
+  translateRemoteConsentDesc: '要將這段文字與翻譯背景傳送給 Gemini 翻譯嗎？請只使用公開內容。',
   lblTranslateOriginal: '原文', lblTranslateOutput: '譯文', lblTranslateVocab: '重點詞彙',
   btnCopied: '已複製', btnCopyFail: '複製失敗，請再試一次', cacheSuffix: ' · 快取',
   lblTranslateNuance: '言外之意', btnSwapLanguages: '交換語言', btnCopy: '複製',
   lblVocabSearch: '搜尋單字本', vocabSearchPlaceholder: '搜尋已儲存的單字…',
+  lblVocabNbDest: '單字本筆記本', lblVocabNbUrl: '單字本筆記本網址',
+  vocabNbHelper: '開啟 <a href="https://notebook.google.com/" target="_blank" rel="noreferrer">notebook.google.com ↗</a> 後貼上單字本筆記本網址。',
+  btnVocabSendNb: '傳送至 NotebookLM', btnVocabCopyFlashcards: '複製給 Quizlet / Anki',
+  vocabBackupSummary: '備份 / 還原 (JSON/CSV)',
   btnVocabExportJson: '匯出 JSON', btnVocabExportCsv: '匯出 CSV', btnVocabImport: '匯入 JSON 或 CSV',
   lblVocabCaptureUrl: '儲存單字時一併儲存來源網址（預設關閉）'
 };
 
 export function usesTraditionalChinese(locale: UiLocale): boolean {
+  if (locale === 'zh-TW') return true;
   return locale === 'en' && typeof navigator !== 'undefined' &&
     /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language);
 }
@@ -786,7 +836,8 @@ export function languageLabel(
 }
 
 export function t(key: string, locale: UiLocale = 'vi'): string {
-  return (usesTraditionalChinese(locale) ? traditional : UI_STRINGS[locale])?.[key] || UI_STRINGS.vi[key] || key;
+  const baseKey = locale === 'en' ? 'en' : 'vi';
+  return (usesTraditionalChinese(locale) ? traditional : UI_STRINGS[baseKey])?.[key] || UI_STRINGS.vi[key] || key;
 }
 
 export function readingModeLabel(mode: ReadingMode, locale: UiLocale = 'vi'): string {
@@ -803,6 +854,7 @@ const RICH_HTML_I18N_KEYS = new Set([
   'pipTip',
   'modelQuotaHint',
   'nbGuideStep1',
+  'vocabNbHelper',
   'groqKeyHint',
   'geminiVaultNotice'
 ]);
@@ -810,7 +862,7 @@ const RICH_HTML_I18N_KEYS = new Set([
 export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): void {
   const zh = usesTraditionalChinese(locale);
   doc.documentElement.lang = zh ? 'zh-Hant' : locale;
-  const dict = zh ? traditional : UI_STRINGS[locale] || UI_STRINGS.vi;
+  const dict = zh ? traditional : UI_STRINGS[locale === 'en' ? 'en' : 'vi'] || UI_STRINGS.vi;
   const langBtn = doc.getElementById('btn-ui-lang');
   if (langBtn) langBtn.textContent = zh ? '繁中' : locale.toUpperCase();
 
@@ -851,6 +903,7 @@ export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): vo
     ['inp-dict-search', 'dictSearchPlaceholder'],
     ['inp-translate-source', 'translateSourcePlaceholder'],
     ['inp-vocab-search', 'vocabSearchPlaceholder'],
+    ['inp-vocab-notebook-url', 'nbUrlPlaceholder'],
     ['inp-meeting-context', 'contextPlaceholder'],
     ['inp-page-translation-context', 'pageTranslationContextPlaceholder'],
     ['inp-default-notebook-url', 'nbUrlPlaceholder'],
@@ -864,9 +917,11 @@ export function applyUiLocaleDom(locale: UiLocale, doc: Document = document): vo
   const sentSel = doc.getElementById('sel-sentences-per-block') as HTMLSelectElement | null;
   if (sentSel) {
     const isEn = locale === 'en';
-    const labels = isEn
-      ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
-      : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
+    const labels = zh
+      ? ['1 句', '2 句（適中）', '3 句', '4 句']
+      : isEn
+        ? ['1 sentence', '2 sentences (Balanced)', '3 sentences', '4 sentences']
+        : ['1 câu', '2 câu (Hợp lý)', '3 câu', '4 câu'];
     Array.from(sentSel.options).forEach((opt, i) => {
       if (labels[i]) opt.textContent = labels[i];
     });

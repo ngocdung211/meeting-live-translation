@@ -3,16 +3,19 @@ import { toSimplifiedKey } from '../shared/chinese-nlp';
 import { pickCaptionSettings } from '../shared/content-settings';
 import { buildMarkdownExport, buildNotebookLMSource } from '../shared/exporter';
 import { defaultSitePermissions } from '../shared/site-permissions';
+import { buildUnifiedConsentPatch } from '../shared/storage';
 import {
   getReadingModeForHost,
   isActiveReadingMode,
   isHostBlacklisted,
+  isPageTranslationMode,
   isValidNotebookLMUrl,
   normalizeNotebookLMUrl,
   normalizeSiteHostname,
   pickWebLearningPublicSettings,
   type ExtensionSettings,
   type MeetingSession,
+  type NotebookExportStatus,
   type PendingDictionaryDetails,
   type PendingNotebookLMPayload,
   type ReadingMode,
@@ -30,6 +33,7 @@ import type {
 import {
   exportVocabularyToCsv,
   exportVocabularyToJson,
+  formatVocabularyForNotebookLM,
   parseAndValidateVocabularyImport
 } from '../shared/vocabulary-io';
 import type {
@@ -78,7 +82,8 @@ const IGNORED_MESSAGE_TYPES = new Set<string>([
   'PAGE_TRANSLATION_STREAM',
   'PAGE_TRANSLATION_REQUESTED',
   'SETTINGS_FOCUS_REQUESTED',
-  'DICTIONARY_DETAILS_REQUESTED'
+  'DICTIONARY_DETAILS_REQUESTED',
+  'DICTIONARY_DETAILS_OPENED'
 ]);
 
 export interface BackgroundMessageRouterDeps {
@@ -139,6 +144,7 @@ export interface BackgroundMessageRouterDeps {
     setPendingDictionaryDetails(payload: PendingDictionaryDetails): Promise<void>;
     getPendingNotebookLMPayload(): Promise<PendingNotebookLMPayload | null>;
     setPendingNotebookLMPayload(payload: PendingNotebookLMPayload | null): Promise<void>;
+    setNotebookExportStatus(status: NotebookExportStatus | null): Promise<void>;
     setPendingSettingsFocus(section: 'page_translation' | 'ai'): Promise<void>;
   };
   siteEvents: {
@@ -148,6 +154,7 @@ export interface BackgroundMessageRouterDeps {
       blacklisted: boolean
     ): Promise<void>;
     notifyVocabularyUpdated(): Promise<void>;
+    notifyNotebookExportStatus(status: NotebookExportStatus): Promise<void>;
   };
   pageTranslation: {
     coordinate: typeof coordinatePageTranslation;
@@ -424,22 +431,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
     const signal = lookupController.signal;
     switch (message.type) {
       case 'OPEN_DICTIONARY_DETAILS':
-        return (async () => {
-          const details: PendingDictionaryDetails = {
-            word: (message.word || '').trim(),
-            ...(message.entry ? { entry: message.entry } : {}),
-            ...(message.pinyin ? { pinyin: message.pinyin } : {}),
-            ...(message.contextSentence ? { contextSentence: message.contextSentence } : {}),
-            createdAt: Date.now()
-          };
-          await deps.sidePanel.openWithPending({
-            senderTabId: sender.tab?.id,
-            payload: details,
-            persistPending: deps.storage.setPendingDictionaryDetails,
-            message: { type: 'DICTIONARY_DETAILS_REQUESTED', details }
-          });
-          return { ok: true };
-        })();
+        return Promise.resolve({ ok: false });
 
       case 'LOOKUP_WORD':
         return (async () => {
@@ -539,20 +531,7 @@ function createDictionaryAndSiteDispatcher(deps: BackgroundMessageRouterDeps): D
         })();
 
       case 'LOOKUP_DICTIONARY_DETAILS':
-        return (async () => {
-          const settings = await deps.storage.getSettings();
-          const targetLang = settings.targetLang || 'en';
-          const uiLocale = settings.uiLocale || 'vi';
-          const result = await deps.dictionary.lookupDictionaryDetails(message.query, uiLocale);
-          const entry = !result.entry
-            ? undefined
-            : targetLang.startsWith('en') || !canTranslateLookup(settings, sender)
-              ? await localizeOfflineEntry(deps.dictionary, result.entry, targetLang)
-              : targetLang.startsWith('vi')
-                ? result.entry
-                : await localizeOnlineEntry(deps.dictionary, result.entry, targetLang, signal);
-          return { ok: true, ...result, ...(entry ? { entry } : {}) };
-        })();
+        return Promise.resolve({ ok: false });
 
       case 'ANNOTATE_READING_TEXT':
         return (async () => {
@@ -933,6 +912,52 @@ function createContentSettingsAndNotebookDispatcher(
           };
         })();
 
+      case 'PREPARE_VOCAB_NOTEBOOKLM':
+        return (async () => {
+          if (!isExtensionSender(sender.url, deps.getExtensionUrl(''))) {
+            return { ok: false };
+          }
+          const snapshotItems =
+            Array.isArray(message.items) && message.items.length > 0 ? message.items : null;
+          const items = snapshotItems ?? (await deps.vocabulary.list());
+          if (!items || items.length === 0) {
+            throw new Error('EMPTY_VOCABULARY');
+          }
+
+          const settings = await deps.storage.getSettings();
+          const rawTargetUrl = normalizeNotebookLMUrl(
+            message.targetNotebookUrl ?? settings.vocabNotebookUrl ?? ''
+          );
+          if (!isValidNotebookLMUrl(rawTargetUrl)) {
+            throw new Error('MISSING_VOCAB_NOTEBOOK');
+          }
+
+          const locale: UiLocale = settings.uiLocale ?? 'vi';
+          const { title, content } = formatVocabularyForNotebookLM(items, locale);
+          const payload: PendingNotebookLMPayload = {
+            id: `nblm-vocab-${Date.now()}`,
+            kind: 'vocabulary',
+            title,
+            meetingCode: 'vocabulary',
+            content,
+            exportOptions: { locale },
+            segmentCount: items.length,
+            targetMode: 'saved_notebook',
+            targetNotebookUrl: rawTargetUrl,
+            autoTriggered: false,
+            createdAt: Date.now()
+          };
+          await deps.storage.setPendingNotebookLMPayload(payload);
+          await deps.tabs.createTab({ url: rawTargetUrl, active: true });
+
+          return {
+            ok: true,
+            title,
+            content,
+            itemCount: items.length
+          };
+        })();
+
       case 'UPDATE_CONTENT_SETTINGS':
         return (async () => {
           const update = await buildContentSettingsUpdate(
@@ -949,6 +974,38 @@ function createContentSettingsAndNotebookDispatcher(
         return (async () => {
           if (!isNotebookPage(sender.url)) return { ok: false };
           await deps.storage.setPendingNotebookLMPayload(null);
+          return { ok: true };
+        })();
+
+      case 'NOTEBOOK_EXPORT_STATUS':
+        return (async () => {
+          if (!isNotebookPage(sender.url)) return { ok: false };
+          const raw = message.status;
+          if (
+            !raw ||
+            typeof raw !== 'object' ||
+            typeof raw.payloadId !== 'string' ||
+            !raw.payloadId.trim() ||
+            (raw.kind !== 'captions' && raw.kind !== 'vocabulary') ||
+            (raw.state !== 'progress' &&
+              raw.state !== 'success' &&
+              raw.state !== 'fallback' &&
+              raw.state !== 'error') ||
+            typeof raw.message !== 'string' ||
+            typeof raw.timestamp !== 'number' ||
+            !Number.isFinite(raw.timestamp)
+          ) {
+            return { ok: false, error: 'Invalid status' };
+          }
+          const status: NotebookExportStatus = {
+            payloadId: raw.payloadId,
+            kind: raw.kind,
+            state: raw.state,
+            message: raw.message,
+            timestamp: raw.timestamp
+          };
+          await deps.storage.setNotebookExportStatus(status);
+          await deps.siteEvents.notifyNotebookExportStatus(status);
           return { ok: true };
         })();
 
@@ -975,6 +1032,37 @@ function createContentSettingsAndNotebookDispatcher(
           ok: true,
           settings: pickWebLearningPublicSettings(settings)
         }));
+
+      case 'GRANT_ONLINE_TRANSLATION_CONSENT':
+        return (async () => {
+          if (
+            typeof chrome !== 'undefined' &&
+            chrome.runtime?.id &&
+            sender.id &&
+            sender.id !== chrome.runtime.id
+          ) {
+            return { ok: false, error: 'Unauthorized sender' };
+          }
+          const senderUrl = sender.url ?? '';
+          const allowedSender =
+            isExtensionSender(senderUrl, deps.getExtensionUrl('')) ||
+            /^https?:\/\//i.test(senderUrl);
+          if (!allowedSender) {
+            return { ok: false, error: 'Unauthorized sender' };
+          }
+          const current = await deps.storage.getSettings();
+          const origin = current.hostedAiBaseUrl?.trim() || undefined;
+          const consentPatch = buildUnifiedConsentPatch(true, origin);
+          const patch: Partial<ExtensionSettings> = isPageTranslationMode(message.pageTranslationMode)
+            ? { ...consentPatch, pageTranslationMode: message.pageTranslationMode }
+            : consentPatch;
+          const saved = await deps.storage.saveSettings(patch);
+          const updated =
+            saved && typeof saved === 'object'
+              ? (saved as ExtensionSettings)
+              : await deps.storage.getSettings();
+          return { ok: true, settings: pickWebLearningPublicSettings(updated) };
+        })();
 
       case 'OPEN_SETTINGS_IN_SIDEPANEL':
         return (async () => {

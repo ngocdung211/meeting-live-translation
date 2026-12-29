@@ -161,3 +161,149 @@ export function extractCleanSelectionText(): string {
     return sel.toString().trim();
   }
 }
+
+const COPY_BLOCK_TAG_RE =
+  /^(?:ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H1|H2|H3|H4|H5|H6|HEADER|HGROUP|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|UL)$/;
+
+function closestElementMatching(node: Node | null, selector: string): Element | null {
+  if (!node) return null;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  return el?.closest(selector) ?? null;
+}
+
+function isUserscriptRuby(node: Node | null): boolean {
+  return Boolean(
+    node &&
+    node.nodeType === Node.ELEMENT_NODE &&
+    (node as Element).tagName === 'RUBY' &&
+    (node as Element).getAttribute(RUBY_ATTR) === '1'
+  );
+}
+
+function findAdjacentSibling(node: Node, dir: 'previousSibling' | 'nextSibling'): Node | null {
+  let cur = node[dir];
+  while (cur && cur.nodeType === Node.TEXT_NODE && !cur.nodeValue) {
+    cur = cur[dir];
+  }
+  return cur;
+}
+
+function isEditableCopyNode(node: Node | null): boolean {
+  if (!node) return false;
+  const el = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  if (!el) return false;
+  if (el.closest('input, textarea, select, [role="textbox"], [role="searchbox"]')) return true;
+  const editableHost = el.closest('[contenteditable]');
+  if (editableHost && editableHost.getAttribute('contenteditable')?.toLowerCase() !== 'false') {
+    return true;
+  }
+  return 'isContentEditable' in el && (el as HTMLElement).isContentEditable === true;
+}
+
+function serializeCleanCopyFragment(fragment: DocumentFragment): string {
+  fragment.querySelectorAll('rt, rp').forEach((n) => n.remove());
+
+  let out = '';
+  let pendingBreak = false;
+
+  const flushBreak = () => {
+    if (pendingBreak && out.length > 0 && !out.endsWith('\n')) {
+      out += '\n';
+    }
+    pendingBreak = false;
+  };
+
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const val = node.nodeValue ?? '';
+      if (!val) return;
+      if (/^[ \t\r\n]*[\r\n][ \t\r\n]*$/.test(val)) {
+        const prev = findAdjacentSibling(node, 'previousSibling');
+        const next = findAdjacentSibling(node, 'nextSibling');
+        if (isUserscriptRuby(prev) && isUserscriptRuby(next)) {
+          return;
+        }
+        if (pendingBreak || out.endsWith('\n')) {
+          return;
+        }
+      }
+      if (pendingBreak && /^[ \t]+$/.test(val)) {
+        return;
+      }
+      flushBreak();
+      out += val;
+      return;
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) {
+      return;
+    }
+
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      const tag = el.tagName;
+      if (tag === 'RT' || tag === 'RP') return;
+      if (tag === 'BR') {
+        pendingBreak = false;
+        out += '\n';
+        return;
+      }
+      const isBlock = COPY_BLOCK_TAG_RE.test(tag);
+      if (isBlock && out.length > 0 && !out.endsWith('\n')) {
+        pendingBreak = true;
+      }
+      for (let i = 0; i < el.childNodes.length; i += 1) {
+        visit(el.childNodes[i]);
+      }
+      if (isBlock && out.length > 0 && !out.endsWith('\n')) {
+        pendingBreak = true;
+      }
+      return;
+    }
+
+    for (let i = 0; i < node.childNodes.length; i += 1) {
+      visit(node.childNodes[i]);
+    }
+  };
+
+  visit(fragment);
+  return out;
+}
+
+/**
+ * Returns clean plain text for a selection touching userscript `<ruby data-mbt-us-ruby="1">`
+ * elements (stripping `<rt>`/`<rp>` and spurious newlines between adjacent rubies while
+ * preserving `<br>`, `<p>`, and `<div>` breaks), or `null` when native copy should proceed.
+ */
+export function getCleanCopyTextForSelection(
+  sel: Selection | null,
+  eventTarget: EventTarget | null
+): string | null {
+  if (
+    isEditableCopyNode(document.activeElement) ||
+    isEditableCopyNode(eventTarget as Node | null)
+  ) {
+    return null;
+  }
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (isEditableCopyNode(range.startContainer) || isEditableCopyNode(range.endContainer)) {
+    return null;
+  }
+  const rubySelector = `ruby[${RUBY_ATTR}="1"]`;
+  const commonAnnotation = closestElementMatching(range.commonAncestorContainer, 'rt, rp');
+  if (commonAnnotation && commonAnnotation.closest(rubySelector)) {
+    return '';
+  }
+  try {
+    const fragment = range.cloneContents();
+    const touchesRuby =
+      fragment.querySelector(rubySelector) !== null ||
+      closestElementMatching(range.startContainer, rubySelector) !== null ||
+      closestElementMatching(range.endContainer, rubySelector) !== null;
+    if (!touchesRuby) return null;
+    return serializeCleanCopyFragment(fragment);
+  } catch {
+    return null;
+  }
+}

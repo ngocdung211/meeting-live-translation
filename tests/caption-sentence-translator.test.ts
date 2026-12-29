@@ -421,7 +421,7 @@ describe('CaptionSentenceTranslator', () => {
 
     expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-ai-btn')?.hidden).toBe(true);
     expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-prioritize-ai-btn')?.hidden).toBe(true);
-    expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-translation-settings-btn')?.hidden).toBe(true);
+    expect(pipBody.querySelector('.mbt-tr-translation-settings-btn')).toBeNull();
     expect(pipBody.querySelector<HTMLButtonElement>('.mbt-tr-explain')?.disabled).toBe(true);
 
     translator.dispose();

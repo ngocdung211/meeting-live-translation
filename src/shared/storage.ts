@@ -4,6 +4,7 @@ import {
   MeetingSession,
   normalizeSiteHostname,
   normalizeReadingAppearance,
+  NotebookExportStatus,
   PendingDictionaryDetails,
   PendingNotebookLMPayload,
   PendingPageTranslation,
@@ -18,9 +19,11 @@ const SETTINGS_KEY = 'mbt_settings_v1';
 const TRANSLATION_MODE_KEY = 'mbt_translation_mode_v1';
 const OVERLAY_SIZE_MIGRATION_KEY = 'mbt_overlay_size_v2';
 const GEMMA_FALLBACK_MIGRATION_KEY = 'mbt_gemma4_clean_v10';
+const GEMINI_DEFAULT_MIGRATION_KEY = 'mbt_gemini_default_v23';
 const ACTIVE_SESSION_KEY = 'mbt_active_session_v1';
 const SESSION_ARCHIVE_KEY = 'mbt_session_archive_v1';
 const NOTEBOOKLM_PAYLOAD_KEY = 'mbt_notebooklm_payload_v1';
+const NOTEBOOKLM_STATUS_KEY = 'mbt_notebooklm_status_v1';
 const DICTIONARY_DETAILS_KEY = 'mbt_pending_dict_details_v1';
 const PAGE_TRANSLATION_PENDING_KEY = 'mbt_pending_page_translation_v1';
 const SETTINGS_FOCUS_PENDING_KEY = 'mbt_pending_settings_focus_v1';
@@ -148,6 +151,27 @@ const productionBuild = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__;
 
 const workerOrigin = typeof __DUNO_WORKER_ORIGIN__ === 'string' ? __DUNO_WORKER_ORIGIN__ : '';
 
+export function isOnlineTranslationConsented(
+  settings: Pick<ExtensionSettings, 'pageHostedConsent' | 'pageOnlineConsent' | 'hostedAiBaseUrl'>
+): boolean {
+  const hosted = productionBuild || Boolean(settings.hostedAiBaseUrl?.trim());
+  return hosted ? settings.pageHostedConsent === true : settings.pageOnlineConsent === true;
+}
+
+export function buildUnifiedConsentPatch(
+  enabled: boolean,
+  origin?: string
+): Partial<ExtensionSettings> {
+  const consentOrigin = enabled ? (origin ?? workerOrigin) : '';
+  return {
+    captionOnlineConsent: enabled,
+    pageOnlineConsent: enabled,
+    pageHostedConsent: enabled,
+    captionConsentOrigin: consentOrigin,
+    pageConsentOrigin: consentOrigin
+  };
+}
+
 export async function getSettings(): Promise<ExtensionSettings> {
   return runtimeSettings(await readStoredSettings());
 }
@@ -173,13 +197,19 @@ function runtimeSettings(stored: ExtensionSettings): ExtensionSettings {
 
 async function readStoredSettings(): Promise<ExtensionSettings> {
   const data = await kvGet([
-    SHARED_READING_KEY, SETTINGS_KEY, GEMMA_FALLBACK_MIGRATION_KEY, TRANSLATION_MODE_KEY, OVERLAY_SIZE_MIGRATION_KEY
+    SHARED_READING_KEY,
+    SETTINGS_KEY,
+    GEMMA_FALLBACK_MIGRATION_KEY,
+    GEMINI_DEFAULT_MIGRATION_KEY,
+    TRANSLATION_MODE_KEY,
+    OVERLAY_SIZE_MIGRATION_KEY
   ]);
   const hasPersistedSettings =
     data[SETTINGS_KEY] != null && typeof data[SETTINGS_KEY] === 'object';
   const hasUpgradeMarkers = Boolean(
     data[SHARED_READING_KEY] ||
       data[GEMMA_FALLBACK_MIGRATION_KEY] ||
+      data[GEMINI_DEFAULT_MIGRATION_KEY] ||
       data[TRANSLATION_MODE_KEY] ||
       data[OVERLAY_SIZE_MIGRATION_KEY]
   );
@@ -189,6 +219,7 @@ async function readStoredSettings(): Promise<ExtensionSettings> {
       ...(hasChromeStorage() ? { [SHARED_READING_KEY]: true } : {}),
       [SETTINGS_KEY]: fresh,
       [GEMMA_FALLBACK_MIGRATION_KEY]: true,
+      [GEMINI_DEFAULT_MIGRATION_KEY]: true,
       [OVERLAY_SIZE_MIGRATION_KEY]: true
     });
     return fresh;
@@ -231,6 +262,17 @@ async function readStoredSettings(): Promise<ExtensionSettings> {
     stored.overlayHeight === 175 && stored.overlayWidth === undefined;
   if (oldDefaultHeight) stored.overlayHeight = DEFAULT_SETTINGS.overlayHeight;
 
+  // v2.3 switches default Page Translation Mode to Gemini Translate and enables cache + study notes,
+  // while strictly preserving explicit local_only or google_first choices.
+  const migrateGeminiDefault = !data[GEMINI_DEFAULT_MIGRATION_KEY];
+  if (migrateGeminiDefault) {
+    stored.pageTranslationCacheEnabled = true;
+    stored.pageTranslationIncludeStudy = true;
+    if (!stored.pageTranslationMode || stored.pageTranslationMode === 'auto_local') {
+      stored.pageTranslationMode = 'ai_first';
+    }
+  }
+
   if (stored.readingAppearance) {
     const live = { ...DEFAULT_SETTINGS, ...stored };
     stored.readingAppearance = normalizeReadingAppearance({
@@ -241,7 +283,10 @@ async function readStoredSettings(): Promise<ExtensionSettings> {
       highlightColor: live.highLevelColor
     });
   }
-  const marker = migrateReading ? { [SHARED_READING_KEY]: true } : {};
+  const marker = {
+    ...(migrateReading ? { [SHARED_READING_KEY]: true } : {}),
+    ...(migrateGeminiDefault ? { [GEMINI_DEFAULT_MIGRATION_KEY]: true } : {})
+  };
   if (!data[GEMMA_FALLBACK_MIGRATION_KEY]) {
     const next: ExtensionSettings = {
       ...DEFAULT_SETTINGS,
@@ -255,16 +300,19 @@ async function readStoredSettings(): Promise<ExtensionSettings> {
       ...marker,
       [SETTINGS_KEY]: next,
       [GEMMA_FALLBACK_MIGRATION_KEY]: true,
+      [GEMINI_DEFAULT_MIGRATION_KEY]: true,
       [OVERLAY_SIZE_MIGRATION_KEY]: true
     });
     return next;
   }
 
-  if (migrateReading || migrateKey || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
+  if (migrateReading || migrateKey || migrateGeminiDefault || !data[OVERLAY_SIZE_MIGRATION_KEY]) {
     await kvSet({
       [OVERLAY_SIZE_MIGRATION_KEY]: true,
       ...marker,
-      ...(migrateReading || migrateKey || oldDefaultHeight ? { [SETTINGS_KEY]: stored } : {})
+      ...(migrateReading || migrateKey || migrateGeminiDefault || oldDefaultHeight
+        ? { [SETTINGS_KEY]: stored }
+        : {})
     });
   }
   return {
@@ -592,6 +640,22 @@ export async function getPendingNotebookLMPayload(): Promise<PendingNotebookLMPa
     return null;
   }
   return payload;
+}
+
+export async function setNotebookExportStatus(
+  status: NotebookExportStatus | null
+): Promise<void> {
+  if (!status) {
+    await kvRemove(NOTEBOOKLM_STATUS_KEY);
+    return;
+  }
+  await kvSet({ [NOTEBOOKLM_STATUS_KEY]: status });
+}
+
+export async function getNotebookExportStatus(): Promise<NotebookExportStatus | null> {
+  const data = await kvGet(NOTEBOOKLM_STATUS_KEY);
+  const status = data[NOTEBOOKLM_STATUS_KEY] as NotebookExportStatus | undefined;
+  return status || null;
 }
 
 export async function setPendingDictionaryDetails(

@@ -12,7 +12,7 @@ export type TranslationEngineMode = 'hybrid' | 'gemini_only' | 'google_free';
 export type NotebookLMTargetMode = 'saved_notebook';
 export type PinyinPosition = 'above' | 'below';
 export type WordLookupMode = 'click' | 'hover' | 'off';
-export type UiLocale = 'vi' | 'en';
+export type UiLocale = 'vi' | 'en' | 'zh-TW';
 export const ACTIVE_READING_MODES = ['pinyin', 'han_viet', 'both', 'pinyin_char', 'han_viet_char', 'both_char'] as const;
 export type ReadingMode = 'off' | typeof ACTIVE_READING_MODES[number];
 
@@ -285,6 +285,7 @@ export interface ExtensionSettings {
   overlayTop?: number;
   notebookTargetMode: NotebookLMTargetMode;
   defaultNotebookUrl: string;
+  vocabNotebookUrl?: string;
   savedNotebooks?: SavedNotebookInfo[];
   exportIncludePinyin: boolean;
   exportIncludeTranslation: boolean;
@@ -354,7 +355,7 @@ export const DEFAULT_WEB_LEARNING_PUBLIC_SETTINGS: WebLearningPublicSettings = {
   cardVietnameseSize: 14,
   cardTheme: 'system',
   webSelectionLookupEnabled: true,
-  pageTranslationMode: 'auto_local',
+  pageTranslationMode: 'ai_first',
   siteReadingModes: {},
   siteBlacklist: [],
   speechLang: 'zh-TW',
@@ -371,7 +372,7 @@ export function pickWebLearningPublicSettings(
 ): WebLearningPublicSettings {
   const s = raw ?? {};
   return {
-    uiLocale: s.uiLocale === 'en' ? 'en' : 'vi',
+    uiLocale: s.uiLocale === 'en' || s.uiLocale === 'zh-TW' ? s.uiLocale : 'vi',
     sourceLang:
       typeof s.sourceLang === 'string' && s.sourceLang.trim() ? s.sourceLang.trim() : 'zh-TW',
     targetLang:
@@ -392,7 +393,7 @@ export function pickWebLearningPublicSettings(
     ...(typeof s.pageHostedConsent === 'boolean' && { pageHostedConsent: s.pageHostedConsent }),
     ...(typeof s.pageOnlineConsent === 'boolean' ? { pageOnlineConsent: s.pageOnlineConsent } : {}),
     localOnlySites: Array.isArray(s.localOnlySites) ? [...s.localOnlySites] : [],
-    pageTranslationMode: s.pageTranslationMode ?? 'auto_local',
+    pageTranslationMode: s.pageTranslationMode ?? 'ai_first',
     siteReadingModes:
       s.siteReadingModes && typeof s.siteReadingModes === 'object'
         ? { ...s.siteReadingModes }
@@ -466,14 +467,15 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   overlayHeight: DEFAULT_OVERLAY_HEIGHT,
   notebookTargetMode: 'saved_notebook',
   defaultNotebookUrl: '',
+  vocabNotebookUrl: '',
   savedNotebooks: [],
   exportIncludePinyin: false,
   exportIncludeTranslation: true,
   webLearningEnabled: true,
-  pageTranslationMode: 'auto_local',
+  pageTranslationMode: 'ai_first',
   pageTranslationIncludeStudy: true,
   pageTranslationContext: '',
-  pageTranslationCacheEnabled: false,
+  pageTranslationCacheEnabled: true,
   siteReadingModes: {},
   siteBlacklist: [],
   vocabCaptureSourceUrl: false
@@ -531,8 +533,13 @@ export interface PendingDictionaryDetails {
   createdAt: number;
 }
 
-export type PageTranslationMode = 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+export const PAGE_TRANSLATION_MODES = ['ai_first', 'google_first', 'auto_local', 'local_only'] as const;
+export type PageTranslationMode = (typeof PAGE_TRANSLATION_MODES)[number];
 export type PageTranslationRequestMode = 'auto_local' | 'local_only' | 'remote_fallback' | 'ai_first';
+
+export function isPageTranslationMode(value: unknown): value is PageTranslationMode {
+  return typeof value === 'string' && (PAGE_TRANSLATION_MODES as readonly string[]).includes(value);
+}
 
 export type PendingSettingsFocusSection = 'page_translation' | 'ai';
 
@@ -577,6 +584,7 @@ export interface ExportFormatOptions {
 
 export interface PendingNotebookLMPayload {
   id: string;
+  kind?: 'captions' | 'vocabulary';
   title: string;
   meetingCode: string;
   content: string;
@@ -589,6 +597,14 @@ export interface PendingNotebookLMPayload {
   createdAt: number;
 }
 
+export interface NotebookExportStatus {
+  payloadId: string;
+  kind: 'captions' | 'vocabulary';
+  state: 'progress' | 'success' | 'fallback' | 'error';
+  message: string;
+  timestamp: number;
+}
+
 export type RuntimeMessage =
   | { type: 'AI_KEY_STATUS'; keyId: string; model: string; status: number; until?: number }
   | { type: 'UPDATE_CONTENT_SETTINGS'; patch: import('./content-settings').ContentPatch }
@@ -597,6 +613,7 @@ export type RuntimeMessage =
   | { type: 'CAPTION_SETTINGS_UPDATED'; settings: import('./content-settings').CaptionSettings }
   | { type: 'GET_NOTEBOOK_STATE' }
   | { type: 'NOTEBOOK_PAYLOAD_UPDATED' }
+  | { type: 'NOTEBOOK_EXPORT_STATUS'; status: NotebookExportStatus }
   | {
       type: 'CAPTION_SEGMENT_UPSERT';
       segment: Omit<TranscriptSegment, 'translatedText' | 'pinyin' | 'status' | 'engine'>;
@@ -683,6 +700,11 @@ export type RuntimeMessage =
       useSampleIfEmpty?: boolean;
     }
   | {
+      type: 'PREPARE_VOCAB_NOTEBOOKLM';
+      targetNotebookUrl?: string;
+      items?: VocabularyItem[];
+    }
+  | {
       type: 'TOGGLE_PIP_WINDOW';
     }
   | {
@@ -714,6 +736,10 @@ export type RuntimeMessage =
   | {
       type: 'WEB_LEARNING_SETTINGS_UPDATED';
       settings: WebLearningPublicSettings;
+    }
+  | {
+      type: 'GRANT_ONLINE_TRANSLATION_CONSENT';
+      pageTranslationMode?: PageTranslationMode;
     }
   | {
       type: 'SET_SITE_READING_MODE';

@@ -47,6 +47,10 @@ describe('Build profiles: production vs development', () => {
       expect(content).not.toMatch(/gemma-4-31b-it|inp-api-key|btn-save-key|Add key/);
       expect(content.includes('TEST_GEMINI_KEY'), path.basename(file)).toBe(false);
     }
+
+    for (const asset of ['guide.html', 'guide.css', 'guide.js']) {
+      expect(fs.existsSync(path.join(rootDir, 'dist', asset)), `dist/${asset}`).toBe(true);
+    }
   });
 
   it('produces an isolated dist-dev/ artifact with generativelanguage.googleapis.com host permission for local development', () => {
@@ -61,6 +65,10 @@ describe('Build profiles: production vs development', () => {
     const devSidePanelHtml = fs.readFileSync(path.join(rootDir, 'dist-dev', 'sidepanel.html'), 'utf8');
     expect(devSidePanelHtml).toContain('id="ai-settings"');
     expect(devSidePanelHtml).toContain('id="inp-api-key"');
+
+    for (const asset of ['guide.html', 'guide.css', 'guide.js']) {
+      expect(fs.existsSync(path.join(rootDir, 'dist-dev', asset)), `dist-dev/${asset}`).toBe(true);
+    }
 
     const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8')) as {
       version: string;

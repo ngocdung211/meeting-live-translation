@@ -1,108 +1,136 @@
-import { buildNotebookLMSource } from '../shared/exporter';
 import { saveSettings } from '../shared/content-settings';
-import { PendingNotebookLMPayload, SavedNotebookInfo, UiLocale } from '../shared/types';
+import {
+  type NotebookExportStatus,
+  type PendingNotebookLMPayload,
+  type SavedNotebookInfo,
+  type UiLocale
+} from '../shared/types';
 
-const HOST_ID = 'mbt-notebooklm-helper-host';
+type NotebookExportKind = 'captions' | 'vocabulary';
+
 let isAutomating = false;
 let activeUiLocale: UiLocale = 'vi';
 
 const NB_STRINGS: Record<
-  UiLocale,
+  'vi' | 'en',
   {
-    preparing: (count: number) => string;
-    autoAdding: (count: number) => string;
-    openHomeHint: string;
+    autoAdding: (count: number, kind: NotebookExportKind) => string;
+    openHomeHint: (kind: NotebookExportKind) => string;
     openingAddSource: string;
-    uploadingSource: string;
-    uploadSuccess: string;
+    uploadingSource: (kind: NotebookExportKind) => string;
+    uploadSuccess: (kind: NotebookExportKind) => string;
     fillingCopiedText: string;
     autoTimeout: string;
     openTextareaFail: string;
-    pasteSuccess: string;
+    pasteSuccess: (kind: NotebookExportKind) => string;
     submitNotActivated: string;
-    includeTranslation: string;
-    includePinyin: string;
-    copiedPreviewLabel: string;
-    closeTitle: string;
-    copyBtn: string;
-    copiedBtn: string;
-    retryBtn: string;
-    downloadBtn: string;
-    fallbackHtml: (reason?: string) => string;
+    fallbackMessage: (reason?: string) => string;
+    errorMessage: (detail?: string, copied?: boolean, kind?: NotebookExportKind) => string;
   }
 > = {
   vi: {
-    preparing: (count) => `Đang chuẩn bị nạp ${count} câu phụ đề...`,
-    autoAdding: (count) => `⏳ Đang tự động thêm ${count} câu phụ đề vào Notebook...`,
-    openHomeHint:
-      'Hãy mở cuốn Notebook mặc định của bạn và nhấn Cmd+V / Ctrl+V để dán nội dung đã sao chép.',
-    openingAddSource: '⏳ Đang mở hộp thoại Thêm nguồn...',
-    uploadingSource: '⏳ Đang tải nguồn phụ đề lên...',
-    uploadSuccess: '✅ Đã tự động thêm nguồn phụ đề vào Notebook thành công!',
-    fillingCopiedText: '⏳ Đang điền vào mục Văn bản đã sao chép...',
+    autoAdding: (count, kind) =>
+      kind === 'vocabulary'
+        ? `Đang tự động thêm ${count} mục từ vựng vào Notebook...`
+        : `Đang tự động thêm ${count} câu phụ đề vào Notebook...`,
+    openHomeHint: (kind) =>
+      kind === 'vocabulary'
+        ? 'Hãy mở cuốn Notebook Từ vựng của bạn trước.'
+        : 'Hãy mở cuốn Notebook mặc định của bạn trước.',
+    openingAddSource: 'Đang mở hộp thoại Thêm nguồn...',
+    uploadingSource: (kind) =>
+      kind === 'vocabulary' ? 'Đang tải nguồn từ vựng lên...' : 'Đang tải nguồn phụ đề lên...',
+    uploadSuccess: (kind) =>
+      kind === 'vocabulary'
+        ? 'Đã tự động thêm nguồn từ vựng vào Notebook thành công!'
+        : 'Đã tự động thêm nguồn phụ đề vào Notebook thành công!',
+    fillingCopiedText: 'Đang điền vào mục Văn bản đã sao chép...',
     autoTimeout: 'Quá trình tự động tải nguồn bị gián đoạn hoặc hết thời gian chờ.',
     openTextareaFail: 'Không tự mở được ô nhập văn bản của NotebookLM.',
-    pasteSuccess: '✅ Đã tự động dán và lưu nguồn phụ đề vào Notebook thành công!',
+    pasteSuccess: (kind) =>
+      kind === 'vocabulary'
+        ? 'Đã tự động dán và lưu nguồn từ vựng vào Notebook thành công!'
+        : 'Đã tự động dán và lưu nguồn phụ đề vào Notebook thành công!',
     submitNotActivated: 'Đã điền chữ nhưng nút Lưu/Insert của NotebookLM chưa tự kích hoạt.',
-    includeTranslation: 'Kèm tiếng dịch',
-    includePinyin: 'Kèm Pinyin',
-    copiedPreviewLabel:
-      'Nội dung đã được Copy vào bộ nhớ (click vào ô dưới để bôi đen / copy lại):',
-    closeTitle: 'Đóng',
-    copyBtn: '📋 Copy toàn bộ nội dung (Cmd+V để dán)',
-    copiedBtn: '✅ Đã Copy vào bộ nhớ! Hãy nhấn Cmd+V (Ctrl+V)',
-    retryBtn: '🔄 Thử tự động nạp lại',
-    downloadBtn: '📥 Tải file .txt',
-    fallbackHtml: (reason) =>
-      `⚠️ <b>Quá trình tự động upload chưa hoàn tất</b>${
-        reason ? ` (${escapeHtml(reason)})` : ''
-      }.<br/>` +
-      `Toàn bộ nội dung đã được <b>sao chép sẵn vào bộ nhớ (Clipboard)</b>. Bạn vui lòng bấm <b>+ Thêm nguồn → Văn bản đã sao chép (Copied text)</b> rồi nhấn <b>Cmd+V (Ctrl+V)</b> để dán nhé!`
+    fallbackMessage: (reason) =>
+      `${reason ? `${reason} ` : ''}Toàn bộ nội dung đã được sao chép vào bộ nhớ (Clipboard). Bấm + Thêm nguồn → Văn bản đã sao chép (Copied text) rồi nhấn Cmd+V (Ctrl+V) để dán.`,
+    errorMessage: (detail, copied, kind = 'captions') =>
+      `Lỗi khi tự động gửi ${kind === 'vocabulary' ? 'từ vựng ' : ''}sang NotebookLM${detail ? ` (${detail})` : ''}. ` +
+      (copied
+        ? 'Nội dung đã được sao chép sẵn vào bộ nhớ (Clipboard) — nhấn Cmd+V (Ctrl+V) để dán thủ công.'
+        : kind === 'vocabulary'
+          ? 'Vui lòng bấm Sao chép lại trong tab Từ vựng của Side Panel.'
+          : 'Vui lòng bấm Sao chép lại hoặc Tải file .txt trong Side Panel.')
   },
   en: {
-    preparing: (count) => `Preparing ${count} caption segments...`,
-    autoAdding: (count) => `⏳ Automatically adding ${count} caption segments to Notebook...`,
-    openHomeHint:
-      'Open your default Notebook and press Cmd+V / Ctrl+V to paste the copied transcript.',
-    openingAddSource: '⏳ Opening Add source dialog...',
-    uploadingSource: '⏳ Uploading caption source...',
-    uploadSuccess: '✅ Caption source added to Notebook automatically!',
-    fillingCopiedText: '⏳ Filling Copied text input...',
+    autoAdding: (count, kind) =>
+      kind === 'vocabulary'
+        ? `Automatically adding ${count} vocabulary items to Notebook...`
+        : `Automatically adding ${count} caption segments to Notebook...`,
+    openHomeHint: (kind) =>
+      kind === 'vocabulary'
+        ? 'Open your Vocabulary Notebook first.'
+        : 'Open your default Notebook first.',
+    openingAddSource: 'Opening Add source dialog...',
+    uploadingSource: (kind) =>
+      kind === 'vocabulary' ? 'Uploading vocabulary source...' : 'Uploading caption source...',
+    uploadSuccess: (kind) =>
+      kind === 'vocabulary'
+        ? 'Vocabulary source added to Notebook automatically!'
+        : 'Caption source added to Notebook automatically!',
+    fillingCopiedText: 'Filling Copied text input...',
     autoTimeout: 'Automatic source upload was interrupted or timed out.',
     openTextareaFail: 'Could not open NotebookLM text input automatically.',
-    pasteSuccess: '✅ Caption source pasted and saved to Notebook automatically!',
+    pasteSuccess: (kind) =>
+      kind === 'vocabulary'
+        ? 'Vocabulary source pasted and saved to Notebook automatically!'
+        : 'Caption source pasted and saved to Notebook automatically!',
     submitNotActivated: 'Text filled, but NotebookLM Insert/Save button did not activate.',
-    includeTranslation: 'Include translation',
-    includePinyin: 'Include Pinyin',
-    copiedPreviewLabel: 'Content copied to clipboard (click below to select / copy again):',
-    closeTitle: 'Close',
-    copyBtn: '📋 Copy full content (Cmd+V to paste)',
-    copiedBtn: '✅ Copied to clipboard! Press Cmd+V (Ctrl+V)',
-    retryBtn: '🔄 Retry auto-upload',
-    downloadBtn: '📥 Download .txt',
-    fallbackHtml: (reason) =>
-      `⚠️ <b>Auto-upload did not finish</b>${
-        reason ? ` (${escapeHtml(reason)})` : ''
-      }.<br/>` +
-      `The full transcript has been <b>copied to your Clipboard</b>. Click <b>+ Add source → Copied text</b> and press <b>Cmd+V (Ctrl+V)</b> to paste.`
+    fallbackMessage: (reason) =>
+      `${reason ? `${reason} ` : ''}Content copied to clipboard. Click + Add source → Copied text and press Cmd+V (Ctrl+V) to paste.`,
+    errorMessage: (detail, copied, kind = 'captions') =>
+      `Error while exporting ${kind === 'vocabulary' ? 'vocabulary ' : ''}to NotebookLM${detail ? ` (${detail})` : ''}. ` +
+      (copied
+        ? 'Content was copied to your clipboard — press Cmd+V (Ctrl+V) to paste manually.'
+        : kind === 'vocabulary'
+          ? 'Please click Retry Copy in the Side Panel Vocabulary tab.'
+          : 'Please click Retry Copy or Download .txt in the Side Panel.')
   }
 };
 
 function resolveNotebookLocale(
   payload?: PendingNotebookLMPayload,
   explicitLocale?: UiLocale
-): UiLocale {
+): 'vi' | 'en' {
   const candidate = explicitLocale ?? payload?.exportOptions?.locale ?? activeUiLocale;
   return candidate === 'en' ? 'en' : 'vi';
 }
 
-interface CardUIController {
-  setProgress: (msg: string) => void;
-  setSuccess: (msg: string) => void;
-  showManualPasteFallback: (reason?: string) => void;
+function resolvePayloadKind(payload: PendingNotebookLMPayload): NotebookExportKind {
+  return payload.kind === 'vocabulary' ? 'vocabulary' : 'captions';
 }
 
-let cardUI: CardUIController | null = null;
+async function emitExportStatus(
+  payload: PendingNotebookLMPayload,
+  state: NotebookExportStatus['state'],
+  message: string
+): Promise<void> {
+  const status: NotebookExportStatus = {
+    payloadId: payload.id,
+    kind: resolvePayloadKind(payload),
+    state,
+    message,
+    timestamp: Date.now()
+  };
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'NOTEBOOK_EXPORT_STATUS',
+      status
+    });
+  } catch {
+    // Ignore errors when the Side Panel or background listener is closed.
+  }
+}
 
 export function isInsideNotebookPage(pathname = window.location.pathname): boolean {
   return /\/(?:u\/\d+\/)?notebook\/[a-zA-Z0-9_-]+/.test(pathname);
@@ -115,21 +143,21 @@ function getCurrentNotebookCleanUrl(): string {
 async function initNotebookLMContent(): Promise<void> {
   scheduleNotebookDiscovery();
 
-  const { payload, uiLocale } = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
+  const res = await chrome.runtime.sendMessage({ type: 'GET_NOTEBOOK_STATE' });
+  const payload = res?.payload as PendingNotebookLMPayload | null | undefined;
+  const uiLocale = res?.uiLocale as UiLocale | undefined;
   if (uiLocale === 'en' || uiLocale === 'vi') {
     activeUiLocale = uiLocale;
   }
   if (!payload) return;
 
   const locale = resolveNotebookLocale(payload, uiLocale);
-  mountNotebookLMCard(payload, locale);
   await runAutoFlowWithFallback(payload, locale);
 }
 
 /**
- * Attempts automatic submission into NotebookLM.
- * If automatic submission fails for ANY reason, copies the entire transcript to Clipboard
- * and displays the manual-paste fallback prompt + preview box so user never loses data!
+ * Silently attempts automatic submission into NotebookLM and reports progress,
+ * success, manual-paste fallback, or errors to the Side Panel via NOTEBOOK_EXPORT_STATUS.
  */
 export async function runAutoFlowWithFallback(
   payload: PendingNotebookLMPayload,
@@ -139,29 +167,33 @@ export async function runAutoFlowWithFallback(
   isAutomating = true;
   const locale = resolveNotebookLocale(payload, explicitLocale);
   const strings = NB_STRINGS[locale];
+  const kind = resolvePayloadKind(payload);
 
   try {
-    // Always pre-copy to clipboard right away as safety net
+    // Always pre-copy to clipboard right away as safety net.
     await safeWriteClipboard(payload.content);
 
     if (isInsideNotebookPage()) {
-      cardUI?.setProgress(strings.autoAdding(payload.segmentCount));
-      const inserted = await waitForNotebookAndInsert(payload, 9500, locale);
+      await emitExportStatus(payload, 'progress', strings.autoAdding(payload.segmentCount, kind));
+      const inserted = await waitForNotebookAndInsert(payload, 9500, locale, (msg) => {
+        void emitExportStatus(payload, 'progress', msg);
+      });
       if (inserted.ok) {
-        cardUI?.setSuccess(inserted.message);
-        await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
+        await emitExportStatus(payload, 'success', inserted.message);
+        await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' }).catch(() => {});
       } else {
         await safeWriteClipboard(payload.content);
-        cardUI?.showManualPasteFallback(inserted.message);
+        await emitExportStatus(payload, 'fallback', strings.fallbackMessage(inserted.message));
       }
       return;
     }
 
-    // If user landed on home dashboard without a specific notebook open
-    cardUI?.showManualPasteFallback(strings.openHomeHint);
+    // User landed on the dashboard without a specific notebook open.
+    await emitExportStatus(payload, 'fallback', strings.fallbackMessage(strings.openHomeHint(kind)));
   } catch (err) {
-    await safeWriteClipboard(payload.content);
-    cardUI?.showManualPasteFallback(err instanceof Error ? err.message : undefined);
+    const copied = await safeWriteClipboard(payload.content);
+    const detail = err instanceof Error ? err.message : String(err || '');
+    await emitExportStatus(payload, 'error', strings.errorMessage(detail, copied, kind));
   } finally {
     isAutomating = false;
   }
@@ -182,7 +214,6 @@ function cleanCandidateTitle(raw: string): string {
     .filter((line) => {
       if (!line || line.length < 2) return false;
       if (UI_ICON_OR_META_RE.test(line)) return false;
-      // Skip pure emoji / symbol lines
       if (/^[\p{Emoji}\p{P}\p{S}\s]+$/u.test(line)) return false;
       return true;
     });
@@ -199,7 +230,7 @@ export function extractNotebookTitleFromElement(el: HTMLElement): string {
   const directText = cleanCandidateTitle(el.innerText || el.textContent || '');
   if (directText) return directText;
 
-  // On NotebookLM dashboard, <a> is often an empty overlay link inside a project card or table row
+  // On NotebookLM dashboard, <a> is often an empty overlay link inside a project card or table row.
   const cardContainer = el.closest<HTMLElement>(
     'project-button, mat-card, tr, [role="row"], [class*="project-button"], [class*="project-card"], [class*="notebook-card"]'
   );
@@ -229,7 +260,7 @@ function scheduleNotebookDiscovery(): void {
     }
     for (const item of discovered) {
       const prev = map.get(item.id);
-      // Never overwrite an already-discovered real title with a fallback `Notebook (xxxx)` ID!
+      // Never overwrite an already-discovered real title with a fallback `Notebook (xxxx)` ID.
       if (prev && !isFallbackNotebookTitle(prev.title) && isFallbackNotebookTitle(item.title)) {
         map.set(item.id, { ...item, title: prev.title });
       } else {
@@ -301,8 +332,7 @@ function getOpenModalDialog(): HTMLElement | null {
     dialogs.find(
       (d) =>
         isVisible(d) &&
-        !d.closest(`#${HOST_ID}`) &&
-        (d.querySelector('textarea, input[type="file"], mat-chip, button') !== null)
+        d.querySelector('textarea, input[type="file"], mat-chip, button') !== null
     ) || null
   );
 }
@@ -310,9 +340,11 @@ function getOpenModalDialog(): HTMLElement | null {
 async function waitForNotebookAndInsert(
   payload: PendingNotebookLMPayload,
   timeoutMs: number,
-  locale: UiLocale
+  locale: 'vi' | 'en',
+  onProgress: (msg: string) => void
 ): Promise<{ ok: boolean; message: string }> {
   const strings = NB_STRINGS[locale];
+  const kind = resolvePayloadKind(payload);
   const deadline = Date.now() + timeoutMs;
   let clickedAddSource = false;
 
@@ -320,10 +352,9 @@ async function waitForNotebookAndInsert(
     await waitMs(550);
     if (!isInsideNotebookPage()) continue;
 
-    mountNotebookLMCard(payload, locale);
     let dialog = getOpenModalDialog();
 
-    // New empty notebooks sometimes render the Add Sources panel inline (without mat-dialog-container)
+    // New empty notebooks sometimes render the Add Sources panel inline (without mat-dialog-container).
     const hasInlineUploadUi =
       !dialog &&
       (Boolean(findModalTextarea(document)) ||
@@ -339,7 +370,7 @@ async function waitForNotebookAndInsert(
       const addBtn = findAddSourceButton();
       if (addBtn) {
         clickedAddSource = true;
-        cardUI?.setProgress(strings.openingAddSource);
+        onProgress(strings.openingAddSource);
         addBtn.click();
         await waitMs(850);
         dialog = getOpenModalDialog();
@@ -350,7 +381,7 @@ async function waitForNotebookAndInsert(
     if (activeContainer) {
       const fileInput = findActiveFileInput(activeContainer);
       if (fileInput) {
-        cardUI?.setProgress(strings.uploadingSource);
+        onProgress(strings.uploadingSource(kind));
         const verifiedUpload = await uploadViaFileInputVerified(
           fileInput,
           activeContainer,
@@ -360,12 +391,12 @@ async function waitForNotebookAndInsert(
           scheduleNotebookDiscovery();
           return {
             ok: true,
-            message: strings.uploadSuccess
+            message: strings.uploadSuccess(kind)
           };
         }
       }
 
-      cardUI?.setProgress(strings.fillingCopiedText);
+      onProgress(strings.fillingCopiedText);
       const pasted = await tryPasteTextFlow(activeContainer, payload, locale);
       if (pasted.ok) {
         scheduleNotebookDiscovery();
@@ -464,7 +495,7 @@ function findAddSourceButton(): HTMLElement | null {
     const name = (ic.textContent || '').trim();
     if (name !== 'add' && name !== 'add_circle') continue;
     const btn = ic.closest<HTMLElement>('button, [role="button"]');
-    if (!btn || btn.closest(`#${HOST_ID}`) || !isVisible(btn)) continue;
+    if (!btn || !isVisible(btn)) continue;
     const rect = btn.getBoundingClientRect();
     if (rect.left < window.innerWidth * 0.36 && rect.top > 40 && rect.top < 300) {
       return btn;
@@ -477,9 +508,10 @@ function findAddSourceButton(): HTMLElement | null {
 async function tryPasteTextFlow(
   dialog: HTMLElement,
   payload: PendingNotebookLMPayload,
-  locale: UiLocale
+  locale: 'vi' | 'en'
 ): Promise<{ ok: boolean; message: string }> {
   const strings = NB_STRINGS[locale];
+  const kind = resolvePayloadKind(payload);
   if (!findModalTextarea(dialog)) {
     let pasteChip: HTMLElement | null = null;
 
@@ -564,11 +596,10 @@ async function tryPasteTextFlow(
 
     if (submitBtn && !submitBtn.disabled && submitBtn.getAttribute('aria-disabled') !== 'true') {
       submitBtn.click();
-      // Wait briefly to confirm button click wasn't rejected
       await waitMs(400);
       return {
         ok: true,
-        message: strings.pasteSuccess
+        message: strings.pasteSuccess(kind)
       };
     }
   }
@@ -594,7 +625,6 @@ function findInnermostClickable(
   let bestLen = Infinity;
 
   for (const el of candidates) {
-    if (el.closest(`#${HOST_ID}`)) continue;
     if (!isVisible(el)) continue;
 
     const rawText = (
@@ -640,345 +670,6 @@ function setNativeInputValue(el: HTMLTextAreaElement | HTMLInputElement, value: 
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-export function mountNotebookLMCard(
-  payload: PendingNotebookLMPayload,
-  explicitLocale?: UiLocale
-): void {
-  const existingHost = document.getElementById(HOST_ID);
-  if (existingHost) return;
-
-  const locale = resolveNotebookLocale(payload, explicitLocale);
-  const strings = NB_STRINGS[locale];
-
-  const host = document.createElement('div');
-  host.id = HOST_ID;
-  const shadow = host.attachShadow({ mode: 'open' });
-
-  const style = document.createElement('style');
-  style.textContent = `
-    :host {
-      all: initial;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-    .card {
-      position: fixed;
-      bottom: 20px;
-      right: 20px;
-      width: 380px;
-      max-width: calc(100vw - 32px);
-      background: #ffffff;
-      color: #0f172a;
-      border: 1px solid #cbd5e1;
-      border-radius: 14px;
-      padding: 15px;
-      box-shadow: 0 18px 44px rgba(15, 23, 42, 0.26);
-      z-index: 2147483645;
-      opacity: 1;
-      transform: translateY(0);
-      transition: opacity 0.35s ease, transform 0.35s ease;
-    }
-    .card.closing {
-      opacity: 0;
-      transform: translateY(10px);
-      pointer-events: none;
-    }
-    .top {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 8px;
-      margin-bottom: 8px;
-    }
-    .title {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: #0f172a;
-      line-height: 1.35;
-    }
-    .close {
-      background: transparent;
-      border: none;
-      color: #64748b;
-      font-size: 15px;
-      cursor: pointer;
-      padding: 0 4px;
-    }
-    .status {
-      font-size: 12.5px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      background: #f1f5f9;
-      color: #334155;
-      margin-bottom: 10px;
-      line-height: 1.48;
-    }
-    .status.ok {
-      background: #f0fdf4;
-      color: #166534;
-      border: 1px solid #bbf7d0;
-    }
-    .status.warn {
-      background: #fffbeb;
-      color: #92400e;
-      border: 1px solid #fcd34d;
-    }
-    .fallback-wrap {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin-bottom: 10px;
-    }
-    .fallback-wrap.hidden {
-      display: none;
-    }
-    .fallback-label {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: #475569;
-    }
-    .opt-row {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      font-size: 12px;
-      color: #334155;
-      margin-bottom: 8px;
-    }
-    .opt-row label {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      cursor: pointer;
-      user-select: none;
-    }
-    .opt-row input[type="checkbox"] {
-      accent-color: #2563eb;
-      cursor: pointer;
-    }
-    textarea.preview {
-      width: 100%;
-      height: 120px;
-      padding: 8px;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      background: #f8fafc;
-      color: #0f172a;
-      font-size: 11.5px;
-      line-height: 1.4;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      resize: vertical;
-      box-sizing: border-box;
-    }
-    .btns {
-      display: flex;
-      flex-direction: column;
-      gap: 7px;
-    }
-    .row {
-      display: flex;
-      gap: 7px;
-    }
-    button.action {
-      flex: 1;
-      appearance: none;
-      border: 1px solid #cbd5e1;
-      background: #ffffff;
-      color: #0f172a;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 8px 10px;
-      border-radius: 8px;
-      cursor: pointer;
-    }
-    button.action:hover {
-      background: #f8fafc;
-    }
-    button.action.primary {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
-    }
-    button.action.primary:hover {
-      background: #1d4ed8;
-    }
-  `;
-
-  const card = document.createElement('div');
-  card.className = 'card';
-
-  const statusEl = document.createElement('div');
-  statusEl.className = 'status';
-  statusEl.textContent = strings.preparing(payload.segmentCount);
-
-  // Live format toggles right inside the NotebookLM helper card!
-  let curIncludeTrans = payload.exportOptions?.includeTranslation ?? true;
-  let curIncludePinyin = payload.exportOptions?.includePinyin ?? false;
-
-  const optRow = document.createElement('div');
-  optRow.className = 'opt-row';
-  if (!payload.sessionSnapshot) {
-    optRow.style.display = 'none';
-  }
-
-  const chkTrans = document.createElement('input');
-  chkTrans.type = 'checkbox';
-  chkTrans.checked = curIncludeTrans;
-  const lblTrans = document.createElement('label');
-  lblTrans.append(chkTrans, document.createTextNode(strings.includeTranslation));
-
-  const chkPy = document.createElement('input');
-  chkPy.type = 'checkbox';
-  chkPy.checked = curIncludePinyin;
-  const lblPy = document.createElement('label');
-  lblPy.append(chkPy, document.createTextNode(strings.includePinyin));
-
-  optRow.append(lblTrans, lblPy);
-
-  const fallbackWrap = document.createElement('div');
-  fallbackWrap.className = 'fallback-wrap hidden';
-
-  const fallbackLbl = document.createElement('div');
-  fallbackLbl.className = 'fallback-label';
-  fallbackLbl.textContent = strings.copiedPreviewLabel;
-
-  const previewArea = document.createElement('textarea');
-  previewArea.className = 'preview';
-  previewArea.readOnly = true;
-  previewArea.value = payload.content;
-  previewArea.addEventListener('click', async () => {
-    previewArea.select();
-    await safeWriteClipboard(payload.content);
-  });
-
-  const recomputePayloadContent = async () => {
-    if (!payload.sessionSnapshot) return;
-    curIncludeTrans = chkTrans.checked;
-    curIncludePinyin = chkPy.checked;
-    const rebuilt = buildNotebookLMSource(payload.sessionSnapshot, [], {
-      includeTranslation: curIncludeTrans,
-      includePinyin: curIncludePinyin,
-      locale
-    });
-    payload.content = rebuilt.content;
-    payload.exportOptions = {
-      includeTranslation: curIncludeTrans,
-      includePinyin: curIncludePinyin,
-      locale
-    };
-    previewArea.value = payload.content;
-    await safeWriteClipboard(payload.content);
-    await saveSettings({
-      exportIncludeTranslation: curIncludeTrans,
-      exportIncludePinyin: curIncludePinyin
-    }).catch(() => {});
-  };
-
-  chkTrans.addEventListener('change', () => recomputePayloadContent().catch(() => {}));
-  chkPy.addEventListener('change', () => recomputePayloadContent().catch(() => {}));
-
-  fallbackWrap.append(fallbackLbl, previewArea);
-
-  card.innerHTML = `
-    <div class="top">
-      <div class="title">${escapeHtml(payload.title)}</div>
-      <button class="close" title="${escapeHtml(strings.closeTitle)}">✕</button>
-    </div>
-  `;
-
-  const btns = document.createElement('div');
-  btns.className = 'btns';
-
-  const copyBtn = document.createElement('button');
-  copyBtn.className = 'action primary';
-  copyBtn.textContent = strings.copyBtn;
-  copyBtn.addEventListener('click', async () => {
-    previewArea.select();
-    await safeWriteClipboard(payload.content);
-    copyBtn.textContent = strings.copiedBtn;
-    setTimeout(() => {
-      copyBtn.textContent = strings.copyBtn;
-    }, 2500);
-  });
-
-  const row = document.createElement('div');
-  row.className = 'row';
-
-  const retryBtn = document.createElement('button');
-  retryBtn.className = 'action';
-  retryBtn.textContent = strings.retryBtn;
-  retryBtn.addEventListener('click', async () => {
-    isAutomating = false;
-    fallbackWrap.classList.add('hidden');
-    await runAutoFlowWithFallback(payload, locale);
-  });
-
-  const dlBtn = document.createElement('button');
-  dlBtn.className = 'action';
-  dlBtn.textContent = strings.downloadBtn;
-  dlBtn.addEventListener('click', () => {
-    const blob = new Blob([payload.content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `notebooklm-meet-${payload.meetingCode}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  });
-
-  row.append(retryBtn, dlBtn);
-  btns.append(copyBtn, row);
-  card.append(statusEl, optRow, fallbackWrap, btns);
-
-  let dismissTimer: ReturnType<typeof setTimeout> | null = null;
-
-  cardUI = {
-    setProgress(msg: string) {
-      statusEl.className = 'status';
-      statusEl.textContent = msg;
-    },
-    setSuccess(msg: string) {
-      statusEl.className = 'status ok';
-      statusEl.style.marginBottom = '0';
-      statusEl.textContent = msg;
-      optRow.style.display = 'none';
-      fallbackWrap.classList.add('hidden');
-      btns.style.display = 'none';
-
-      // Auto-dismiss success popup cleanly after ~2.8 seconds!
-      if (dismissTimer) clearTimeout(dismissTimer);
-      dismissTimer = setTimeout(() => {
-        card.classList.add('closing');
-        setTimeout(() => {
-          cardUI = null;
-          host.remove();
-        }, 350);
-      }, 2800);
-    },
-    showManualPasteFallback(reason?: string) {
-      if (dismissTimer) {
-        clearTimeout(dismissTimer);
-        dismissTimer = null;
-      }
-      statusEl.className = 'status warn';
-      statusEl.style.marginBottom = '10px';
-      optRow.style.display = payload.sessionSnapshot ? '' : 'none';
-      btns.style.display = '';
-      statusEl.innerHTML = strings.fallbackHtml(reason);
-      fallbackWrap.classList.remove('hidden');
-    }
-  };
-
-  card.querySelector('.close')?.addEventListener('click', async () => {
-    if (dismissTimer) clearTimeout(dismissTimer);
-    cardUI = null;
-    await chrome.runtime.sendMessage({ type: 'CLEAR_NOTEBOOK_PAYLOAD' });
-    host.remove();
-  });
-
-  shadow.append(style, card);
-  document.documentElement.appendChild(host);
-}
-
 export async function safeWriteClipboard(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
@@ -1005,14 +696,6 @@ function waitMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   initNotebookLMContent().catch(() => {});
 
@@ -1024,9 +707,8 @@ if (typeof window !== 'undefined' && typeof chrome !== 'undefined' && chrome.run
     }
   }, 800);
 
-  chrome.runtime.onMessage.addListener(message => {
+  chrome.runtime.onMessage.addListener((message) => {
     if (message.type !== 'NOTEBOOK_PAYLOAD_UPDATED') return;
-    document.getElementById(HOST_ID)?.remove();
     isAutomating = false;
     initNotebookLMContent().catch(() => {});
   });

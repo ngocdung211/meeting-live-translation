@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS, type RuntimeMessage } from '../src/shared/types';
-import { createDictionaryTab } from '../src/sidepanel/dictionary-view';
 import { createVocabularyTab } from '../src/sidepanel/vocabulary-view';
 import { createWorkspaceStore } from '../src/sidepanel/workspace-store';
 import { getReadingModeForHost } from '../src/shared/types';
@@ -66,8 +65,8 @@ describe('WorkspaceStore', () => {
       readingMode: 'pinyin',
       blacklisted: false
     });
-    store.setActiveTab('dictionary');
-    store.setActiveTab('dictionary'); // no-op when tab does not change
+    store.setActiveTab('translate');
+    store.setActiveTab('translate'); // no-op when tab does not change
 
     expect(siteListener).toHaveBeenCalledTimes(1);
     expect(siteListener).toHaveBeenCalledWith(
@@ -75,7 +74,7 @@ describe('WorkspaceStore', () => {
       expect.objectContaining({ hostname: null, supported: false })
     );
     expect(tabListener).toHaveBeenCalledTimes(1);
-    expect(tabListener).toHaveBeenCalledWith('dictionary', 'live');
+    expect(tabListener).toHaveBeenCalledWith('translate', 'live');
 
     unsubSite();
     unsubTab();
@@ -99,73 +98,6 @@ describe('WorkspaceStore', () => {
 });
 
 describe('Deepened SidePanelTab controllers', () => {
-  it('dictionary tab handles DICTIONARY_DETAILS_OPENED, activates tab, and re-renders on locale change', () => {
-    document.body.innerHTML = `
-      <form id="dict-search-form"><input id="inp-dict-search" /></form>
-      <div id="dict-details-container"></div>
-      <div id="dict-speech-notice" class="hidden"></div>
-    `;
-    vi.stubGlobal('chrome', {
-      storage: { local: { set: vi.fn(async () => {}) } },
-      runtime: { sendMessage: vi.fn(async () => ({ ok: true, characters: [] })) }
-    });
-
-    const store = createWorkspaceStore({ settings: { ...DEFAULT_SETTINGS, uiLocale: 'vi' } });
-    const onActivateTab = vi.fn();
-    const dictTab = createDictionaryTab(store, { onActivateTab });
-
-    const handled = dictTab.onMessage?.(
-      {
-        type: 'DICTIONARY_DETAILS_OPENED',
-        word: '銀行',
-        entry: {
-          word: '銀行',
-          traditional: '銀行',
-          simplified: '银行',
-          readings: [{ pinyin: 'yínháng', senses: [{ meaning: 'ngân hàng' }], source: 'editorial' }],
-          hanViet: {
-            reading: 'ngân hàng',
-            source: 'curated',
-            label: 'Hán Việt',
-            isTranslation: false,
-            complete: true,
-            perChar: []
-          },
-          characters: [
-            {
-              character: '銀',
-              readings: ['yín'],
-              hanViet: ['ngân'],
-              hanVietSource: 'unihan',
-              radical: null,
-              strokeCount: null,
-              meanings: ['bạc'],
-              english: [],
-              knownFields: {
-                readings: true,
-                hanViet: true,
-                radical: false,
-                strokeCount: false,
-                meanings: true,
-                english: false
-              }
-            }
-          ]
-        }
-      } satisfies RuntimeMessage,
-      () => {}
-    );
-
-    expect(handled).toBe(false);
-    expect(onActivateTab).toHaveBeenCalledTimes(1);
-    expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('銀行');
-    expect(document.getElementById('dict-details-container')?.textContent).toContain('Phân tích từng chữ');
-
-    store.setSettings({ ...store.getSettings(), uiLocale: 'en' });
-    dictTab.onLocaleChanged?.('en');
-    expect(document.getElementById('dict-details-container')?.textContent).toContain('Character breakdown');
-  });
-
   it('vocabulary tab lazy-loads on activate, tracks dirty updates while inactive, and re-renders on locale switch', async () => {
     document.body.innerHTML = `
       <input id="inp-vocab-search" />
@@ -207,7 +139,7 @@ describe('Deepened SidePanelTab controllers', () => {
       settings: { ...DEFAULT_SETTINGS, uiLocale: 'vi' },
       activeTab: 'live'
     });
-    const vocabTab = createVocabularyTab(store, { onOpenDetails: vi.fn() });
+    const vocabTab = createVocabularyTab(store);
 
     // Inactive VOCABULARY_UPDATED should mark dirty instead of fetching immediately
     vocabTab.onMessage?.({ type: 'VOCABULARY_UPDATED' } as RuntimeMessage, () => {});
@@ -219,7 +151,8 @@ describe('Deepened SidePanelTab controllers', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('vocab-list')?.textContent).toContain('Chi tiết');
+    expect(document.getElementById('vocab-list')?.textContent).toContain('Xoá');
+    expect(document.getElementById('vocab-list')?.textContent).not.toContain('Chi tiết');
 
     // Switch away, change locale, switch back -> re-renders without refetching
     store.setActiveTab('live');
@@ -229,6 +162,7 @@ describe('Deepened SidePanelTab controllers', () => {
     store.setActiveTab('vocabulary');
     vocabTab.onActivate?.();
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(document.getElementById('vocab-list')?.textContent).toContain('Details');
+    expect(document.getElementById('vocab-list')?.textContent).toContain('Remove');
+    expect(document.getElementById('vocab-list')?.textContent).not.toContain('Details');
   });
 });

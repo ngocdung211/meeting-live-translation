@@ -10,6 +10,8 @@ import {
   computeChronologicalSessionTitles,
   formatLocalDateYYYYMMDD,
   formatLocalTimeHHMM,
+  getNotebookExportStatus,
+  getPendingNotebookLMPayload,
   saveSettings
 } from '../shared/storage';
 import {
@@ -17,6 +19,7 @@ import {
   HOSTED_AI_UNCONFIGURED,
   isValidNotebookLMUrl,
   type MeetingSession,
+  type NotebookExportStatus,
   normalizeNotebookLMUrl,
   type RuntimeMessage,
   SOURCE_LANGUAGES,
@@ -188,6 +191,10 @@ export function createLiveCaptionsTab(
   let micSeq = 0;
   let micController: MicGroqController | null = null;
   let meetStatusTimer: ReturnType<typeof setInterval> | null = null;
+  const NOTEBOOK_STATUS_MAX_AGE_MS = 5 * 60 * 1000;
+  let sawLiveNotebookStatus = false;
+  let lastNotebookExportContent = '';
+  let lastNotebookExportSession: MeetingSession | null = null;
 
   const getViewedSession = (selectorValue = selectedTranscriptSessionId): MeetingSession | null => {
     if (selectorValue === 'live' || !selectorValue) {
@@ -645,18 +652,51 @@ export function createLiveCaptionsTab(
     }
   };
 
-  const showExportStatus = (msg: string, isWarn = false): void => {
-    exportStatusEl.textContent = msg;
-    exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
+  const getExportOpts = () => {
+    const expPinyinChk = document.getElementById('chk-export-pinyin') as HTMLInputElement | null;
+    const expTransChk = document.getElementById('chk-export-translation') as HTMLInputElement | null;
+    const settings = store.getSettings();
+    return {
+      includePinyin: expPinyinChk ? expPinyinChk.checked : Boolean(settings.exportIncludePinyin),
+      includeTranslation: expTransChk ? expTransChk.checked : settings.exportIncludeTranslation !== false,
+      locale: store.getLocale()
+    };
   };
 
-  const showExportStatusWithActions = (
+  const withResolvedTitle = (session: MeetingSession): MeetingSession => ({
+    ...session,
+    title: getSessionDisplayTitle(session)
+  });
+
+  const retryCopyLabel = (): string => {
+    const locale = store.getLocale();
+    return usesTraditionalChinese(locale)
+      ? '重新複製'
+      : locale === 'en'
+        ? 'Retry Copy'
+        : 'Sao chép lại';
+  };
+
+  const showExportStatus = (msg: string, isWarn = false): void => {
+    exportStatusEl.textContent = msg;
+    exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`.trim();
+  };
+
+  const renderExportStatusNote = (
     msg: string,
-    isWarn: boolean,
+    variant: 'success' | 'progress' | 'fallback' | 'error',
     actions?: { label: string; onClick: () => void }[]
   ): void => {
     exportStatusEl.innerHTML = '';
-    exportStatusEl.className = `status-note ${isWarn ? 'warn' : ''}`;
+    const variantClass =
+      variant === 'progress'
+        ? 'progress'
+        : variant === 'fallback'
+          ? 'warn'
+          : variant === 'error'
+            ? 'warn error'
+            : '';
+    exportStatusEl.className = `status-note ${variantClass}`.trim();
     const textDiv = document.createElement('div');
     textDiv.textContent = msg;
     exportStatusEl.appendChild(textDiv);
@@ -674,6 +714,88 @@ export function createLiveCaptionsTab(
       }
       exportStatusEl.appendChild(actRow);
     }
+  };
+
+  const showExportStatusWithActions = (
+    msg: string,
+    isWarn: boolean,
+    actions?: { label: string; onClick: () => void }[]
+  ): void => {
+    renderExportStatusNote(msg, isWarn ? 'fallback' : 'success', actions);
+  };
+
+  const downloadSessionTxt = (targetSession: MeetingSession): void => {
+    const resolved = withResolvedTitle(targetSession);
+    const txt = buildMarkdownExport(resolved, [], getExportOpts());
+    const datePart = new Date(resolved.startedAt).toISOString().slice(0, 10);
+    downloadTextFile(`meet-${resolved.meetingCode}-${datePart}.txt`, txt);
+    showExportStatus(
+      store.getLocale() === 'en' ? 'Downloaded .txt file.' : 'Đã tải xuống file văn bản (.txt).'
+    );
+  };
+
+  const buildNotebookRecoveryActions = () => [
+    {
+      label: retryCopyLabel(),
+      onClick: () => {
+        void (async () => {
+          const isEn = store.getLocale() === 'en';
+          const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
+          const viewed = getViewedSession(expSessionSel?.value || 'live');
+          let content = lastNotebookExportContent;
+          if (!content && viewed && viewed.segments.length > 0) {
+            content = buildNotebookLMSource(withResolvedTitle(viewed), [], getExportOpts()).content;
+          }
+          if (!content) {
+            const pending = await getPendingNotebookLMPayload().catch(() => null);
+            if (pending && pending.kind !== 'vocabulary' && pending.content) {
+              content = pending.content;
+            }
+          }
+          if (!content) return;
+          const ok = await safeCopyText(content);
+          if (ok) {
+            showExportStatus(
+              isEn ? 'Copied to clipboard!' : 'Đã sao chép thành công vào bộ nhớ!'
+            );
+          }
+        })();
+      }
+    },
+    {
+      label: store.t('btnDownloadTxt'),
+      onClick: () => {
+        void (async () => {
+          const expSessionSel = document.getElementById('sel-export-session') as HTMLSelectElement | null;
+          const targetSession =
+            lastNotebookExportSession && lastNotebookExportSession.segments.length > 0
+              ? lastNotebookExportSession
+              : getViewedSession(expSessionSel?.value || 'live');
+          if (targetSession && targetSession.segments.length > 0) {
+            downloadSessionTxt(targetSession);
+            return;
+          }
+          const pending = await getPendingNotebookLMPayload().catch(() => null);
+          if (pending && pending.kind !== 'vocabulary' && pending.content) {
+            downloadTextFile(`meet-${pending.meetingCode || 'transcript'}.txt`, pending.content);
+            showExportStatus(
+              store.getLocale() === 'en'
+                ? 'Downloaded .txt file.'
+                : 'Đã tải xuống file văn bản (.txt).'
+            );
+          }
+        })();
+      }
+    }
+  ];
+
+  const renderNotebookExportStatus = (status: NotebookExportStatus): void => {
+    if (status.kind !== 'captions') return;
+    if (status.state === 'fallback' || status.state === 'error') {
+      renderExportStatusNote(status.message, status.state, buildNotebookRecoveryActions());
+      return;
+    }
+    renderExportStatusNote(status.message, status.state);
   };
 
   const triggerToggleMeetOrDemo = async (): Promise<void> => {
@@ -859,12 +981,6 @@ export function createLiveCaptionsTab(
     const savedSel = document.getElementById('sel-saved-notebooks') as HTMLSelectElement;
     const urlInp = document.getElementById('inp-default-notebook-url') as HTMLInputElement;
 
-    const getExportOpts = () => ({
-      includePinyin: expPinyinChk.checked,
-      includeTranslation: expTransChk.checked,
-      locale: store.getLocale()
-    });
-
     expSessionSel.addEventListener('change', () => {
       updateExportButtonsState();
       renderExportSummary();
@@ -902,21 +1018,6 @@ export function createLiveCaptionsTab(
       await saveSettings({ defaultNotebookUrl: urlInp.value.trim() });
     });
 
-    const withResolvedTitle = (session: MeetingSession): MeetingSession => ({
-      ...session,
-      title: getSessionDisplayTitle(session)
-    });
-
-    const downloadSessionTxt = (targetSession: MeetingSession) => {
-      const resolved = withResolvedTitle(targetSession);
-      const txt = buildMarkdownExport(resolved, [], getExportOpts());
-      const datePart = new Date(resolved.startedAt).toISOString().slice(0, 10);
-      downloadTextFile(`meet-${resolved.meetingCode}-${datePart}.txt`, txt);
-      showExportStatus(
-        store.getLocale() === 'en' ? 'Downloaded .txt file.' : 'Đã tải xuống file văn bản (.txt).'
-      );
-    };
-
     const executeNotebookLMSend = async (useSampleIfEmpty = false) => {
       const isEn = store.getLocale() === 'en';
       const rawTargetSession = getViewedSession(expSessionSel.value);
@@ -941,6 +1042,7 @@ export function createLiveCaptionsTab(
         return;
       }
 
+      sawLiveNotebookStatus = true;
       sendNblmBtn.disabled = true;
       const exportOptions = getExportOpts();
       let copiedToClipboard = false;
@@ -949,6 +1051,8 @@ export function createLiveCaptionsTab(
         if (targetSession && targetSession.segments.length > 0) {
           const localPreview = buildNotebookLMSource(targetSession, [], exportOptions);
           lastContent = localPreview.content;
+          lastNotebookExportContent = lastContent;
+          lastNotebookExportSession = targetSession;
           copiedToClipboard = await safeCopyText(localPreview.content);
         }
 
@@ -976,6 +1080,8 @@ export function createLiveCaptionsTab(
         }
 
         lastContent = res.content || lastContent;
+        lastNotebookExportContent = lastContent;
+        if (targetSession) lastNotebookExportSession = targetSession;
         if (!copiedToClipboard && res.content) {
           copiedToClipboard = await safeCopyText(res.content);
         }
@@ -1191,6 +1297,13 @@ export function createLiveCaptionsTab(
       }
       setupTranscriptActions();
       setupExportActions();
+      void getNotebookExportStatus()
+        .then((status) => {
+          if (sawLiveNotebookStatus || !status || status.kind !== 'captions') return;
+          if (Date.now() - status.timestamp >= NOTEBOOK_STATUS_MAX_AGE_MS) return;
+          renderNotebookExportStatus(status);
+        })
+        .catch(() => {});
       meetStatusTimer = setInterval(() => void refreshMeetStatus(), 5000);
     },
     async loadSessionState(): Promise<void> {
@@ -1280,6 +1393,11 @@ export function createLiveCaptionsTab(
             renderAll();
           })
           .catch(() => renderAll());
+      } else if (msg.type === 'NOTEBOOK_EXPORT_STATUS') {
+        if (msg.status.kind === 'captions') {
+          sawLiveNotebookStatus = true;
+          renderNotebookExportStatus(msg.status);
+        }
       }
       return false;
     },

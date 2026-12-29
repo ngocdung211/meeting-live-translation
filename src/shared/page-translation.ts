@@ -297,7 +297,13 @@ export function formatPageTranslationProviderLabel(
     return en ? 'Local Translator (On-device)' : 'Local Translator (Trên thiết bị)';
   }
   if (provider === 'google') return 'Google Translate';
-  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) return 'Duno';
+  if (typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__) {
+    return locale === 'zh-TW' ||
+      (locale === 'en' && typeof navigator !== 'undefined' &&
+        /^zh-(TW|HK|MO|Hant)(-|$)/i.test(navigator.language))
+      ? 'Gemini 翻譯'
+      : 'Gemini Translate';
+  }
   const suffix = model ? ` · ${model}` : '';
   return `Gemini${suffix}`;
 }
@@ -336,20 +342,20 @@ export function formatPageTranslationError(
     }
     case 'LOCAL_DOWNLOADABLE':
       return en
-        ? 'The on-device language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Remote Fallback.'
-        : 'Gói ngôn ngữ trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn dịch từ xa qua Gemini.';
+        ? 'The on-device language pack needs to be downloaded via a button click in the Side Panel, or you can choose Gemini Translate.'
+        : 'Gói ngôn ngữ trên thiết bị cần được tải xuống bằng thao tác bấm nút trong Side Panel, hoặc bạn có thể chọn Gemini Translate.';
     case 'LOCAL_DOWNLOADING':
       return en
         ? 'The on-device language pack is currently downloading. Please wait a moment and retry.'
         : 'Gói ngôn ngữ trên thiết bị đang được tải xuống. Vui lòng đợi một lát rồi thử lại.';
     case 'LOCAL_UNAVAILABLE':
       return en
-        ? 'On-device Local Translator is unavailable on this browser/device. You can explicitly enable Gemini Remote Fallback.'
-        : 'Trình dịch trên thiết bị (Local Translator) không khả dụng trên trình duyệt/thiết bị này. Bạn có thể chọn dịch từ xa qua Gemini.';
+        ? 'On-device Local Translator is unavailable on this browser/device. You can explicitly enable Gemini Translate.'
+        : 'Trình dịch trên thiết bị (Local Translator) không khả dụng trên trình duyệt/thiết bị này. Bạn có thể chọn Gemini Translate.';
     case 'CONSENT_REQUIRED':
       return en
-        ? 'Remote transmission requires explicit user confirmation before sending text to Gemini.'
-        : 'Cần xác nhận rõ ràng của bạn trước khi gửi văn bản lên Gemini.';
+        ? 'Remote transmission requires your permission before sending text to Gemini Translate.'
+        : 'Cần sự cho phép của bạn trước khi gửi văn bản lên Gemini Translate.';
     case 'OFFLINE':
       return en
         ? 'You appear to be offline. Reconnect or select Local Only.'

@@ -13,11 +13,15 @@ const loadSidePanelHtml = () =>
     ''
   );
 
-function setupPanelWithMockRuntime(initialItems: VocabularyItem[] = []) {
+function setupPanelWithMockRuntime(
+  initialItems: VocabularyItem[] = [],
+  initialStorage: Record<string, unknown> = {}
+) {
   let items = [...initialItems];
   const store: Record<string, unknown> = {
     mbt_settings_v1: {},
-    mbt_gemma4_clean_v10: true
+    mbt_gemma4_clean_v10: true,
+    ...initialStorage
   };
   const storageListeners: Array<
     (changes: Record<string, chrome.storage.StorageChange>, area: string) => void
@@ -78,6 +82,12 @@ function setupPanelWithMockRuntime(initialItems: VocabularyItem[] = []) {
           errors: preview.errors,
           items: added
         };
+      }
+      case 'PREPARE_VOCAB_NOTEBOOKLM': {
+        const { formatVocabularyForNotebookLM } = await import('../src/shared/vocabulary-io');
+        const list = Array.isArray(msg.items) && msg.items.length > 0 ? msg.items : items;
+        const { title, content } = formatVocabularyForNotebookLM(list, 'vi');
+        return { ok: true, title, content, itemCount: list.length };
       }
       default:
         return { ok: true, archive: [] };
@@ -288,7 +298,7 @@ describe('Side Panel Vocabulary tab', () => {
     expect(document.querySelectorAll('#vocab-list .vocab-card')).toHaveLength(2);
   });
 
-  it('refreshes live on VOCABULARY_UPDATED, speaks items with voice warning, renders opt-in sourceUrl, and opens Dictionary details', async () => {
+  it('refreshes live on VOCABULARY_UPDATED, speaks items with voice warning, renders opt-in sourceUrl, and omits Details button', async () => {
     vi.useFakeTimers();
     const speakMock = vi.fn();
     let voices: Array<{ lang: string; voiceURI: string }> = [{ lang: 'zh-TW', voiceURI: 'tw-1' }];
@@ -352,15 +362,11 @@ describe('Side Panel Vocabulary tab', () => {
     expect(notice.classList.contains('hidden')).toBe(false);
     expect(notice.textContent).toContain('zh-TW');
 
-    // Open in Dictionary tab
-    card.querySelector<HTMLButtonElement>('.vocab-details-btn')?.click();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(document.getElementById('top-tab-dictionary')?.getAttribute('aria-selected')).toBe('true');
-    expect((document.getElementById('inp-dict-search') as HTMLInputElement).value).toBe('潛力');
-    expect(env.sendMessage).toHaveBeenCalledWith({
-      type: 'LOOKUP_DICTIONARY_DETAILS',
-      query: '潛力'
-    });
+    // Details button was removed with the Dictionary tab
+    expect(card.querySelector('.vocab-details-btn')).toBeNull();
+    expect(card.textContent).not.toContain('Chi tiết');
+    expect(card.textContent).not.toContain('Details');
+    expect(card.textContent).not.toContain('詳細資料');
   });
 
   it('lazy-loads and lazy-renders Vocabulary only when the Vocabulary tab is opened', async () => {
@@ -422,5 +428,215 @@ describe('Side Panel Vocabulary tab', () => {
     document.getElementById('top-tab-vocabulary')?.click();
     await vi.advanceTimersByTimeAsync(0);
     expect(vocabListCalls()).toBe(2);
+  });
+
+  it('presents Vocabulary NotebookLM and Quizlet/Anki copy as primary controls with collapsed backup disclosure', async () => {
+    vi.useFakeTimers();
+    const clipboardWrites: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async (txt: string) => {
+          clipboardWrites.push(txt);
+        })
+      }
+    });
+
+    const item = createVocabularyItemRecord({
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      pinyin: 'qián lì',
+      hanViet: 'tiềm lực',
+      meaning: 'tiềm năng',
+      contextSentence: '這個市場很有潛力。',
+      createdAt: 1000
+    });
+    const env = setupPanelWithMockRuntime([item], {
+      mbt_settings_v1: {
+        uiLocale: 'en',
+        defaultNotebookUrl: 'https://notebook.google.com/notebook/meeting-nb',
+        vocabNotebookUrl: '',
+        savedNotebooks: [
+          { id: 'b', title: 'Zebra Vocab', url: 'https://notebook.google.com/notebook/zebra-vocab' },
+          { id: 'a', title: 'Alpha Vocab', url: 'https://notebook.google.com/notebook/alpha-vocab' }
+        ]
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-vocabulary')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Backup/Restore disclosure is collapsed by default and houses existing backup controls.
+    const backupDetails = document.getElementById('vocab-backup-details') as HTMLDetailsElement;
+    expect(backupDetails).not.toBeNull();
+    expect(backupDetails.open).toBe(false);
+    expect(backupDetails.querySelector('#btn-vocab-export-json')).not.toBeNull();
+    expect(backupDetails.querySelector('#btn-vocab-export-csv')).not.toBeNull();
+    expect(backupDetails.querySelector('#btn-vocab-import-choose')).not.toBeNull();
+    expect(backupDetails.querySelector('#chk-vocab-capture-url')).not.toBeNull();
+
+    // Dedicated Vocabulary Notebook selector is sorted and helper link is visible when URL is empty.
+    const selNb = document.getElementById('sel-vocab-notebooks') as HTMLSelectElement;
+    const urlInp = document.getElementById('inp-vocab-notebook-url') as HTMLInputElement;
+    const helperEl = document.getElementById('vocab-nb-helper')!;
+    const noticeEl = document.getElementById('vocab-status-notice')!;
+    expect(Array.from(selNb.options).slice(1).map((o) => o.textContent)).toEqual([
+      'Alpha Vocab',
+      'Zebra Vocab'
+    ]);
+    expect(urlInp.value).toBe('');
+    expect(helperEl.classList.contains('hidden')).toBe(false);
+
+    // Sending without a valid URL warns and does not dispatch PREPARE_VOCAB_NOTEBOOKLM.
+    document.getElementById('btn-vocab-send-notebooklm')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage.mock.calls.some(([m]) => m?.type === 'PREPARE_VOCAB_NOTEBOOKLM')).toBe(false);
+    expect(noticeEl.classList.contains('warn')).toBe(true);
+
+    // Selecting a notebook populates URL, hides helper, and persists vocabNotebookUrl without overwriting defaultNotebookUrl.
+    selNb.value = 'https://notebook.google.com/notebook/alpha-vocab';
+    selNb.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(urlInp.value).toBe('https://notebook.google.com/notebook/alpha-vocab');
+    expect(helperEl.classList.contains('hidden')).toBe(true);
+    expect(env.store.mbt_settings_v1).toMatchObject({
+      defaultNotebookUrl: 'https://notebook.google.com/notebook/meeting-nb',
+      vocabNotebookUrl: 'https://notebook.google.com/notebook/alpha-vocab'
+    });
+
+    // Send to NotebookLM dispatches PREPARE_VOCAB_NOTEBOOKLM with kind snapshot and pre-copies sheet.
+    document.getElementById('btn-vocab-send-notebooklm')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.sendMessage).toHaveBeenCalledWith({
+      type: 'PREPARE_VOCAB_NOTEBOOKLM',
+      targetNotebookUrl: 'https://notebook.google.com/notebook/alpha-vocab',
+      items: [item]
+    });
+    expect(clipboardWrites[0]).toContain('潛力');
+    expect(clipboardWrites[0]).toContain('Flashcards');
+
+    // Copy for Quizlet / Anki outputs clean 2-column TSV and confirms inline.
+    clipboardWrites.length = 0;
+    document.getElementById('btn-vocab-copy-flashcards')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clipboardWrites[0]).toBe('潛力 (qián lì)\ttiềm năng · Hán Việt: tiềm lực · 這個市場很有潛力。');
+    expect(noticeEl.classList.contains('hidden')).toBe(false);
+    expect(noticeEl.textContent).toMatch(/Quizlet|Anki/i);
+  });
+
+  it('restores recent vocabulary NOTEBOOK_EXPORT_STATUS, ignores stale or caption status, and supports live updates with Retry Copy', async () => {
+    vi.useFakeTimers();
+    const now = Date.UTC(2026, 11, 29, 9, 0, 0);
+    vi.setSystemTime(now);
+
+    const clipboardWrites: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: vi.fn(async (txt: string) => {
+          clipboardWrites.push(txt);
+        })
+      }
+    });
+
+    const item = createVocabularyItemRecord({
+      word: '銀行',
+      traditional: '銀行',
+      simplified: '银行',
+      pinyin: 'yín háng',
+      hanViet: 'ngân hàng',
+      meaning: 'bank',
+      contextSentence: '我去銀行。',
+      createdAt: 1000
+    });
+
+    // Recent (< 5 min) vocabulary status is restored.
+    const env = setupPanelWithMockRuntime([item], {
+      mbt_settings_v1: { uiLocale: 'en' },
+      mbt_notebooklm_status_v1: {
+        payloadId: 'nblm-v-restore',
+        kind: 'vocabulary',
+        state: 'success',
+        message: 'Vocabulary source pasted and saved to Notebook automatically!',
+        timestamp: now - 2 * 60 * 1000
+      }
+    });
+
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+
+    document.getElementById('top-tab-vocabulary')?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const noticeEl = document.getElementById('vocab-status-notice')!;
+    expect(noticeEl.classList.contains('hidden')).toBe(false);
+    expect(noticeEl.textContent).toContain('Vocabulary source pasted and saved');
+
+    // Live caption status must be ignored by Vocabulary tab.
+    env.deliverRuntimeMessage({
+      type: 'NOTEBOOK_EXPORT_STATUS',
+      status: {
+        payloadId: 'nblm-c-1',
+        kind: 'captions',
+        state: 'error',
+        message: 'CAPTION ERROR SHOULD NOT APPEAR',
+        timestamp: now
+      }
+    });
+    expect(noticeEl.textContent).not.toContain('CAPTION ERROR');
+
+    // Live vocabulary progress -> fallback with Retry Copy button.
+    env.deliverRuntimeMessage({
+      type: 'NOTEBOOK_EXPORT_STATUS',
+      status: {
+        payloadId: 'nblm-v-2',
+        kind: 'vocabulary',
+        state: 'progress',
+        message: 'Uploading vocabulary source...',
+        timestamp: now
+      }
+    });
+    expect(noticeEl.classList.contains('progress')).toBe(true);
+    expect(noticeEl.textContent).toContain('Uploading vocabulary source...');
+
+    env.deliverRuntimeMessage({
+      type: 'NOTEBOOK_EXPORT_STATUS',
+      status: {
+        payloadId: 'nblm-v-2',
+        kind: 'vocabulary',
+        state: 'fallback',
+        message: 'Content copied. Press Cmd+V.',
+        timestamp: now
+      }
+    });
+    expect(noticeEl.classList.contains('warn')).toBe(true);
+    const retryBtn = noticeEl.querySelector<HTMLButtonElement>('.status-actions button');
+    expect(retryBtn).not.toBeNull();
+    retryBtn?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clipboardWrites.at(-1)).toContain('銀行');
+
+    // Clean unmount and verify stale (>= 5 min) status is ignored.
+    vi.resetModules();
+    document.body.replaceChildren();
+    setupPanelWithMockRuntime([item], {
+      mbt_settings_v1: { uiLocale: 'en' },
+      mbt_notebooklm_status_v1: {
+        payloadId: 'nblm-v-stale',
+        kind: 'vocabulary',
+        state: 'success',
+        message: 'STALE VOCAB STATUS',
+        timestamp: now - 6 * 60 * 1000
+      }
+    });
+    document.body.innerHTML = loadSidePanelHtml();
+    await import('../src/sidepanel/index');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.getElementById('vocab-status-notice')?.classList.contains('hidden')).toBe(true);
   });
 });

@@ -146,6 +146,38 @@ describe('content-settings-guard', () => {
       await buildContentSettingsUpdate({ showFloatingBox: 'yes' }, 'https://meet.google.com/a', loadSettings)
     ).toBeNull();
   });
+
+  it('allows validated pageTranslationMode from content scripts while stripping consent and secret fields', async () => {
+    const loadSettings = vi.fn(async () => makeSettings());
+    for (const mode of ['ai_first', 'google_first', 'auto_local', 'local_only'] as const) {
+      const update = await buildContentSettingsUpdate(
+        {
+          pageTranslationMode: mode,
+          pageOnlineConsent: true,
+          pageHostedConsent: true,
+          captionOnlineConsent: true,
+          pageConsentOrigin: 'https://evil.example',
+          captionConsentOrigin: 'https://evil.example',
+          hostedAiBaseUrl: 'https://evil.example',
+          geminiApiKey: 'stolen',
+          geminiKeys: [{ id: 'x', name: 'x', apiKey: 'stolen', enabled: true }],
+          groqApiKey: 'stolen'
+        },
+        'https://example.com/article',
+        loadSettings
+      );
+      expect(update).toEqual({ pageTranslationMode: mode });
+    }
+
+    expect(
+      await buildContentSettingsUpdate(
+        { pageTranslationMode: 'bogus_mode', pageOnlineConsent: true },
+        'https://example.com/article',
+        loadSettings
+      )
+    ).toBeNull();
+    expect(loadSettings).not.toHaveBeenCalled();
+  });
 });
 
 function createRouterHarness(overrides: Partial<ExtensionSettings> = {}) {
@@ -242,11 +274,13 @@ function createRouterHarness(overrides: Partial<ExtensionSettings> = {}) {
       setPendingDictionaryDetails: vi.fn(async () => {}),
       getPendingNotebookLMPayload: vi.fn(async () => null),
       setPendingNotebookLMPayload: vi.fn(async () => {}),
+      setNotebookExportStatus: vi.fn(async () => {}),
       setPendingSettingsFocus: vi.fn(async () => {})
     },
     siteEvents: {
       notifySiteStateUpdated: vi.fn(async () => {}),
-      notifyVocabularyUpdated: vi.fn(async () => {})
+      notifyVocabularyUpdated: vi.fn(async () => {}),
+      notifyNotebookExportStatus: vi.fn(async () => {})
     },
     pageTranslation: {
       coordinate: vi.fn(async () => ({ ok: true, translatedText: 'Xin chào' } as never)),
@@ -294,7 +328,8 @@ describe('createBackgroundMessageHandler', () => {
       { type: 'PAGE_TRANSLATION_PROGRESS', requestId: '3', provider: 'google' },
       { type: 'PAGE_TRANSLATION_STREAM', requestId: '4', translatedText: 'x', providerLabel: 'Gemini' },
       { type: 'SETTINGS_FOCUS_REQUESTED', section: 'ai' },
-      { type: 'DICTIONARY_DETAILS_REQUESTED', details: { word: '你', createdAt: 1 } }
+      { type: 'DICTIONARY_DETAILS_REQUESTED', details: { word: '你', createdAt: 1 } },
+      { type: 'DICTIONARY_DETAILS_OPENED', word: '你' }
     ];
 
     for (const msg of passThrough) {
@@ -493,17 +528,8 @@ describe('createBackgroundMessageHandler', () => {
     vi.mocked(h.deps.dictionary.translateGoogleFast).mockClear();
 
     const detailsRes = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
-    expect(h.deps.dictionary.lookupDictionaryDetails).toHaveBeenCalledWith('銀行', 'en');
-    expect(h.deps.dictionary.localizeDictionaryEntry).toHaveBeenCalledWith(
-      sampleEntry,
-      'en',
-      expect.any(Function)
-    );
-    expect(h.deps.dictionary.translateGoogleFast).not.toHaveBeenCalled();
-    expect(detailsRes.response).toMatchObject({
-      ok: true,
-      entry: { readings: [{ source: 'cedict', senses: [{ meaning: 'bank' }] }] }
-    });
+    expect(h.deps.dictionary.lookupDictionaryDetails).not.toHaveBeenCalled();
+    expect(detailsRes.response).toEqual({ ok: false });
 
     // LOOKUP_WORD offlineOnly promotes offline English when targetLang starts with en
     vi.mocked(h.deps.dictionary.lookupCaptionDictionary).mockResolvedValueOnce(sampleEntry);
@@ -551,11 +577,8 @@ describe('createBackgroundMessageHandler', () => {
       })
     );
     const jaDetails = await h.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '銀行' });
-    expect(h.deps.dictionary.translateGoogleFast).toHaveBeenCalledWith('bank', 'ja', false, 'en', expect.any(AbortSignal));
-    expect(jaDetails.response).toMatchObject({
-      ok: true,
-      entry: { readings: [{ source: 'machine', senses: [{ meaning: 'vi:bank' }] }] }
-    });
+    expect(h.deps.dictionary.translateGoogleFast).not.toHaveBeenCalled();
+    expect(jaDetails.response).toEqual({ ok: false });
 
     // LOOKUP_WORD offlineOnly with non-vi/non-en stays strictly offline (zero remote calls)
     vi.mocked(h.deps.dictionary.lookupCaptionDictionary).mockResolvedValueOnce(sampleEntry);
@@ -642,6 +665,244 @@ describe('createBackgroundMessageHandler', () => {
     expect(sampleVi.title).toContain('Cuộc họp kiểm thử');
     expect(sampleVi.content).toContain('Chào buổi sáng mọi người');
     expect(sampleVi.mdContent).toContain('BIÊN BẢN PHỤ ĐỀ CUỘC HỌP');
+  });
+
+  it('guards NOTEBOOK_EXPORT_STATUS by NotebookLM origin, validates shape, persists, and broadcasts', async () => {
+    const h = createRouterHarness();
+    const status = {
+      payloadId: 'nblm-123',
+      kind: 'captions' as const,
+      state: 'success' as const,
+      message: 'Caption source pasted and saved to Notebook automatically!',
+      timestamp: 1_700_000_000_000
+    };
+
+    // Non-NotebookLM senders are ignored.
+    for (const sender of [
+      { url: 'https://example.com/' },
+      { url: 'https://notebooklm.google.com.evil.example/notebook/1' },
+      { url: undefined }
+    ]) {
+      expect((await h.send({ type: 'NOTEBOOK_EXPORT_STATUS', status }, sender)).response).toEqual({
+        ok: false
+      });
+    }
+    expect(h.deps.storage.setNotebookExportStatus).not.toHaveBeenCalled();
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).not.toHaveBeenCalled();
+
+    // Malformed status from NotebookLM origin is rejected.
+    expect(
+      (
+        await h.send(
+          {
+            type: 'NOTEBOOK_EXPORT_STATUS',
+            status: { ...status, state: 'bogus' as never }
+          },
+          { url: 'https://notebooklm.google.com/notebook/abc' }
+        )
+      ).response
+    ).toMatchObject({ ok: false });
+    expect(h.deps.storage.setNotebookExportStatus).not.toHaveBeenCalled();
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).not.toHaveBeenCalled();
+
+    // Both notebooklm.google.com and notebook.google.com are accepted, persisted, and broadcast.
+    expect(
+      (
+        await h.send(
+          { type: 'NOTEBOOK_EXPORT_STATUS', status },
+          { url: 'https://notebook.google.com/notebook/abc' }
+        )
+      ).response
+    ).toEqual({ ok: true });
+    expect(h.deps.storage.setNotebookExportStatus).toHaveBeenCalledWith(status);
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).toHaveBeenCalledWith(status);
+
+    const vocabStatus = { ...status, payloadId: 'nblm-v-1', kind: 'vocabulary' as const };
+    expect(
+      (
+        await h.send(
+          { type: 'NOTEBOOK_EXPORT_STATUS', status: vocabStatus },
+          { url: 'https://notebooklm.google.com/u/0/notebook/xyz' }
+        )
+      ).response
+    ).toEqual({ ok: true });
+    expect(h.deps.storage.setNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
+    expect(h.deps.siteEvents.notifyNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
+  });
+
+  it('handles GRANT_ONLINE_TRANSLATION_CONSENT with sender validation, unified consent origins, optional validated mode, and public-only response', async () => {
+    const h = createRouterHarness({
+      hostedAiBaseUrl: ' https://worker.duno.example ',
+      geminiApiKey: 'AIzaSecretNeverLeak',
+      pageOnlineConsent: false,
+      pageHostedConsent: false,
+      captionOnlineConsent: false,
+      pageTranslationMode: 'ai_first'
+    });
+
+    for (const badSender of [
+      { url: undefined },
+      { url: 'file:///tmp/local.html' },
+      { url: 'chrome-extension://other-ext-id/page.html' }
+    ]) {
+      expect(
+        (
+          await h.send(
+            { type: 'GRANT_ONLINE_TRANSLATION_CONSENT' } as unknown as RuntimeMessage,
+            badSender
+          )
+        ).response
+      ).toMatchObject({ ok: false });
+    }
+    expect(h.deps.storage.saveSettings).not.toHaveBeenCalled();
+
+    const granted = await h.send(
+      {
+        type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+        pageTranslationMode: 'google_first'
+      } as unknown as RuntimeMessage,
+      { url: 'https://example.com/article', tab: { id: 12, url: 'https://example.com/article' } as chrome.tabs.Tab }
+    );
+    expect(h.deps.storage.saveSettings).toHaveBeenCalledWith({
+      captionOnlineConsent: true,
+      pageOnlineConsent: true,
+      pageHostedConsent: true,
+      captionConsentOrigin: 'https://worker.duno.example',
+      pageConsentOrigin: 'https://worker.duno.example',
+      pageTranslationMode: 'google_first'
+    });
+    expect(granted.response).toMatchObject({
+      ok: true,
+      settings: {
+        pageOnlineConsent: true,
+        pageHostedConsent: true,
+        pageTranslationMode: 'google_first'
+      }
+    });
+    expect(JSON.stringify(granted.response)).not.toContain('AIzaSecretNeverLeak');
+
+    // Extension sender (e.g. Side Panel) works too and ignores invalid mode values
+    await h.send(
+      {
+        type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+        pageTranslationMode: 'invalid_mode'
+      } as unknown as RuntimeMessage,
+      { url: SIDEPANEL_URL }
+    );
+    expect(h.deps.storage.saveSettings).toHaveBeenLastCalledWith({
+      captionOnlineConsent: true,
+      pageOnlineConsent: true,
+      pageHostedConsent: true,
+      captionConsentOrigin: 'https://worker.duno.example',
+      pageConsentOrigin: 'https://worker.duno.example'
+    });
+  });
+
+  it('guards PREPARE_VOCAB_NOTEBOOKLM to extension senders, validates vocabNotebookUrl independently, and persists kind: vocabulary payload', async () => {
+    const h = createRouterHarness({
+      uiLocale: 'en',
+      defaultNotebookUrl: 'https://notebooklm.google.com/notebook/captions-only',
+      vocabNotebookUrl: ''
+    });
+    const sidePanelSender = { url: `${EXT_BASE}sidepanel.html` };
+    const vocabItem = {
+      id: 'v-1',
+      dedupKey: 'k-1',
+      word: '潛力',
+      traditional: '潛力',
+      simplified: '潜力',
+      pinyin: 'qián lì',
+      hanViet: 'tiềm lực',
+      meaning: 'potential',
+      contextSentence: '這個市場很有潛力。',
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000
+    };
+
+    // Non-extension and foreign-extension senders are rejected.
+    for (const sender of [
+      { url: 'https://example.com/' },
+      { url: 'https://notebooklm.google.com/notebook/vocab-1' },
+      { url: 'chrome-extension://other-id/sidepanel.html' },
+      { url: undefined }
+    ]) {
+      const blocked = await h.send(
+        {
+          type: 'PREPARE_VOCAB_NOTEBOOKLM',
+          targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-1',
+          items: [vocabItem]
+        },
+        sender
+      );
+      expect(blocked.response).toEqual({ ok: false });
+    }
+    expect(h.deps.storage.setPendingNotebookLMPayload).not.toHaveBeenCalled();
+    expect(h.deps.tabs.createTab).not.toHaveBeenCalled();
+
+    // Empty vocabulary list rejects cleanly.
+    const emptyRes = await h.send(
+      {
+        type: 'PREPARE_VOCAB_NOTEBOOKLM',
+        targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-1'
+      },
+      sidePanelSender
+    );
+    expect(emptyRes.response).toEqual({ ok: false, error: 'EMPTY_VOCABULARY' });
+
+    // Missing vocabNotebookUrl does NOT fall back to defaultNotebookUrl.
+    vi.mocked(h.deps.vocabulary.list).mockResolvedValueOnce([vocabItem]);
+    const missingUrl = await h.send(
+      { type: 'PREPARE_VOCAB_NOTEBOOKLM' },
+      sidePanelSender
+    );
+    expect(missingUrl.response).toEqual({ ok: false, error: 'MISSING_VOCAB_NOTEBOOK' });
+    expect(h.deps.tabs.createTab).not.toHaveBeenCalled();
+
+    // Falls back to saved vocabulary DB list and settings.vocabNotebookUrl when omitted.
+    await h.deps.storage.saveSettings({
+      vocabNotebookUrl: 'https://notebook.google.com/notebook/vocab-saved'
+    });
+    vi.mocked(h.deps.vocabulary.list).mockResolvedValueOnce([vocabItem]);
+    const fromDb = await h.send(
+      { type: 'PREPARE_VOCAB_NOTEBOOKLM' },
+      sidePanelSender
+    );
+    expect(fromDb.response).toMatchObject({
+      ok: true,
+      itemCount: 1,
+      title: expect.stringContaining('1'),
+      content: expect.stringContaining('潛力')
+    });
+    expect(h.deps.vocabulary.list).toHaveBeenCalledTimes(3);
+    expect(h.deps.storage.setPendingNotebookLMPayload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        kind: 'vocabulary',
+        segmentCount: 1,
+        targetNotebookUrl: 'https://notebook.google.com/notebook/vocab-saved',
+        exportOptions: { locale: 'en' }
+      })
+    );
+    expect(h.deps.tabs.createTab).toHaveBeenLastCalledWith({
+      url: 'https://notebook.google.com/notebook/vocab-saved',
+      active: true
+    });
+
+    // Uses non-empty snapshot passed from Side Panel and explicit targetNotebookUrl.
+    vi.mocked(h.deps.vocabulary.list).mockClear();
+    const fromSnapshot = await h.send(
+      {
+        type: 'PREPARE_VOCAB_NOTEBOOKLM',
+        targetNotebookUrl: 'notebooklm.google.com/notebook/vocab-override',
+        items: [vocabItem, { ...vocabItem, id: 'v-2', dedupKey: 'k-2', word: '銀行' }]
+      },
+      sidePanelSender
+    );
+    expect(fromSnapshot.response).toMatchObject({ ok: true, itemCount: 2 });
+    expect(h.deps.vocabulary.list).not.toHaveBeenCalled();
+    expect(h.deps.tabs.createTab).toHaveBeenLastCalledWith({
+      url: 'https://notebooklm.google.com/notebook/vocab-override',
+      active: true
+    });
   });
 });
 

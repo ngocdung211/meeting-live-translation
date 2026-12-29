@@ -343,7 +343,7 @@ describe('Background Current Site handlers', () => {
     });
   });
 
-  it('resolves LOOKUP_DICTIONARY_DETAILS offline with zero network calls and handles OPEN_DICTIONARY_DETAILS', async () => {
+  it('resolves offline dictionary details engine with zero network calls and ignores legacy details messages', async () => {
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('dictionary/entries.json.gz')) {
         return new Response(readFileSync('public/dictionary/entries.json.gz'));
@@ -354,10 +354,10 @@ describe('Background Current Site handlers', () => {
 
     const tabs = [{ id: 22, url: 'https://news.pts.org.tw/article/1', active: true }];
     const worker = await startBackgroundWorker(tabs);
+    const { lookupDictionaryDetails } = await import('../src/background/caption-dictionary');
 
     // 1. Compound word lookup (both scripts, Hán Việt, CharacterEntry[] breakdown, COW synonyms)
-    const qianli = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '  潜力  ' });
-    expect(qianli.ok).toBe(true);
+    const qianli = await lookupDictionaryDetails('  潜力  ');
     expect(qianli.entry).toMatchObject({
       word: '潜力',
       traditional: '潛力',
@@ -366,14 +366,13 @@ describe('Background Current Site handlers', () => {
         expect.objectContaining({ source: 'cow' })
       ])
     });
-    expect((qianli.characters as Array<{ character: string }>).map((c) => c.character)).toEqual([
+    expect(qianli.characters.map((c) => c.character)).toEqual([
       '潜',
       '力'
     ]);
 
     // 1b. Attested Tatoeba + editorial examples resolve offline with zero network calls
-    const xuexi = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '學習' });
-    expect(xuexi.ok).toBe(true);
+    const xuexi = await lookupDictionaryDetails('學習');
     expect(xuexi.entry).toMatchObject({
       examples: expect.arrayContaining([
         expect.objectContaining({ source: 'tatoeba', pinyin: expect.any(String) }),
@@ -385,14 +384,12 @@ describe('Background Current Site handlers', () => {
     });
 
     // 2. CC-CEDICT-only word must NOT trigger machine translation automatically (zero network calls)
-    const erxian = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '二線' });
-    expect(erxian.ok).toBe(true);
-    expect((erxian.entry as { readings: Array<{ source: string }> }).readings[0].source).toBe('cedict');
+    const erxian = await lookupDictionaryDetails('二線');
+    expect(erxian.entry?.readings[0].source).toBe('cedict');
     expect(fetchMock).toHaveBeenCalledTimes(1); // Only the local entries.json.gz load!
 
     // 3. Single rare Unihan character not in word entries still returns CharacterEntry
-    const rare = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '㑸' });
-    expect(rare.ok).toBe(true);
+    const rare = await lookupDictionaryDetails('㑸');
     expect(rare.entry).toBeUndefined();
     expect(rare.characters).toMatchObject([
       {
@@ -403,9 +400,8 @@ describe('Background Current Site handlers', () => {
     ]);
 
     // 4. Multi-char phrase not in word list returns constituent characters and sub-word suggestions
-    const phrase = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '台灣銀行' });
-    expect(phrase.ok).toBe(true);
-    expect((phrase.characters as Array<{ character: string }>).map((c) => c.character)).toEqual([
+    const phrase = await lookupDictionaryDetails('台灣銀行');
+    expect(phrase.characters.map((c) => c.character)).toEqual([
       '台',
       '灣',
       '銀',
@@ -413,25 +409,18 @@ describe('Background Current Site handlers', () => {
     ]);
     expect(phrase.suggestions).toEqual(expect.arrayContaining(['銀行']));
 
-    // 5. OPEN_DICTIONARY_DETAILS opens Side Panel, persists pending details, and broadcasts live message
+    // 5. Legacy OPEN_DICTIONARY_DETAILS and LOOKUP_DICTIONARY_DETAILS messages fail gracefully without side effects
+    const lookupRes = await worker.send({ type: 'LOOKUP_DICTIONARY_DETAILS', query: '潛力' });
     const openRes = await worker.send(
       { type: 'OPEN_DICTIONARY_DETAILS', word: '潛力', entry: qianli.entry, pinyin: 'qián lì' },
       { tab: { id: 22 } }
     );
-    expect(openRes).toEqual({ ok: true });
-    expect(chrome.sidePanel.open).toHaveBeenCalledWith({ tabId: 22 });
-    expect(worker.store.mbt_pending_dict_details_v1).toMatchObject({
-      word: '潛力',
-      pinyin: 'qián lì'
-    });
-    expect(worker.runtimeMessages).toContainEqual(
-      expect.objectContaining({
-        type: 'DICTIONARY_DETAILS_REQUESTED',
-        details: expect.objectContaining({
-          word: '潛力',
-          pinyin: 'qián lì'
-        })
-      })
+    expect(lookupRes).toEqual({ ok: false });
+    expect(openRes).toEqual({ ok: false });
+    expect(chrome.sidePanel.open).not.toHaveBeenCalled();
+    expect(worker.store.mbt_pending_dict_details_v1).toBeUndefined();
+    expect(worker.runtimeMessages).not.toContainEqual(
+      expect.objectContaining({ type: 'DICTIONARY_DETAILS_REQUESTED' })
     );
   });
 });

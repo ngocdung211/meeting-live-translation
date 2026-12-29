@@ -531,8 +531,13 @@ export interface PendingDictionaryDetails {
   createdAt: number;
 }
 
-export type PageTranslationMode = 'auto_local' | 'local_only' | 'google_first' | 'ai_first';
+export const PAGE_TRANSLATION_MODES = ['ai_first', 'google_first', 'auto_local', 'local_only'] as const;
+export type PageTranslationMode = (typeof PAGE_TRANSLATION_MODES)[number];
 export type PageTranslationRequestMode = 'auto_local' | 'local_only' | 'remote_fallback' | 'ai_first';
+
+export function isPageTranslationMode(value: unknown): value is PageTranslationMode {
+  return typeof value === 'string' && (PAGE_TRANSLATION_MODES as readonly string[]).includes(value);
+}
 
 export type PendingSettingsFocusSection = 'page_translation' | 'ai';
 
@@ -724,6 +729,10 @@ export type RuntimeMessage =
   | {
       type: 'WEB_LEARNING_SETTINGS_UPDATED';
       settings: WebLearningPublicSettings;
+    }
+  | {
+      type: 'GRANT_ONLINE_TRANSLATION_CONSENT';
+      pageTranslationMode?: PageTranslationMode;
     }
   | {
       type: 'SET_SITE_READING_MODE';

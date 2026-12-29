@@ -146,6 +146,38 @@ describe('content-settings-guard', () => {
       await buildContentSettingsUpdate({ showFloatingBox: 'yes' }, 'https://meet.google.com/a', loadSettings)
     ).toBeNull();
   });
+
+  it('allows validated pageTranslationMode from content scripts while stripping consent and secret fields', async () => {
+    const loadSettings = vi.fn(async () => makeSettings());
+    for (const mode of ['ai_first', 'google_first', 'auto_local', 'local_only'] as const) {
+      const update = await buildContentSettingsUpdate(
+        {
+          pageTranslationMode: mode,
+          pageOnlineConsent: true,
+          pageHostedConsent: true,
+          captionOnlineConsent: true,
+          pageConsentOrigin: 'https://evil.example',
+          captionConsentOrigin: 'https://evil.example',
+          hostedAiBaseUrl: 'https://evil.example',
+          geminiApiKey: 'stolen',
+          geminiKeys: [{ id: 'x', name: 'x', apiKey: 'stolen', enabled: true }],
+          groqApiKey: 'stolen'
+        },
+        'https://example.com/article',
+        loadSettings
+      );
+      expect(update).toEqual({ pageTranslationMode: mode });
+    }
+
+    expect(
+      await buildContentSettingsUpdate(
+        { pageTranslationMode: 'bogus_mode', pageOnlineConsent: true },
+        'https://example.com/article',
+        loadSettings
+      )
+    ).toBeNull();
+    expect(loadSettings).not.toHaveBeenCalled();
+  });
 });
 
 function createRouterHarness(overrides: Partial<ExtensionSettings> = {}) {
@@ -696,6 +728,74 @@ describe('createBackgroundMessageHandler', () => {
     ).toEqual({ ok: true });
     expect(h.deps.storage.setNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
     expect(h.deps.siteEvents.notifyNotebookExportStatus).toHaveBeenLastCalledWith(vocabStatus);
+  });
+
+  it('handles GRANT_ONLINE_TRANSLATION_CONSENT with sender validation, unified consent origins, optional validated mode, and public-only response', async () => {
+    const h = createRouterHarness({
+      hostedAiBaseUrl: ' https://worker.duno.example ',
+      geminiApiKey: 'AIzaSecretNeverLeak',
+      pageOnlineConsent: false,
+      pageHostedConsent: false,
+      captionOnlineConsent: false,
+      pageTranslationMode: 'ai_first'
+    });
+
+    for (const badSender of [
+      { url: undefined },
+      { url: 'file:///tmp/local.html' },
+      { url: 'chrome-extension://other-ext-id/page.html' }
+    ]) {
+      expect(
+        (
+          await h.send(
+            { type: 'GRANT_ONLINE_TRANSLATION_CONSENT' } as unknown as RuntimeMessage,
+            badSender
+          )
+        ).response
+      ).toMatchObject({ ok: false });
+    }
+    expect(h.deps.storage.saveSettings).not.toHaveBeenCalled();
+
+    const granted = await h.send(
+      {
+        type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+        pageTranslationMode: 'google_first'
+      } as unknown as RuntimeMessage,
+      { url: 'https://example.com/article', tab: { id: 12, url: 'https://example.com/article' } as chrome.tabs.Tab }
+    );
+    expect(h.deps.storage.saveSettings).toHaveBeenCalledWith({
+      captionOnlineConsent: true,
+      pageOnlineConsent: true,
+      pageHostedConsent: true,
+      captionConsentOrigin: 'https://worker.duno.example',
+      pageConsentOrigin: 'https://worker.duno.example',
+      pageTranslationMode: 'google_first'
+    });
+    expect(granted.response).toMatchObject({
+      ok: true,
+      settings: {
+        pageOnlineConsent: true,
+        pageHostedConsent: true,
+        pageTranslationMode: 'google_first'
+      }
+    });
+    expect(JSON.stringify(granted.response)).not.toContain('AIzaSecretNeverLeak');
+
+    // Extension sender (e.g. Side Panel) works too and ignores invalid mode values
+    await h.send(
+      {
+        type: 'GRANT_ONLINE_TRANSLATION_CONSENT',
+        pageTranslationMode: 'invalid_mode'
+      } as unknown as RuntimeMessage,
+      { url: SIDEPANEL_URL }
+    );
+    expect(h.deps.storage.saveSettings).toHaveBeenLastCalledWith({
+      captionOnlineConsent: true,
+      pageOnlineConsent: true,
+      pageHostedConsent: true,
+      captionConsentOrigin: 'https://worker.duno.example',
+      pageConsentOrigin: 'https://worker.duno.example'
+    });
   });
 });
 

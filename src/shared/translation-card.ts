@@ -28,9 +28,12 @@ import type { DictionaryEntry } from './dictionary-types';
 import {
   getHtmlLangTag,
   HOSTED_AI_UNCONFIGURED,
+  PAGE_TRANSLATION_MODES,
+  type PageTranslationMode,
   type PendingSettingsFocusSection,
   type SaveVocabularyInput,
   type PageTranslationRequestMode,
+  type UiLocale,
   type WebLearningPublicSettings
 } from './types';
 
@@ -70,12 +73,30 @@ export const TRANSLATION_CARD_STYLES = `
     font-weight: 700;
     font-size: 14px;
   }
+  .mbt-tr-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
   .mbt-tr-provider {
     font-size: 11px;
     font-weight: 600;
     color: #0369a1;
   }
   .mbt-tr-provider[hidden] { display: none; }
+  .mbt-tr-mode-select {
+    color: #0f172a;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font: 11.5px/1.25 system-ui, sans-serif;
+    max-width: 100%;
+    cursor: pointer;
+  }
+  .mbt-tr-mode-select:hover { background: #e2e8f0; }
+  .mbt-tr-mode-select:focus-visible { outline: 2px solid #0369a1; outline-offset: 2px; }
   .mbt-tr-toolbar {
     display: inline-flex;
     align-items: center;
@@ -236,6 +257,20 @@ export const TRANSLATION_CARD_STYLES = `
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .mbt-tr-consent {
+    margin-top: 8px;
+    padding: 9px 10px;
+    border-radius: 8px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    color: #0c4a6e;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .mbt-tr-consent[hidden] { display: none; }
+  .mbt-tr-consent-text {
+    margin: 0 0 8px;
+  }
   .mbt-tr-error {
     margin-top: 8px;
     padding: 7px 9px;
@@ -254,12 +289,13 @@ export const TRANSLATION_CARD_STYLES = `
     padding-top: 8px;
     border-top: 1px solid #e2e8f0;
   }
-  .mbt-tr-actions .mbt-tr-primary {
+  .mbt-tr-card .mbt-tr-primary {
     background: #0284c7;
     border-color: #0284c7;
     color: #ffffff;
   }
-  .mbt-tr-actions .mbt-tr-primary:hover { background: #0369a1; }
+  .mbt-tr-card .mbt-tr-primary:hover { background: #0369a1; }
+  .mbt-tr-card .mbt-tr-primary:disabled { opacity: 0.65; cursor: default; }
   .mbt-tr-card summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
   .mbt-tr-loading::before {
     display: inline-block;
@@ -284,6 +320,13 @@ export const TRANSLATION_CARD_STYLES = `
       box-shadow: 0 10px 30px #02061799;
     }
     .mbt-tr-provider { color: #38bdf8; }
+    .mbt-tr-mode-select {
+      color: #f1f5f9;
+      background: #1e293b;
+      border-color: #475569;
+    }
+    .mbt-tr-mode-select:hover { background: #334155; }
+    .mbt-tr-mode-select:focus-visible { outline-color: #38bdf8; }
     & button {
       color: #f1f5f9;
       background: #1e293b;
@@ -318,6 +361,11 @@ export const TRANSLATION_CARD_STYLES = `
       color: #e0f2fe;
     }
     .mbt-tr-nuance-label { color: #7dd3fc; }
+    .mbt-tr-consent {
+      background: #0c2a3e;
+      border-color: #1e4b68;
+      color: #e0f2fe;
+    }
     .mbt-tr-error {
       background: #451a03;
       color: #fde68a;
@@ -330,6 +378,57 @@ export const TRANSLATION_CARD_STYLES = `
 const readingKeys = ['cardPinyin', 'cardHanViet', 'cardCharacters'] as const;
 const HAN_CHAR_RE = /\p{Script=Han}/u;
 
+function isTraditionalChineseUi(win: Window, locale?: UiLocale): boolean {
+  const lang = win.navigator?.language || (typeof navigator !== 'undefined' ? navigator.language : '');
+  return locale === 'en' && /^zh-(TW|HK|MO|Hant)(-|$)/i.test(lang);
+}
+
+function getModeLabel(mode: PageTranslationMode, en: boolean, zh: boolean): string {
+  switch (mode) {
+    case 'ai_first':
+      return zh ? 'Gemini 翻譯' : 'Gemini Translate';
+    case 'google_first':
+      return 'Google Translate';
+    case 'auto_local':
+      return zh ? '本機優先' : en ? 'Local First' : 'Ưu tiên trên thiết bị';
+    case 'local_only':
+      return zh ? '僅限本機' : en ? 'Local Only' : 'Chỉ trên thiết bị';
+  }
+}
+
+function getConsentCopy(
+  mode: PageTranslationMode,
+  en: boolean,
+  zh: boolean
+): { disclosure: string; button: string } {
+  const isGoogle = mode === 'google_first';
+  if (zh) {
+    return {
+      disclosure:
+        'Duno 使用隨機安裝識別碼限制使用次數。Google 審查人員可能會查看傳送至免費 Gemini 服務的文字。請勿傳送個人資料或機密內容。',
+      button: isGoogle ? '允許線上翻譯' : '允許 Gemini 翻譯'
+    };
+  }
+  if (en) {
+    return {
+      disclosure:
+        'Duno uses a random installation ID to limit requests. Google reviewers may see text sent to unpaid Gemini. Keep personal and confidential info offline.',
+      button: isGoogle ? 'Allow Online Translate' : 'Allow Gemini Translate'
+    };
+  }
+  return {
+    disclosure:
+      'Duno dùng mã cài đặt ngẫu nhiên để giới hạn lượt dịch. Người đánh giá của Google có thể xem nội dung gửi đến Gemini miễn phí. Không gửi thông tin cá nhân hay bí mật.',
+    button: isGoogle ? 'Cho phép dịch trực tuyến' : 'Cho phép Gemini Translate'
+  };
+}
+
+function toRequestMode(mode: PageTranslationMode): PageTranslationRequestMode {
+  if (mode === 'ai_first') return 'ai_first';
+  if (mode === 'local_only') return 'local_only';
+  return 'auto_local';
+}
+
 export interface TranslationCardHooks {
   lookupOffline?: (word: string) => Promise<DictionaryEntry | null | undefined>;
   annotate?: AnnotateReadingFn;
@@ -341,6 +440,9 @@ export interface TranslationCardHooks {
   onClosed?: () => void;
   onSwitchToLookup?: (sourceText: string, rect: RectSnapshot) => void;
   saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
+  grantOnlineTranslationConsent?: (
+    mode?: PageTranslationMode
+  ) => Promise<WebLearningPublicSettings | void>;
   translatePageText: (req: {
     requestId: string;
     text: string;
@@ -374,6 +476,7 @@ export class TranslationCard {
   private readonly saveButton: HTMLButtonElement;
   private readonly titleEl: HTMLElement;
   private readonly providerEl: HTMLElement;
+  private readonly modeSelect: HTMLSelectElement;
   private readonly pinButton: HTMLButtonElement;
   private readonly closeButton: HTMLButtonElement;
   private readonly readingControls: HTMLElement;
@@ -389,6 +492,9 @@ export class TranslationCard {
   private readonly nuanceSectionEl: HTMLElement;
   private readonly nuanceLabelEl: HTMLElement;
   private readonly nuanceBodyEl: HTMLElement;
+  private readonly consentBoxEl: HTMLElement;
+  private readonly consentTextEl: HTMLParagraphElement;
+  private readonly allowConsentButton: HTMLButtonElement;
   private readonly speechNotice: HTMLElement;
   private readonly errorEl: HTMLElement;
   private readonly copyButton: HTMLButtonElement;
@@ -397,7 +503,6 @@ export class TranslationCard {
   private readonly remoteButton: HTMLButtonElement;
   private readonly translateAiButton: HTMLButtonElement;
   private readonly prioritizeAiButton: HTMLButtonElement;
-  private readonly translationSettingsButton: HTMLButtonElement;
   private readonly openAiSettingsButton: HTMLButtonElement;
   private readonly switchLookupButton: HTMLButtonElement;
 
@@ -416,7 +521,10 @@ export class TranslationCard {
   private activeRequestId: string | null = null;
   private currentSourceText = '';
   private currentTranslatedText = '';
-  private lastMode: Exclude<PageTranslationRequestMode, 'local_only'> = 'auto_local';
+  private lastMode: PageTranslationRequestMode = 'auto_local';
+  private selectedMode: PageTranslationMode = 'ai_first';
+  private lastSettingsMode: PageTranslationMode | undefined;
+  private inlineConsentGranted = false;
   private lastRect: RectSnapshot | null = null;
   private copyResetTimer?: number;
 
@@ -443,10 +551,21 @@ export class TranslationCard {
     titleWrap.className = 'mbt-tr-title-wrap';
     this.titleEl = this.doc.createElement('span');
     this.titleEl.className = 'mbt-tr-title';
+    const metaRow = this.doc.createElement('div');
+    metaRow.className = 'mbt-tr-meta';
     this.providerEl = this.doc.createElement('span');
     this.providerEl.className = 'mbt-tr-provider';
     this.providerEl.hidden = true;
-    titleWrap.append(this.titleEl, this.providerEl);
+    this.modeSelect = this.doc.createElement('select');
+    this.modeSelect.className = 'mbt-tr-mode-select';
+    for (const mode of PAGE_TRANSLATION_MODES) {
+      const option = this.doc.createElement('option');
+      option.value = mode;
+      this.modeSelect.append(option);
+    }
+    this.modeSelect.addEventListener('change', () => void this.handleModeChange());
+    metaRow.append(this.providerEl, this.modeSelect);
+    titleWrap.append(this.titleEl, metaRow);
 
     const toolbar = this.doc.createElement('div');
     toolbar.className = 'mbt-tr-toolbar';
@@ -515,6 +634,20 @@ export class TranslationCard {
       onSave: (saveBtn, item) => this.saveVocabulary(saveBtn, item)
     });
 
+    this.consentBoxEl = this.doc.createElement('div');
+    this.consentBoxEl.className = 'mbt-tr-consent';
+    this.consentBoxEl.setAttribute('role', 'region');
+    this.consentBoxEl.hidden = true;
+    this.consentTextEl = this.doc.createElement('p');
+    this.consentTextEl.className = 'mbt-tr-consent-text';
+    this.allowConsentButton = this.doc.createElement('button');
+    this.allowConsentButton.type = 'button';
+    this.allowConsentButton.className = 'mbt-tr-allow-consent mbt-tr-primary';
+    this.allowConsentButton.addEventListener('click', (event) => {
+      void this.handleAllowOnlineConsent(event);
+    });
+    this.consentBoxEl.append(this.consentTextEl, this.allowConsentButton);
+
     this.errorEl = this.doc.createElement('div');
     this.errorEl.className = 'mbt-tr-error';
     this.errorEl.setAttribute('role', 'alert');
@@ -571,14 +704,6 @@ export class TranslationCard {
       void this.hooks.openSettingsInSidePanel?.('page_translation');
     });
 
-    this.translationSettingsButton = this.doc.createElement('button');
-    this.translationSettingsButton.type = 'button';
-    this.translationSettingsButton.className = 'mbt-tr-translation-settings-btn';
-    this.translationSettingsButton.hidden = true;
-    this.translationSettingsButton.addEventListener('click', () => {
-      void this.hooks.openSettingsInSidePanel?.('page_translation');
-    });
-
     this.openAiSettingsButton = this.doc.createElement('button');
     this.openAiSettingsButton.type = 'button';
     this.openAiSettingsButton.className = 'mbt-tr-open-ai-settings-btn mbt-tr-primary';
@@ -605,7 +730,6 @@ export class TranslationCard {
       this.retryButton,
       this.translateAiButton,
       this.prioritizeAiButton,
-      this.translationSettingsButton,
       this.openAiSettingsButton,
       this.openPanelButton,
       this.remoteButton
@@ -678,6 +802,7 @@ export class TranslationCard {
       this.outputEl,
       this.vocabSectionEl,
       this.nuanceSectionEl,
+      this.consentBoxEl,
       this.errorEl,
       this.speechNotice,
       actions,
@@ -720,12 +845,15 @@ export class TranslationCard {
     rect: RectSnapshot,
     mode: Extract<PageTranslationRequestMode, 'auto_local' | 'ai_first'> = 'auto_local'
   ): void {
-    const en = this.getSettings().uiLocale === 'en';
+    const settings = this.getSettings();
+    const en = settings.uiLocale === 'en';
     this.cancelInFlight();
     this.openState = true;
     this.lastRect = snapshotRect(rect);
     this.currentSourceText = text.trim();
     this.currentTranslatedText = '';
+    this.lastSettingsMode = settings.pageTranslationMode ?? 'ai_first';
+    this.selectedMode = this.lastSettingsMode;
     this.savedVocabWords.clear();
     this.studyView.clear();
     this.setPinned(false);
@@ -743,6 +871,20 @@ export class TranslationCard {
 
   applyAppearance(): void {
     const settings = this.getSettings();
+    const explicitRevoked =
+      typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
+        ? settings.pageHostedConsent === false
+        : settings.pageOnlineConsent === false;
+    if (explicitRevoked) {
+      this.inlineConsentGranted = false;
+    }
+    const incomingMode = settings.pageTranslationMode ?? 'ai_first';
+    if (incomingMode !== this.lastSettingsMode) {
+      this.lastSettingsMode = incomingMode;
+      this.selectedMode = incomingMode;
+    }
+    this.syncModeSelect(settings);
+    this.syncConsentCopy(settings);
     const hasHan = HAN_CHAR_RE.test(this.currentSourceText);
     this.readingControls.hidden = !this.hooks.annotate || !hasHan;
     if (this.openState && this.hooks.annotate) {
@@ -909,7 +1051,7 @@ export class TranslationCard {
       : 'Dùng Gemini Translate';
     this.translateAiButton.textContent = 'Gemini Translate';
     this.prioritizeAiButton.textContent = 'Gemini Translate →';
-    this.translationSettingsButton.textContent = en ? 'Translation settings →' : 'Cài đặt dịch →';
+    this.syncModeSelect(this.getSettings());
     this.openAiSettingsButton.textContent = en
       ? 'Open Gemini Translate Settings'
       : 'Mở Cài đặt Gemini Translate';
@@ -918,12 +1060,81 @@ export class TranslationCard {
       !this.hooks.onSwitchToLookup || !HAN_CHAR_RE.test(this.currentSourceText);
   }
 
+  private syncModeSelect(settings: WebLearningPublicSettings): void {
+    const en = settings.uiLocale === 'en';
+    const zh = isTraditionalChineseUi(this.win, settings.uiLocale);
+    this.modeSelect.setAttribute(
+      'aria-label',
+      zh ? '網頁翻譯方式' : en ? 'Page translation mode' : 'Chế độ dịch trang'
+    );
+    Array.from(this.modeSelect.options).forEach((option) => {
+      const mode = option.value as PageTranslationMode;
+      option.textContent = getModeLabel(mode, en, zh);
+    });
+    this.modeSelect.value = this.selectedMode;
+  }
+
+  private syncConsentCopy(settings: WebLearningPublicSettings): void {
+    const en = settings.uiLocale === 'en';
+    const zh = isTraditionalChineseUi(this.win, settings.uiLocale);
+    const copy = getConsentCopy(this.selectedMode, en, zh);
+    this.consentBoxEl.setAttribute('aria-label', copy.button);
+    this.consentTextEl.textContent = copy.disclosure;
+    this.allowConsentButton.textContent = copy.button;
+  }
+
+  private async handleModeChange(): Promise<void> {
+    const nextMode = this.modeSelect.value as PageTranslationMode;
+    if (!PAGE_TRANSLATION_MODES.includes(nextMode)) return;
+    this.selectedMode = nextMode;
+    this.lastSettingsMode = nextMode;
+    this.syncConsentCopy(this.getSettings());
+    try {
+      await saveSettings({ pageTranslationMode: nextMode });
+    } catch {
+      // Keep the selected mode active in this card even if persistence fails.
+    }
+    if (!this.openState) return;
+    await this.runTranslation(toRequestMode(nextMode));
+  }
+
+  private async handleAllowOnlineConsent(event: Event): Promise<void> {
+    if (!event.isTrusted) return;
+    const selectedMode = this.selectedMode;
+    const modeToPersist =
+      selectedMode === 'ai_first' || selectedMode === 'google_first' ? selectedMode : undefined;
+    this.allowConsentButton.disabled = true;
+    try {
+      const grant =
+        this.hooks.grantOnlineTranslationConsent ??
+        ((mode?: PageTranslationMode) =>
+          defaultLearningRuntimeClient.grantOnlineTranslationConsent(mode));
+      await grant(modeToPersist);
+      this.inlineConsentGranted = true;
+      this.consentBoxEl.hidden = true;
+      this.errorEl.hidden = true;
+      const retryMode =
+        selectedMode === 'ai_first' || selectedMode === 'google_first'
+          ? toRequestMode(selectedMode)
+          : this.lastMode;
+      await this.runTranslation(retryMode);
+    } catch {
+      this.allowConsentButton.disabled = false;
+      this.errorEl.textContent = formatPageTranslationError(
+        'REMOTE_ERROR',
+        this.getSettings().uiLocale || 'vi'
+      );
+      this.errorEl.hidden = false;
+      this.reposition();
+    }
+  }
+
   private canExplain(): boolean {
     const settings = this.getSettings();
     const host = this.hooks.getSourceHostname?.() ?? this.win.location.hostname;
     const consent = typeof __DEV_BUILD__ === 'boolean' && !__DEV_BUILD__
       ? settings.pageHostedConsent : settings.pageOnlineConsent;
-    return consent === true && settings.pageTranslationMode !== 'local_only' &&
+    return (consent === true || this.inlineConsentGranted) && settings.pageTranslationMode !== 'local_only' &&
       !isHostnameBlacklisted(host, settings.localOnlySites) &&
       !isHostnameBlacklisted(host, settings.siteBlacklist);
   }
@@ -972,7 +1183,7 @@ export class TranslationCard {
     }
   }
 
-  private async runTranslation(mode: Exclude<PageTranslationRequestMode, 'local_only'>): Promise<void> {
+  private async runTranslation(mode: PageTranslationRequestMode): Promise<void> {
     const locale = this.getSettings().uiLocale || 'vi';
     const en = locale === 'en';
     this.cancelInFlight();
@@ -982,6 +1193,7 @@ export class TranslationCard {
     this.outputEl.hidden = true;
     this.studyView.clear();
     this.speechNotice.textContent = '';
+    this.consentBoxEl.hidden = true;
     this.errorEl.hidden = true;
     this.copyButton.hidden = true;
     this.retryButton.hidden = true;
@@ -989,7 +1201,6 @@ export class TranslationCard {
     this.remoteButton.hidden = true;
     this.translateAiButton.hidden = true;
     this.prioritizeAiButton.hidden = true;
-    this.translationSettingsButton.hidden = true;
     this.openAiSettingsButton.hidden = true;
 
     const validation = validatePageTranslationText(this.currentSourceText);
@@ -1087,8 +1298,6 @@ export class TranslationCard {
                 ? settings.pageHostedConsent === true : settings.pageOnlineConsent !== false)) {
               this.translateAiButton.hidden = false;
               this.prioritizeAiButton.hidden = false;
-            } else {
-              this.translationSettingsButton.hidden = false;
             }
           }
         }
@@ -1098,6 +1307,14 @@ export class TranslationCard {
 
       this.studyView.clear();
       if (result.code === 'CANCELLED') return;
+
+      if (result.code === 'CONSENT_REQUIRED') {
+        this.syncConsentCopy(this.getSettings());
+        this.allowConsentButton.disabled = false;
+        this.consentBoxEl.hidden = false;
+        this.reposition();
+        return;
+      }
 
       this.errorEl.textContent = result.error;
       this.errorEl.hidden = false;

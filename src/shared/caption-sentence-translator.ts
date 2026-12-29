@@ -9,11 +9,13 @@ import type { PageTranslationResult } from './page-translation';
 import { normalizeSiteHostname } from './site-blacklist';
 import { matchesSentenceShortcut, StudyCardHost } from './study-card-host';
 import type {
+  PageTranslationMode,
   PageTranslationRequestMode,
   PendingSettingsFocusSection,
   ReadingAnnotationToken,
   ReadingMode,
-  SaveVocabularyInput
+  SaveVocabularyInput,
+  WebLearningPublicSettings
 } from './types';
 
 const DEFAULT_HOVER_DELAY_MS = 500;
@@ -45,6 +47,9 @@ export interface CaptionSentenceTranslatorAdapter {
   lookupWordOffline?: (word: string) => Promise<DictionaryEntry | CharacterEntry | null | undefined>;
   translateSenses?: (word: string, pinyin: string) => Promise<string[]>;
   saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
+  grantOnlineTranslationConsent?: (
+    mode?: PageTranslationMode
+  ) => Promise<WebLearningPublicSettings | void>;
 }
 
 export interface CaptionSentenceTranslatorOptions {
@@ -71,7 +76,9 @@ function createDefaultAdapter(): CaptionSentenceTranslatorAdapter {
     lookupWordOffline: (word) => defaultLearningRuntimeClient.lookupWordOffline(word),
     translateSenses: (word, pinyin) =>
       defaultLearningRuntimeClient.translateDictionarySenses(word, pinyin),
-    saveVocabulary: (item) => defaultLearningRuntimeClient.saveVocabulary(item)
+    saveVocabulary: (item) => defaultLearningRuntimeClient.saveVocabulary(item),
+    grantOnlineTranslationConsent: (mode) =>
+      defaultLearningRuntimeClient.grantOnlineTranslationConsent(mode)
   };
 }
 
@@ -117,6 +124,7 @@ export class CaptionSentenceTranslator {
       lookupOffline: this.adapter.lookupWordOffline,
       translateSenses: this.adapter.translateSenses,
       saveVocabulary: this.adapter.saveVocabulary,
+      grantOnlineTranslationConsent: this.adapter.grantOnlineTranslationConsent,
       onClosed: () => {
         this.savedAnchorRect = null;
       },

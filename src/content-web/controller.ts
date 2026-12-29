@@ -31,6 +31,7 @@ import {
 import {
   getReadingModeForHost,
   normalizeSiteHostname,
+  type PageTranslationMode,
   type PageTranslationRequestMode,
   type PendingSettingsFocusSection,
   type ReadingAnnotationToken,
@@ -114,6 +115,9 @@ export interface WebLearningAdapter {
     mode: Exclude<ReadingMode, 'off'>
   ) => Promise<ReadingAnnotationToken[][]>;
   saveVocabulary?: (item: SaveVocabularyInput) => Promise<VocabularySaveResponse>;
+  grantOnlineTranslationConsent?: (
+    mode?: PageTranslationMode
+  ) => Promise<WebLearningPublicSettings | void>;
 }
 
 export interface WebLearningControllerOptions {
@@ -328,7 +332,8 @@ export function createRuntimeWebLearningAdapter(): WebLearningAdapter {
     openTranslateInSidePanel: (req) => client.openTranslateInSidePanel(req),
     openSettingsInSidePanel: (section) => client.openSettingsInSidePanel(section),
     annotateReading: (texts, mode) => client.annotateReading(texts, mode),
-    saveVocabulary: (item) => client.saveVocabulary(item)
+    saveVocabulary: (item) => client.saveVocabulary(item),
+    grantOnlineTranslationConsent: (mode) => client.grantOnlineTranslationConsent(mode)
   };
 }
 
@@ -588,6 +593,7 @@ export class WebLearningController {
       cancelPageTranslation: (reqId) => this.adapter.cancelPageTranslation?.(reqId),
       openTranslateInSidePanel: (req) => this.adapter.openTranslateInSidePanel?.(req),
       openSettingsInSidePanel: (section) => this.adapter.openSettingsInSidePanel?.(section),
+      grantOnlineTranslationConsent: this.adapter.grantOnlineTranslationConsent,
       copyText: this.adapter.copyText
     });
 
